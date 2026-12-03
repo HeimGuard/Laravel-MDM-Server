@@ -645,6 +645,12 @@ class SecurityScanner
             $groups[$fingerprint]['legacy'][] = SecurityRules::fingerprint($definition, $item);
             $groups[$fingerprint]['group'] = $group;
             foreach ($affecting as $id => $cve) {
+                // The status of a CVE is its most urgent one over the packages of the group, which hides that an update fixes it for one of them:
+                // that is kept apart (the finding says "no fix", the row of the update still has to say what it fixes).
+                if ($cve['status'] === 'update_available') {
+                    $groups[$fingerprint]['updatable'][$id] = $cve;
+                    $groups[$fingerprint]['updatePackages'][(string) ($item['Name'] ?? '')] = true;
+                }
                 $known = $groups[$fingerprint]['cves'][$id] ?? null;
                 if ($known === null || array_search($cve['status'], array_keys(SecurityCves::STATUSES)) < array_search($known['status'], array_keys(SecurityCves::STATUSES))) {
                     $groups[$fingerprint]['cves'][$id] = $cve;
@@ -668,7 +674,13 @@ class SecurityScanner
                 $item['CveCount'] = count($cves);
                 $item['Cves'] = self::fit(array_keys($cves), 600);
                 $item['Status'] = SecurityCves::STATUSES[SecurityCves::status($cves)] ?? '';
-                $item['Remediation'] = SecurityCves::remediation($items, $cves);
+                $item['Remediation'] = SecurityCves::remediation($items, $cves, isset($group['updatable']));
+                if (isset($group['updatable'])) {
+                    $updatable = $group['updatable'];
+                    ksort($updatable);
+                    $item['UpdateCves'] = self::fit(array_keys($updatable), 600);
+                    $item['UpdatePackages'] = implode(', ', array_keys($group['updatePackages']));
+                }
                 $item['Severity'] = $match['severity'] = SecurityCves::severity($cves, $definition['severity'] ?? 'medium');
                 // What a vulnerability scanner shows beside the severity: the highest CVSS score and the CVEs exploited in the wild (CISA KEV).
                 if (($score = SecurityCves::maxCvss($cves)) !== null) {
