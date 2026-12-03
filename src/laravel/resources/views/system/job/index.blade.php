@@ -23,7 +23,8 @@
 		</div>
 
 		<div class="page-header mb-2 mt-4">
-			<h2 class="h6 fw-semibold mb-0">{{ __("Waiting") }} <span class="badge text-bg-secondary">{{ $waiting_count }}</span></h2>
+			<h2 class="h6 fw-semibold mb-0">{{ __("Waiting") }} <span class="badge text-bg-secondary">{{ $waiting_count }}</span>
+				<span class="badge text-bg-primary">{{ __('Processing') }} {{ $processing_count }}</span></h2>
 			<form method="POST" action="{{ route('system.jobs.stop') }}" onsubmit="return confirm('{{ __('Do you really want to stop all waiting jobs?') }}')">
 				@csrf
 				<button type="submit" class="btn btn-warning btn-sm">
@@ -32,10 +33,10 @@
 				</button>
 			</form>
 		</div>
-        @if ($waiting_listable)
-            @livewire('job.data-table', [], key('data-table'))
+        @if ($listable)
+            @livewire('job.data-table', [], key('waiting-jobs'))
         @else
-            <p class="text-muted">{{ __('Waiting jobs can be listed only with the database queue driver.') }}</p>
+            <p class="text-muted">{{ __('The queue driver can only count the waiting jobs, it cannot list them.') }}</p>
         @endif
 
 		<div class="page-header mb-2 mt-4">
@@ -48,6 +49,6 @@
 				</button>
 			</form>
 		</div>
-        @livewire('job.data-table', ['failed' => true], key('data-table'))
+        @livewire('job.data-table', ['failed' => true, 'useUrl' => false], key('failed-jobs'))
 	</div>
 </x-dynamic-component>

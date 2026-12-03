@@ -1155,5 +1155,7 @@
     "Network": "Síť",
     "Ping and wake": "Ping a probuzení",
     "No online agent": "Žádný agent online",
-    "Waiting jobs can be listed only with the database queue driver.": "Čekající joby lze vypsat jen s databázovým driverem fronty."
+    "The queue driver can only count the waiting jobs, it cannot list them.": "Fronta umí jen spočítat čekající joby, nevypíše je.",
+    "Processing": "Zpracovává se",
+    "Delayed": "Odložený"
 }

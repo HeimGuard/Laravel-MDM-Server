@@ -1155,5 +1155,7 @@
     "Network": "Réseau",
     "Ping and wake": "Ping et réveil",
     "No online agent": "Aucun agent en ligne",
-    "Waiting jobs can be listed only with the database queue driver.": "Les tâches en attente ne peuvent être listées qu’avec le pilote de file « database »."
+    "The queue driver can only count the waiting jobs, it cannot list them.": "Le pilote de file ne peut que compter les tâches en attente, pas les lister.",
+    "Processing": "En cours",
+    "Delayed": "Différé"
 }

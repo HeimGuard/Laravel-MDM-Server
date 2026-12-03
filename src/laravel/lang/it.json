@@ -1155,5 +1155,7 @@
     "Network": "Rete",
     "Ping and wake": "Ping e riattivazione",
     "No online agent": "Nessun agente online",
-    "Waiting jobs can be listed only with the database queue driver.": "I job in attesa possono essere elencati solo con il driver di coda database."
+    "The queue driver can only count the waiting jobs, it cannot list them.": "Il driver di coda può solo contare i job in attesa, non elencarli.",
+    "Processing": "In elaborazione",
+    "Delayed": "Ritardato"
 }

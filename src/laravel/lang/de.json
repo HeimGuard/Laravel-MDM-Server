@@ -1155,5 +1155,7 @@
     "Network": "Netzwerk",
     "Ping and wake": "Ping und Aufwecken",
     "No online agent": "Kein Agent online",
-    "Waiting jobs can be listed only with the database queue driver.": "Wartende Jobs können nur mit dem Datenbank-Queue-Treiber aufgelistet werden."
+    "The queue driver can only count the waiting jobs, it cannot list them.": "Der Queue-Treiber kann wartende Jobs nur zählen, nicht auflisten.",
+    "Processing": "Wird verarbeitet",
+    "Delayed": "Verzögert"
 }
