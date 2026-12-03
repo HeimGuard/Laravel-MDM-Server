@@ -30,4 +30,6 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         // Unhandled errors go to Sentry when SENTRY_LARAVEL_DSN is set; without it the package sends nothing.
         Integration::handles($exceptions);
+        // The read-only API answers JSON (401 / 404 / 422) also to a client that sends no Accept header.
+        $exceptions->shouldRenderJsonWhen(fn ($request, $e) => $request->is('api/v1/*') || $request->expectsJson());
     })->create();

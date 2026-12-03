@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\DeviceController;
 use App\Http\Controllers\Api\DeviceScriptController;
 use App\Http\Controllers\Api\DeviceSecurityController;
 use App\Http\Controllers\Api\DeviceTelemetryController;
+use App\Http\Controllers\Api\V1\ReadController;
 use Illuminate\Support\Facades\Route;
 
 // Every device endpoint is signed in both directions (App\Http\Middleware\DeviceSignature). What an endpoint
@@ -34,4 +35,27 @@ Route::middleware(['device.signature', 'auth:api'])->group(function () {
     Route::post('/device/scripts/runs/{run}', [DeviceScriptController::class, 'result']);
 
     Route::post('/device/commands/ack', [DeviceCommandController::class, 'ack']);
+});
+
+// The read-only API for people and tools (docs/api.md): GET only, a token of a user (Profile > API), no secrets. It has its
+// own prefix, apart from the signed endpoints of the agents above.
+Route::prefix('v1')->name('api.v1.')->middleware(['auth:sanctum', 'throttle:120,1'])->controller(ReadController::class)->group(function () {
+    Route::get('/', 'index')->name('index');
+    Route::get('/devices', 'devices')->name('devices');
+    Route::get('/devices/{device}', 'showDevice')->name('device')->whereNumber('device');
+    Route::prefix('/devices/{device}')->where(['device' => '[0-9]+'])->group(function () {
+        Route::get('/values', 'values');
+        Route::get('/values/history', 'valueHistory');
+        Route::get('/inventory', 'inventory');
+        Route::get('/events', 'deviceEvents');
+        Route::get('/findings', 'deviceFindings');
+        Route::get('/alerts', 'deviceAlerts');
+        Route::get('/commands', 'commands');
+        Route::get('/script-runs', 'scriptRuns');
+    });
+    Route::get('/events', 'events');
+    Route::get('/findings', 'findings');
+    Route::get('/alerts', 'alerts');
+    Route::get('/sites', 'sites');
+    Route::get('/neighbours', 'neighbours');
 });

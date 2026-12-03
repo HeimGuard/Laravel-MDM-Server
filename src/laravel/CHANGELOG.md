@@ -8,6 +8,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ## [Unreleased]
 
 ### Added
+- Read-only API `/api/v1` for everything around the devices (devices and their report, measured values and history, inventory, events, findings, alerts, commands, script runs, sites, neighbours): GET only, with the token of a user (Profile > API), never the tokens, keys, certificates, passwords or communities (`docs/api.md`).
 - Docker image: the PHP extension `redis` (phpredis) is installed, so `CACHE_STORE`, `SESSION_DRIVER` and `QUEUE_CONNECTION` can be `redis` (`REDIS_HOST`, ...).
 - Sentry: unhandled errors of the server are reported when `SENTRY_LARAVEL_DSN` is set (`sentry/sentry-laravel`); without a DSN nothing is sent, no personal data of the requests and no tracing (`docs/server.md`).
 - A red shield in the list of updates of a device marks an update that fixes known vulnerabilities (a security finding with the status *update available* for that package); its tooltip lists the CVEs. On Windows the cumulative or security update of the operating system has it while the finding "the update 10.0.x.y is missing" (the MSRC rules of the feed) is open; the tooltip says how many CVEs it fixes.
