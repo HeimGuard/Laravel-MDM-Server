@@ -37,6 +37,8 @@
     ":count unknown device|:count unknown devices": ":count neznámé zařízení|:count neznámá zařízení|:count neznámých zařízení",
     ":count unknown|:count unknown": ":count neznámé|:count neznámé|:count neznámých",
     ":count update available|:count updates available": ":count dostupná aktualizace|:count dostupné aktualizace|:count dostupných aktualizací",
+    "This update fixes known vulnerabilities: :cves": "Tato aktualizace opravuje známé zranitelnosti: :cves",
+    "Fixes a vulnerability": "Opravuje zranitelnost",
     ":current → :latest": ":current → :latest",
     ":device (:mac) is at :to now, the portal pings :from: its address is dynamic. Confirm the new address on the device (smart alert), and reserve it for the MAC address in the router (static DHCP lease) or set it on the device.": ":device (:mac) je teď na :to, portál pinguje :from: jeho adresa je dynamická. Potvrďte novou adresu u zařízení (chytré upozornění) a rezervujte ji pro MAC adresu v routeru (statický DHCP lease) nebo ji nastavte na zařízení.",
     ":device appeared in :network (:details), seen by :agent.": ":device se objevilo v :network (:details), vidí ho :agent.",

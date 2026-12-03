@@ -37,6 +37,8 @@
     ":count unknown device|:count unknown devices": ":count unbekanntes Gerät|:count unbekannte Geräte",
     ":count unknown|:count unknown": ":count unbekannt|:count unbekannt",
     ":count update available|:count updates available": ":count Update verfügbar|:count Updates verfügbar",
+    "This update fixes known vulnerabilities: :cves": "Dieses Update behebt bekannte Schwachstellen: :cves",
+    "Fixes a vulnerability": "Behebt eine Schwachstelle",
     ":current → :latest": ":current → :latest",
     ":device (:mac) is at :to now, the portal pings :from: its address is dynamic. Confirm the new address on the device (smart alert), and reserve it for the MAC address in the router (static DHCP lease) or set it on the device.": ":device (:mac) ist jetzt unter :to, das Portal pingt :from: seine Adresse ist dynamisch. Bestätigen Sie die neue Adresse am Gerät (Smart-Hinweis) und reservieren Sie sie für die MAC-Adresse im Router (statische DHCP-Zuweisung) oder legen Sie sie am Gerät fest.",
     ":device appeared in :network (:details), seen by :agent.": ":device ist in :network aufgetaucht (:details), gesehen von :agent.",

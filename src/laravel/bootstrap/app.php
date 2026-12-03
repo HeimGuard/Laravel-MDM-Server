@@ -7,6 +7,7 @@ use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Sentry\Laravel\Integration;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -27,5 +28,6 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(AuthenticatesRequests::class, DeviceSignature::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // Unhandled errors go to Sentry when SENTRY_LARAVEL_DSN is set; without it the package sends nothing.
+        Integration::handles($exceptions);
     })->create();

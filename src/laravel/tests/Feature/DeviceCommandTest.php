@@ -8,8 +8,11 @@ use App\Livewire\DeviceDetail;
 use App\Livewire\SmartAlerts;
 use App\Models\Device;
 use App\Models\DeviceCommand;
+use App\Models\SecurityFinding;
+use App\Models\SecurityRule;
 use App\Models\User;
 use App\Support\AgentScript;
+use App\Support\SecurityCves;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
@@ -379,6 +382,60 @@ class DeviceCommandTest extends TestCase
         $device->forceFill(['data' => json_encode($data)])->saveQuietly();
         Livewire::test(DeviceAlerts::class, ['selectedDeviceId' => $device->id])->assertSee('2 updates available');
         $this->assertSame(0, DB::table('device_alert_dismissals')->count());
+    }
+
+    public function test_widget_lists_app_updates_whatever_its_severity_with_one_action_for_all(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $row = fn ($id) => ['Id' => $id, 'Version' => '1', 'Avaliable' => '2', 'Source' => 'winget'];
+        $this->device(AgentScript::version(), ['packages_updates' => [$row('Git.Git')]]);
+        $this->device(AgentScript::version(), ['packages_updates' => [$row('7zip.7zip')]]);
+
+        // Apps only are an info alert, the default minimum is warning: still listed, with the button for both devices.
+        Livewire::test(SmartAlerts::class)
+            ->assertSee('1 update available')
+            ->assertSee('Install all (2 devices)');
+    }
+
+    public function test_an_update_that_fixes_a_finding_has_a_red_shield(): void
+    {
+        $this->actingAs(User::factory()->create());
+        SecurityRule::syncBuiltIn();
+        $rule = SecurityRule::query()->detection()->get()->first(fn ($rule) => ! $rule->isEvent);
+        $row = fn ($id) => ['Id' => $id, 'Version' => '1', 'Avaliable' => '2', 'Source' => 'winget'];
+        $device = $this->device(AgentScript::version(), ['packages_updates' => [$row('Git.Git'), $row('7zip.7zip')]]);
+        SecurityFinding::query()->create([
+            'device_id' => $device->id, 'security_rule_id' => $rule->id, 'fingerprint' => 'cve', 'severity' => 'high', 'message' => 'Git: known vulnerabilities',
+            'details' => ['Status' => SecurityCves::STATUSES['update_available'], 'PackageNames' => 'Git.Git', 'Cves' => 'CVE-2026-1, CVE-2026-2'],
+            'occurrences' => 1, 'first_seen_at' => now(), 'last_seen_at' => now(),
+        ]);
+
+        $device = $device->fresh();
+        $this->assertSame('CVE-2026-1, CVE-2026-2', $device->cvesFixedByUpdate('git.git'));
+        $this->assertNull($device->cvesFixedByUpdate('7zip.7zip'));
+        $this->assertNull($device->cvesFixedByUpdate(''));
+    }
+
+    public function test_a_cumulative_update_that_fixes_the_missing_msrc_update_has_a_red_shield(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $rule = SecurityRule::query()->create(['kind' => 'detection', 'key' => 'org.msrc-windows-10-0-19045-7807', 'name' => 'Windows 10: the update 10.0.19045.7807 is missing (954 CVEs)',
+            'severity' => 'critical', 'source' => 'os', 'platform' => 'windows', 'definition' => ['key' => 'org.msrc-windows-10-0-19045-7807'], 'origin' => 'custom', 'enabled' => true]);
+        $device = $this->device(AgentScript::version());
+        $this->assertNull($device->cvesFixedByWindowsUpdate('2026-11 Cumulative Update for Windows 10 Version 22H2 (KB5068781)'));
+
+        SecurityFinding::query()->create([
+            'device_id' => $device->id, 'security_rule_id' => $rule->id, 'fingerprint' => 'msrc', 'severity' => 'critical',
+            'message' => 'Windows 10 is older than 10.0.19045.7807, the update that fixes 954 CVEs: CVE-2026-1', 'occurrences' => 1, 'first_seen_at' => now(), 'last_seen_at' => now(),
+        ]);
+
+        $device = $device->fresh();
+        $this->assertSame('954 CVEs', $device->cvesFixedByWindowsUpdate('2026-11 Cumulative Update for Windows 10 Version 22H2 (KB5068781)'));
+        $this->assertSame('954 CVEs', $device->cvesFixedByWindowsUpdate('2026-11 Security Update for Windows 10 (KB5068782)'));
+        // Previews, .NET and the definitions of Defender carry no fix of the missing update.
+        $this->assertNull($device->cvesFixedByWindowsUpdate('2026-11 Cumulative Update Preview for Windows 10 (KB1)'));
+        $this->assertNull($device->cvesFixedByWindowsUpdate('2026-11 Cumulative Update for .NET Framework 4.8 (KB2)'));
+        $this->assertNull($device->cvesFixedByWindowsUpdate('Security Intelligence Update for Microsoft Defender Antivirus - KB2267602'));
     }
 
     public function test_dismissed_agent_update_shows_again_for_a_newer_release(): void

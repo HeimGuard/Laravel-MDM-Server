@@ -125,6 +125,11 @@ in `.env` (e.g. `LOG_CHANNEL=single`) is used instead of the daily files; `LOG_C
 to `docker logs` only. **System → Backup** does not work in the image (no `mysqldump`): back up as described
 in [Retention, backup and restore](#retention-backup-and-restore).
 
+**Sentry.** Unhandled errors of the server (not of the agents) are reported to Sentry when `SENTRY_LARAVEL_DSN` is set in
+`.env` or in the environment of the container to the DSN of a Sentry project (Docker: `SENTRY_LARAVEL_DSN: https://...`).
+Empty, nothing is sent. Personal data of the requests is not sent (`SENTRY_SEND_DEFAULT_PII` is `false`) and performance
+tracing is off (`SENTRY_TRACES_SAMPLE_RATE` is not set); the environment name is `APP_ENV`. The errors are still logged as before.
+
 ## Retention, backup and restore
 
 **What is kept how long.** The scheduler cleans up once a day (`routes/console.php`):
