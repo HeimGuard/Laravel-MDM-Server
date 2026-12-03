@@ -15,7 +15,7 @@ use Illuminate\Support\Str;
 
 /**
  * The device endpoints of the agent that are about the device itself: report, enrolment, key, realtime, heartbeat.
- * Every one is signed in both directions (App\Http\Middleware\DeviceSignature), see routes/api.php.
+ * Every one is signed in both directions (App\Http\Middleware\DeviceSignature), see routes/agent.php.
  */
 class DeviceController extends Controller
 {
