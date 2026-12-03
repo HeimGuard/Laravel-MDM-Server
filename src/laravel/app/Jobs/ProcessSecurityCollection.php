@@ -28,13 +28,25 @@ class ProcessSecurityCollection implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 3;
+    /**
+     * Not `$tries`: a job released by WithoutOverlapping (another collection of the device runs) counts
+     * as an attempt, so a busy device made it fail with MaxAttemptsExceededException without a single
+     * real try. Only exceptions count (`$maxExceptions`), the time is bounded by `retryUntil`.
+     */
+    public int $tries = 0;
+
+    public int $maxExceptions = 3;
 
     public int $timeout = 300;
 
     public function __construct(public int $deviceId, public string $cacheKey)
     {
         $this->onQueue(SecurityInbox::QUEUE);
+    }
+
+    public function retryUntil(): \DateTimeInterface
+    {
+        return now()->addHour();
     }
 
     /** @return array<int, int> */
