@@ -856,6 +856,31 @@ class Device extends Model
         return $this->fixableFindings->has($name) ? ($this->fixableFindings[$name] ?: '') : null;
     }
 
+    /**
+     * What a pending Windows Update fixes: the cumulative or security update of the operating system fixes the open finding "the update
+     * 10.0.x.y is missing (n CVEs)" of the MSRC rules of the feed (`org.msrc-windows-*`), the KB of the row is not in the feed. Not
+     * the previews (they carry no new security fixes), the updates of .NET, the definitions of Defender and the like.
+     * Returns the CVEs the update fixes ("954 CVEs"), '' when the finding does not say, null when the update fixes nothing known.
+     */
+    public function cvesFixedByWindowsUpdate(string $title): ?string
+    {
+        if ($this->platform !== 'windows' || ! preg_match('/\b(cumulative|security) update\b/i', $title)
+            || preg_match('/preview|\.net|defender|intelligence|malicious|edge|flash/i', $title)) {
+            return null;
+        }
+        $this->missingWindowsUpdates ??= $this->securityFindings()->open()->with('rule')->get()
+            ->filter(fn (SecurityFinding $finding) => str_starts_with((string) $finding->rule?->key, 'org.msrc-windows-'));
+        if ($this->missingWindowsUpdates->isEmpty()) {
+            return null;
+        }
+        $count = $this->missingWindowsUpdates->map(fn (SecurityFinding $finding) => preg_match('/fixes (\d+) CVEs/', (string) $finding->message, $m) ? (int) $m[1] : 0)->max();
+
+        return $count > 0 ? $count.' CVEs' : '';
+    }
+
+    /** @var Collection<int, SecurityFinding>|null cvesFixedByWindowsUpdate(): the open findings of the MSRC rules, read once */
+    private ?Collection $missingWindowsUpdates = null;
+
     /** @var Collection<string, string>|null cvesFixedByUpdate(): the CVEs by package name, read once */
     private ?Collection $fixableFindings = null;
 

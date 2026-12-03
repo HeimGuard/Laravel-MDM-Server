@@ -416,6 +416,28 @@ class DeviceCommandTest extends TestCase
         $this->assertNull($device->cvesFixedByUpdate(''));
     }
 
+    public function test_a_cumulative_update_that_fixes_the_missing_msrc_update_has_a_red_shield(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $rule = SecurityRule::query()->create(['kind' => 'detection', 'key' => 'org.msrc-windows-10-0-19045-7807', 'name' => 'Windows 10: the update 10.0.19045.7807 is missing (954 CVEs)',
+            'severity' => 'critical', 'source' => 'os', 'platform' => 'windows', 'definition' => ['key' => 'org.msrc-windows-10-0-19045-7807'], 'origin' => 'custom', 'enabled' => true]);
+        $device = $this->device(AgentScript::version());
+        $this->assertNull($device->cvesFixedByWindowsUpdate('2026-11 Cumulative Update for Windows 10 Version 22H2 (KB5068781)'));
+
+        SecurityFinding::query()->create([
+            'device_id' => $device->id, 'security_rule_id' => $rule->id, 'fingerprint' => 'msrc', 'severity' => 'critical',
+            'message' => 'Windows 10 is older than 10.0.19045.7807, the update that fixes 954 CVEs: CVE-2026-1', 'occurrences' => 1, 'first_seen_at' => now(), 'last_seen_at' => now(),
+        ]);
+
+        $device = $device->fresh();
+        $this->assertSame('954 CVEs', $device->cvesFixedByWindowsUpdate('2026-11 Cumulative Update for Windows 10 Version 22H2 (KB5068781)'));
+        $this->assertSame('954 CVEs', $device->cvesFixedByWindowsUpdate('2026-11 Security Update for Windows 10 (KB5068782)'));
+        // Previews, .NET and the definitions of Defender carry no fix of the missing update.
+        $this->assertNull($device->cvesFixedByWindowsUpdate('2026-11 Cumulative Update Preview for Windows 10 (KB1)'));
+        $this->assertNull($device->cvesFixedByWindowsUpdate('2026-11 Cumulative Update for .NET Framework 4.8 (KB2)'));
+        $this->assertNull($device->cvesFixedByWindowsUpdate('Security Intelligence Update for Microsoft Defender Antivirus - KB2267602'));
+    }
+
     public function test_dismissed_agent_update_shows_again_for_a_newer_release(): void
     {
         $this->actingAs(User::factory()->create());
