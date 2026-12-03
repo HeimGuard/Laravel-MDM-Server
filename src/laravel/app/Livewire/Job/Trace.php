@@ -3,7 +3,7 @@
 namespace App\Livewire\Job;
 
 use Livewire\Component;
-use SteelAnts\LaravelBoilerplate\Services\JobsService;
+use App\Services\JobsService;
 use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
 
 #[AllowInModal(ability: 'is-system-admin')]
