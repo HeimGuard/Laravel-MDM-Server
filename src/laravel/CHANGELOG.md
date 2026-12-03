@@ -15,6 +15,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - Agent 1.43.0: the updates of Node.js and Python installed directly (not by apt, snap, the Store or winget) and of their global modules: the outdated global npm modules (`npm install --global`) and the modules of the Python of the machine (`pip` without `--user`, not where the distribution manages that Python) are listed in the sections *Node.js* and *Python* and updated by *Update* and Install updates. A Node.js / Python installed for all users on Windows is updated within its major version / series from nodejs.org / python.org (the installer is checked against the published SHA-256 and the signature of its publisher); on Linux a Node.js or Python in `/usr/local` is only listed.
 
 ### Fixed
+- Read-only API: a ping-only device no longer reports `platform: windows` (the column default) and `agent_outdated: true`; both are `null` / `false` for it.
 - Security collections of a device that is busy are no longer failed with `MaxAttemptsExceededException`: waiting for the collection before it (`WithoutOverlapping`) counted as an attempt; now only real errors count (3), within an hour.
 - A Reverb that is down (live updates of the portal) is logged as a warning and no longer reported as an error (Sentry / Bugsink) on every heartbeat.
 - Smart alerts on the dashboard list every device with pending updates, with the *Install all* button for all of them: before, updates of applications or modules only (an *info* alert) were hidden by the severity filter of the widget.
