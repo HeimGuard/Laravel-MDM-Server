@@ -86,3 +86,90 @@ Security:
   `-NetworkDiscovery off|neighbours|scan` ([Network discovery](networks.md#network-discovery)).
 - **Audit:** creating, changing, removing and running a script (with its fingerprint and devices)
   is written to the audit log.
+
+### Example: remove a package that metapackages depend on (Vim on Ubuntu)
+
+A remediation that removes a package with `apt-get` has to expect that apt removes more than was asked for.
+On Ubuntu the metapackages `ubuntu-minimal` and `ubuntu-server` depend on `vim-tiny`, so
+`apt-get remove vim vim-common vim-runtime vim-tiny` also removes both of them. A script that stops on
+"would also remove" (a good guard) then never gets further, the detection keeps reporting the same
+packages and the finding of the [security scanner](security-scanner.md) stays open.
+
+What works (Linux only; the script reads `/var/lib/dpkg/status`, no PATH needed):
+
+- **Simulate first** (`apt-get -s purge ...`, the lines `Remv` / `Purg`) and stop when something other
+  than the targets would go. A metapackage (`ubuntu-minimal`, `ubuntu-server`, ...) owns no files,
+  so it is the one allowed extra; its name is listed in the script, not matched by a wildcard.
+- **`purge`, not `remove`.** `remove` leaves `vim-tiny` in the state `rc` (config files stay); the
+  detection ignores `rc`, but the host is not clean. The targets include packages in the state
+  `config-files`.
+- **No `apt-get autoremove`.** Without the metapackages apt would treat everything they pulled in
+  as unused and remove far more than Vim.
+- **Print the apt output** (the simulation and the real run): the result of a run shows only the
+  output of the script, so a failure is visible only when the script writes why.
+- **The detection is "not installed", not "not vulnerable".** It reports every `vim*` package and
+  every `/usr/bin/vim*` or `/usr/local/bin/vim*` file whatever its version, so it also reports a
+  Vim that was updated to a fixed version, and a Vim copied by hand into `/usr/local/bin`, which apt
+  never removes. The finding of the scanner closes with the next security inventory (hourly or
+  **Sync** of the device), not when the script finishes.
+
+Detection (exit 0 = compliant, 1 = found, 2 = cannot tell):
+
+```powershell
+$ErrorActionPreference = 'Stop'
+
+[string]$statusFile = '/var/lib/dpkg/status'
+if (-not (Test-Path -LiteralPath $statusFile)) { Write-Output "ERROR: $statusFile not found, cannot tell"; exit 2 }
+[string]$text = [System.IO.File]::ReadAllText($statusFile)
+[int]$total = 0
+$found = New-Object System.Collections.Generic.List[string]
+foreach ($block in ($text -split "\r?\n\r?\n")) {
+    if ($block -notmatch '(?m)^Package: (\S+)') { continue }
+    [string]$pkg = $Matches[1]
+    $total++
+    if ($pkg -match '^vim(-.+)?$' -and $block -match '(?m)^Status: \S+ \S+ (installed|half-installed|unpacked|half-configured)\s*$') { $found.Add($pkg) }
+}
+Write-Output "dpkg packages read: $total"
+if ($total -lt 50) { Write-Output 'ERROR: dpkg database looks empty, cannot tell'; exit 2 }
+
+# Leftover binaries (vim.basic, vim.tiny, ...) even when dpkg says nothing
+$bins = @(Get-ChildItem -Path '/usr/bin', '/usr/local/bin' -Filter 'vim*' -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer })
+
+foreach ($p in $found) { Write-Output "FOUND package: $p" }
+foreach ($b in $bins) { Write-Output "FOUND binary: $($b.FullName)" }
+if ($found.Count -gt 0 -or $bins.Count -gt 0) { exit 1 }
+Write-Output 'OK: no vim package or binary'
+exit 0
+```
+
+Remediation:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+
+$env:DEBIAN_FRONTEND = 'noninteractive'
+[string]$text = [System.IO.File]::ReadAllText('/var/lib/dpkg/status')
+$targets = New-Object System.Collections.Generic.List[string]
+foreach ($block in ($text -split "\r?\n\r?\n")) {
+    if ($block -notmatch '(?m)^Package: (\S+)') { continue }
+    [string]$pkg = $Matches[1]
+    if ($pkg -match '^vim(-.+)?$' -and $block -match '(?m)^Status: \S+ \S+ (installed|half-installed|unpacked|half-configured|config-files)\s*$') { $targets.Add($pkg) }
+}
+if ($targets.Count -eq 0) { Write-Output 'No vim package to remove'; exit 0 }
+Write-Output "Purging: $($targets -join ' ')"
+
+[string]$metaPattern = '^ubuntu-(minimal|standard|server|server-minimal|desktop(-minimal)?|cloud-minimal)$'
+
+[string[]]$sim = @(& apt-get -s purge @targets 2>&1)
+Write-Output ($sim -join "`n")
+[string[]]$planned = @($sim | Where-Object { $_ -match '^(Remv|Purg) ' } | ForEach-Object { ($_ -split '\s+')[1] })
+[string[]]$extra = @($planned | Where-Object { $targets -notcontains $_ })
+[string[]]$blocking = @($extra | Where-Object { $_ -notmatch $metaPattern })
+if ($blocking.Count -gt 0) { Write-Output "ABORT: would also remove: $($blocking -join ' ')"; exit 1 }
+
+& apt-get purge -y @targets @extra 2>&1 | Write-Output
+if ($LASTEXITCODE -ne 0) { Write-Output "apt-get purge failed ($LASTEXITCODE)"; exit 1 }
+exit 0
+```
+
+(No `pwsh` in the cloud session: these scripts were written from a run on a real host, not executed here.)
