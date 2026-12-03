@@ -821,6 +821,8 @@ class SecurityScannerTest extends TestCase
         $admin = User::factory()->create();
         config(['boilerplate.system_admins' => [(string) $admin->id]]);
 
+        // The rescan of a rule that changed is a job: here it runs at once.
+        config(['queue.default' => 'sync']);
         // A rule switched off takes its findings with it.
         $rule = SecurityRule::query()->where('key', 'software.remote-access')->first();
         $this->actingAs($admin);
