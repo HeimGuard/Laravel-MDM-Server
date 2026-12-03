@@ -9,6 +9,7 @@ use App\Models\Concerns\HasValue;
 use App\Services\ReportInventoryService;
 use App\Support\AgentScript;
 use App\Support\Audit;
+use App\Support\SecurityCves;
 use App\Support\DeviceUsage;
 use App\Support\LiveUpdates;
 use App\Support\MacVendor;
@@ -831,6 +832,32 @@ class Device extends Model
     {
         return $this->hasMany(SecurityFinding::class);
     }
+
+    /**
+     * The CVEs an update of a row would fix: the open findings of this device whose status is "update available", by the
+     * name of the package they are of (the binary packages of the finding, lower case). Empty when no finding says so.
+     *
+     * @param  string  $name  the package of the row: the first word of an apt title, the Id of an application
+     */
+    public function cvesFixedByUpdate(string $name): ?string
+    {
+        $name = strtolower(trim($name));
+        if ($name === '') {
+            return null;
+        }
+        $this->fixableFindings ??= $this->securityFindings()->open()->get()
+            ->filter(fn (SecurityFinding $finding) => ($finding->details['Status'] ?? null) === SecurityCves::STATUSES['update_available'])
+            ->flatMap(fn (SecurityFinding $finding) => collect(explode(',', (string) ($finding->details['PackageNames'] ?? $finding->details['Name'] ?? '')))
+                ->map(fn ($package) => [strtolower(trim($package)), (string) ($finding->details['Cves'] ?? '')]))
+            ->filter(fn ($pair) => $pair[0] !== '')
+            ->groupBy(0)
+            ->map(fn ($pairs) => $pairs->pluck(1)->filter()->unique()->implode(', '));
+
+        return $this->fixableFindings->has($name) ? ($this->fixableFindings[$name] ?: '') : null;
+    }
+
+    /** @var Collection<string, string>|null cvesFixedByUpdate(): the CVEs by package name, read once */
+    private ?Collection $fixableFindings = null;
 
     /** Agents 1.7.0+ register a key and sign every request; older ones only get the agent update. */
     public function getSignsRequestsAttribute(): bool

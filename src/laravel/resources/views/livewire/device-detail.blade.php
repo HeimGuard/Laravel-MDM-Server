@@ -393,6 +393,9 @@
                                             <i class="{{ $deferred['icon'] }} me-2" title="{{ $deferred['title'] }}"></i>
                                         @endif
                                         {{ $update['Title'] }}
+                                        @if (($fixed = $selectedDevice->cvesFixedByUpdate(strtok((string) $update['Title'], ' '))) !== null)
+                                            <i class="fas fa-shield-alt text-danger ms-1" title="{{ __('This update fixes known vulnerabilities: :cves', ['cves' => $fixed]) }}" aria-label="{{ __('Fixes a vulnerability') }}"></i>
+                                        @endif
                                     </span>
                                     <span class="flex-shrink-0">
                                         @if ($deferred)
@@ -423,6 +426,9 @@
                                 <li class="list-group-item d-flex align-items-center gap-2" wire:key="app-update-{{ $appIndex }}" x-show="!search || @js($appSearch[$appIndex]).includes(search.toLowerCase())">
                                     <span class="flex-grow-1 min-w-0">
                                         <span class="fw-semibold text-break">{{ $appUpdate['Id'] ?? '' }}</span>
+                                        @if (($fixed = $selectedDevice->cvesFixedByUpdate($appUpdate['Id'] ?? '')) !== null)
+                                            <i class="fas fa-shield-alt text-danger ms-1" title="{{ __('This update fixes known vulnerabilities: :cves', ['cves' => $fixed]) }}" aria-label="{{ __('Fixes a vulnerability') }}"></i>
+                                        @endif
                                         @if (! empty($appUpdate['Source']))
                                             <span class="small text-body-secondary ms-1">{{ $appUpdate['Source'] }}</span>
                                         @endif

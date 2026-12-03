@@ -8,8 +8,11 @@ use App\Livewire\DeviceDetail;
 use App\Livewire\SmartAlerts;
 use App\Models\Device;
 use App\Models\DeviceCommand;
+use App\Models\SecurityFinding;
+use App\Models\SecurityRule;
 use App\Models\User;
 use App\Support\AgentScript;
+use App\Support\SecurityCves;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
@@ -392,6 +395,25 @@ class DeviceCommandTest extends TestCase
         Livewire::test(SmartAlerts::class)
             ->assertSee('1 update available')
             ->assertSee('Install all (2 devices)');
+    }
+
+    public function test_an_update_that_fixes_a_finding_has_a_red_shield(): void
+    {
+        $this->actingAs(User::factory()->create());
+        SecurityRule::syncBuiltIn();
+        $rule = SecurityRule::query()->detection()->get()->first(fn ($rule) => ! $rule->isEvent);
+        $row = fn ($id) => ['Id' => $id, 'Version' => '1', 'Avaliable' => '2', 'Source' => 'winget'];
+        $device = $this->device(AgentScript::version(), ['packages_updates' => [$row('Git.Git'), $row('7zip.7zip')]]);
+        SecurityFinding::query()->create([
+            'device_id' => $device->id, 'security_rule_id' => $rule->id, 'fingerprint' => 'cve', 'severity' => 'high', 'message' => 'Git: known vulnerabilities',
+            'details' => ['Status' => SecurityCves::STATUSES['update_available'], 'PackageNames' => 'Git.Git', 'Cves' => 'CVE-2026-1, CVE-2026-2'],
+            'occurrences' => 1, 'first_seen_at' => now(), 'last_seen_at' => now(),
+        ]);
+
+        $device = $device->fresh();
+        $this->assertSame('CVE-2026-1, CVE-2026-2', $device->cvesFixedByUpdate('git.git'));
+        $this->assertNull($device->cvesFixedByUpdate('7zip.7zip'));
+        $this->assertNull($device->cvesFixedByUpdate(''));
     }
 
     public function test_dismissed_agent_update_shows_again_for_a_newer_release(): void
