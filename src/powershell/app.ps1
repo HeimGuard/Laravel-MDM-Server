@@ -147,7 +147,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.43.0'
+$AgentVersion = '1.44.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -4048,14 +4048,31 @@ function Get-ExecutedRuns {
     return , $script:ExecutedRuns
 }
 
+function Get-ExecutedRunKey {
+    # What is remembered of a run: its id, and for the later attempts of the same run (Remediate after a
+    # detection, the manifest has `attempt`) the attempt in the digits above the id. Attempt 0 is the id itself.
+    param (
+        [long]
+        $RunId,
+
+        [long]
+        $Attempt = 0
+    )
+
+    return [long]($Attempt * 1000000000000 + $RunId)
+}
+
 function Add-ExecutedRun {
     param (
         [long]
-        $RunId
+        $RunId,
+
+        [long]
+        $Attempt = 0
     )
 
     $runs = Get-ExecutedRuns
-    $runs.Add($RunId)
+    $runs.Add((Get-ExecutedRunKey -RunId $RunId -Attempt $Attempt))
     while ($runs.Count -gt 500) { $runs.RemoveAt(0) }
     $path = Join-Path $AgentDir 'state.json'
     Write-AgentFile -Path $path -Text (@{ executed_runs = @($runs) } | ConvertTo-Json -Compress) -Protect
@@ -4087,7 +4104,7 @@ function Test-ScriptRun {
     if ("$($manifest.device_id)" -ne "$($script:DeviceId)") { throw "the run is for device $($manifest.device_id)" }
     if ($now -gt [long]$manifest.expires_at) { throw 'the run has expired' }
     if ($now -lt [long]$manifest.issued_at - 300) { throw 'the run is issued in the future' }
-    if ((Get-ExecutedRuns).Contains([long]$manifest.run_id)) { throw 'the run was already executed' }
+    if ((Get-ExecutedRuns).Contains((Get-ExecutedRunKey -RunId ([long]$manifest.run_id) -Attempt ([long]$manifest.attempt)))) { throw 'the run was already executed' }
     $platform = if ($OnLinux) { 'linux' } else { 'windows' }
     if ($manifest.platform -ne 'all' -and $manifest.platform -ne $platform) { throw "the script is for $($manifest.platform)" }
     if ([int]$manifest.timeout -lt 1 -or [int]$manifest.timeout -gt 3600) { throw 'invalid timeout' }
@@ -4250,15 +4267,17 @@ function Request-ScriptRuns {
     foreach ($payload in @($response.runs)) {
         if (-not $payload) { continue }
         $runId = $null
+        [int]$attempt = 0
         try {
             $runId = ($payload.manifest | ConvertFrom-Json).run_id
+            $attempt = [int](($payload.manifest | ConvertFrom-Json).attempt)
             $run = Test-ScriptRun -Payload $payload
             $script:ScriptQueue.Enqueue($run)
         }
         catch {
             Write-AgentLog "Script run $runId rejected: $($_.Exception.Message)" -ErrorRecord $_
             if ($runId) {
-                try { Invoke-MdmApi -Method Post -Path "device/scripts/runs/$runId" -Token $Token -Body @{ status = 'rejected'; error = $_.Exception.Message } | Out-Null } catch { }
+                try { Invoke-MdmApi -Method Post -Path "device/scripts/runs/$runId" -Token $Token -Body @{ status = 'rejected'; attempt = $attempt; error = $_.Exception.Message } | Out-Null } catch { }
             }
         }
     }
@@ -4276,7 +4295,7 @@ function Update-ScriptRun {
     if (-not $current) {
         if ($script:ScriptQueue.Count -eq 0) { return }
         $run = $script:ScriptQueue.Dequeue()
-        Add-ExecutedRun -RunId $run.Manifest.run_id
+        Add-ExecutedRun -RunId $run.Manifest.run_id -Attempt ([long]$run.Manifest.attempt)
         $current = $script:CurrentScript = @{ Run = $run; Step = 'detection'; Output = New-Object System.Text.StringBuilder; Exit = @{}; Error = $null; Proc = $null }
         Write-AgentLog "Script '$($run.Manifest.name)' v$($run.Manifest.version) ($($run.Manifest.fingerprint)) started"
     }
@@ -4341,6 +4360,7 @@ function Update-ScriptRun {
     try {
         Invoke-MdmApi -Method Post -Path "device/scripts/runs/$($manifest.run_id)" -Token $Token -Body @{
         status              = $status
+        attempt             = [int]$manifest.attempt
         fingerprint         = $manifest.fingerprint
         detection_exit      = $current.Exit['detection']
         remediation_exit    = $current.Exit['remediation']

@@ -22,6 +22,7 @@ class ScriptRun extends Model
     protected $fillable = ['device_id', 'version', 'mode', 'fingerprint', 'status', 'issued_by', 'issued_at', 'expires_at'];
 
     protected $casts = [
+        'attempt' => 'integer',
         'issued_at' => 'datetime',
         'expires_at' => 'datetime',
         'sent_at' => 'datetime',
@@ -42,6 +43,31 @@ class ScriptRun extends Model
     public function getDetectsOnlyAttribute(): bool
     {
         return $this->mode === 'detect';
+    }
+
+    /**
+     * Remediate of a run that only detected: this run is sent again, now with the remediation (detection, remediation,
+     * detection again), as the next attempt. It shows pending, sent and the result in the same row.
+     */
+    public function continueAsRemediation(Script $script, ?User $user): void
+    {
+        $this->forceFill([
+            'attempt' => $this->attempt + 1,
+            'mode' => null,
+            'version' => $script->version,
+            'fingerprint' => $script->fingerprint,
+            'status' => 'pending',
+            'issued_by' => $user?->id,
+            'issued_at' => now(),
+            'expires_at' => now()->addSeconds(Script::RUN_TTL),
+            'sent_at' => null,
+            'finished_at' => null,
+            'detection_exit' => null,
+            'remediation_exit' => null,
+            'post_detection_exit' => null,
+            'output' => null,
+            'error' => null,
+        ])->save();
     }
 
     /** The fingerprint this run must have to still be sent: the script's as it is now. */
@@ -72,6 +98,8 @@ class ScriptRun extends Model
         $remediation = $this->detectsOnly ? null : $script->remediation;
         $manifest = json_encode([
             'run_id' => $this->id,
+            // The same run sent again (Remediate after a detection): the agent runs each attempt once (agents 1.44.0+).
+            'attempt' => $this->attempt,
             'device_id' => $this->device_id,
             'script_id' => $script->id,
             'name' => $script->name,
