@@ -12,7 +12,7 @@
   the run without the remediation script (its manifest and fingerprint leave it out, so no agent
   can remediate with it). Exit 1 is **Needs remediation**: the device shows an alert with
   **Remediate**, and its latest run has a **Remediate** button in the runs table (output column).
-  Remediate starts a full run on that device (detection, remediation, detection again). The script
+  Remediate continues the same run on that device as its next attempt (detection, remediation, detection again; the row shows pending, sent and the result, agents 1.44.0+; the manifest has `attempt`, the agent runs each attempt once). Agents before 1.44.0 get a new run. The script
   page counts the devices that need it.
 
 Before saving, both scripts are checked: up to 200 kB each, valid PowerShell (with the PowerShell

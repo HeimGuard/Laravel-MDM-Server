@@ -37,12 +37,12 @@ class ScriptTest extends TestCase
 {
     use RefreshDatabase, SignsDeviceRequests;
 
-    private function device(string $token = 'secret-token', string $platform = 'linux', bool $signed = true, bool $scriptsEnabled = true): Device
+    private function device(string $token = 'secret-token', string $platform = 'linux', bool $signed = true, bool $scriptsEnabled = true, ?string $agentVersion = null): Device
     {
         $device = new Device;
         $device->token = hash('sha256', $token);
         $device->name = "srv-$token";
-        $device->data = json_encode(['machine' => ['Hostname' => "srv-$token", 'Platform' => $platform, 'ScriptsEnabled' => $scriptsEnabled, 'Drives' => []]]);
+        $device->data = json_encode(['machine' => ['Hostname' => "srv-$token", 'Platform' => $platform, 'ScriptsEnabled' => $scriptsEnabled, 'Drives' => []] + ($agentVersion !== null ? ['AgentVersion' => $agentVersion] : [])]);
         $device->save();
         Device::recordHeartbeat($device->id);
 
@@ -180,6 +180,49 @@ class ScriptTest extends TestCase
             ->call('runAlert', 'remediate:'.$script->id)
             ->assertHasNoErrors();
         $this->assertNull($script->runs()->latest('id')->first()->mode);
+    }
+
+    public function test_remediate_goes_on_in_the_same_run_of_a_current_agent(): void
+    {
+        $device = $this->device(agentVersion: Device::SCRIPT_ATTEMPT_VERSION);
+        $script = $this->script(['manual_remediation' => true]);
+        $admin = $this->admin();
+        $run = $script->runOn([$device->id], $admin)->first();
+        $this->signedJson('GET', '/api/device/scripts', [], 'secret-token');
+        $this->signedJson('POST', "/api/device/scripts/runs/{$run->id}", ['status' => 'failed', 'attempt' => 0, 'fingerprint' => $run->fingerprint, 'detection_exit' => 1, 'output' => 'found'], 'secret-token')
+            ->assertOk()->assertExactJson(['status' => 'noncompliant']);
+
+        // Remediate: the same row, pending again, as the next attempt with the remediation.
+        $this->actingAs($admin);
+        Livewire::test(RunDataTable::class, ['deviceId' => $device->id])->call('remediate', $run->id);
+        $this->assertSame(1, $script->runs()->count());
+        $again = $run->fresh();
+        $this->assertSame([$run->id, 1, 'pending', null, $script->fingerprint], [$again->id, $again->attempt, $again->status, $again->mode, $again->fingerprint]);
+        $this->assertNull($again->output);
+
+        $payload = $this->signedJson('GET', '/api/device/scripts', [], 'secret-token')->assertOk()->json('runs.0');
+        $manifest = json_decode($payload['manifest'], true);
+        $this->assertSame([$run->id, 1, false], [$manifest['run_id'], $manifest['attempt'], $manifest['detect_only']]);
+        $this->assertSame(hash('sha256', $script->remediation), $manifest['remediation_sha256']);
+
+        // The result of the first attempt that arrives late is not this run's.
+        $this->signedJson('POST', "/api/device/scripts/runs/{$run->id}", ['status' => 'compliant', 'attempt' => 0, 'fingerprint' => $script->fingerprint], 'secret-token')->assertStatus(409);
+        $this->signedJson('POST', "/api/device/scripts/runs/{$run->id}", ['status' => 'remediated', 'attempt' => 1, 'fingerprint' => $script->fingerprint, 'detection_exit' => 1, 'remediation_exit' => 0, 'post_detection_exit' => 0], 'secret-token')
+            ->assertOk()->assertExactJson(['status' => 'remediated']);
+        $this->assertSame('remediated', $run->fresh()->status);
+        $this->assertSame(1, $script->runs()->count());
+    }
+
+    public function test_remediate_makes_a_new_run_for_an_agent_that_cannot_send_it_again(): void
+    {
+        $device = $this->device(agentVersion: '1.43.0');
+        $script = $this->script(['manual_remediation' => true]);
+        $run = $script->runOn([$device->id])->first();
+        $run->forceFill(['status' => 'noncompliant'])->save();
+
+        $script->runOn([$device->id], null, false, true);
+        $this->assertSame(2, $script->runs()->count());
+        $this->assertSame(0, $run->fresh()->attempt);
     }
 
     public function test_expired_and_changed_runs_are_not_sent(): void
