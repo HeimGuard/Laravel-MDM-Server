@@ -1157,5 +1157,8 @@
     "Unreachable": "Non raggiungibile",
     "Network": "Rete",
     "Ping and wake": "Ping e riattivazione",
-    "No online agent": "Nessun agente online"
+    "No online agent": "Nessun agente online",
+    "The queue driver can only count the waiting jobs, it cannot list them.": "Il driver di coda può solo contare i job in attesa, non elencarli.",
+    "Processing": "In elaborazione",
+    "Delayed": "Ritardato"
 }

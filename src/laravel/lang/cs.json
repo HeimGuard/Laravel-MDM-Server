@@ -1157,5 +1157,8 @@
     "Unreachable": "Nedostupný",
     "Network": "Síť",
     "Ping and wake": "Ping a probuzení",
-    "No online agent": "Žádný agent online"
+    "No online agent": "Žádný agent online",
+    "The queue driver can only count the waiting jobs, it cannot list them.": "Fronta umí jen spočítat čekající joby, nevypíše je.",
+    "Processing": "Zpracovává se",
+    "Delayed": "Odložený"
 }

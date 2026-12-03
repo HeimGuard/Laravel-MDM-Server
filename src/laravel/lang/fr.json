@@ -1157,5 +1157,8 @@
     "Unreachable": "Injoignable",
     "Network": "Réseau",
     "Ping and wake": "Ping et réveil",
-    "No online agent": "Aucun agent en ligne"
+    "No online agent": "Aucun agent en ligne",
+    "The queue driver can only count the waiting jobs, it cannot list them.": "Le pilote de file ne peut que compter les tâches en attente, pas les lister.",
+    "Processing": "En cours",
+    "Delayed": "Différé"
 }
