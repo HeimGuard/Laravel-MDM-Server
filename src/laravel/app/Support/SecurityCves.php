@@ -255,7 +255,21 @@ class SecurityCves
             return ['status' => 'update_available', 'fixed' => $fixed];
         }
 
+        // The package is a build of the distribution that has had security updates (2:8.2.3995-1ubuntu2.36, 1:9.16.50-1~deb11u5), and the
+        // tracker of the distribution says nothing about this CVE (the feed asks the Ubuntu tracker only for the critical and high CVEs that
+        // are not fixed): the distribution backports fixes without changing the upstream version, so "below the NVD fix" does not mean
+        // "not fixed" and must not be shown as "no fix available" (with an advice to uninstall). It is listed as not assessed, the least urgent.
+        if ($distribution && $release !== null && $trackerKey !== null && $origin !== 'dpkg/status' && self::hasSecurityRevision($version)) {
+            return ['status' => 'not_triaged', 'fixed' => $fixed];
+        }
+
         return ['status' => $origin === 'dpkg/status' ? 'no_source' : 'no_fix', 'fixed' => $fixed];
+    }
+
+    /** Whether a dpkg version carries a security revision of the distribution (-1ubuntu2.36, -0ubuntu0.22.04.1, ~deb11u5, +deb12u3). */
+    private static function hasSecurityRevision(string $version): bool
+    {
+        return (bool) preg_match('/(?:ubuntu\d+\.\d|deb\d+u\d)/i', $version);
     }
 
     /** @return array{status: string, fixed: ?string}|null */

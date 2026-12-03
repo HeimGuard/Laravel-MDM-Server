@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a package of Ubuntu or Debian with a security revision (`-1ubuntu2.36`, `~deb11u5`) that the distribution's tracker does not mention for a CVE is no longer reported as "no fix available yet" on the NVD version alone (backports); it is listed as "not yet assessed".
 ### Added
 - Read-only API `/api/v1` for everything around the devices (devices and their report, measured values and history, inventory, events, findings, alerts, commands, script runs, sites, neighbours): GET only, with the token of a user (Profile > API), never the tokens, keys, certificates, passwords or communities (`docs/api.md`).
 - Docker image: the PHP extension `redis` (phpredis) is installed, so `CACHE_STORE`, `SESSION_DRIVER` and `QUEUE_CONNECTION` can be `redis` (`REDIS_HOST`, ...).

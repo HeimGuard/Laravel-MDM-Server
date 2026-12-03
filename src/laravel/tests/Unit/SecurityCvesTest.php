@@ -393,4 +393,17 @@ class SecurityCvesTest extends TestCase
         $this->assertSame('noble', SecurityCves::release(['Codename' => 'Noble', 'Version' => '99']));
         $this->assertNull(SecurityCves::release(null));
     }
+
+    public function test_a_security_build_of_ubuntu_without_a_word_of_the_tracker_is_not_shown_as_no_fix(): void
+    {
+        // vim 2:8.2.3995-1ubuntu2.36 on jammy: the NVD says "fixed in 8.2.4009", but Ubuntu backports and the feed has no Ubuntu line for this CVE.
+        $cve = ['id' => 'CVE-2022-0128', 'severity' => 'high', 'ranges' => [[null, '8.2.4009', null]], 'debian' => ['vim' => ['bookworm' => ['released', '2:8.2.4659-1']]]];
+        $vim = ['Name' => 'vim', 'Version' => '2:8.2.3995-1ubuntu2.36', 'Source' => 'dpkg', 'Origin' => 'Ubuntu', 'SourcePackage' => 'vim'];
+
+        $this->assertSame('not_triaged', SecurityCves::affecting([$cve], $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
+        // An update the device offers is still "update available".
+        $this->assertSame('update_available', SecurityCves::affecting([$cve], ['Candidate' => '2:9.1.0016-1ubuntu7.1'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
+        // A build without a security revision stays judged by the ranges.
+        $this->assertSame('no_fix', SecurityCves::affecting([$cve], ['Version' => '2:8.2.3995-1'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
+    }
 }
