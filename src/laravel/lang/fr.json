@@ -1154,5 +1154,6 @@
     "Unreachable": "Injoignable",
     "Network": "Réseau",
     "Ping and wake": "Ping et réveil",
-    "No online agent": "Aucun agent en ligne"
+    "No online agent": "Aucun agent en ligne",
+    "Waiting jobs can be listed only with the database queue driver.": "Les tâches en attente ne peuvent être listées qu’avec le pilote de file « database »."
 }

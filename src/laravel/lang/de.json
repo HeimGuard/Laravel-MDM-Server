@@ -1154,5 +1154,6 @@
     "Unreachable": "Nicht erreichbar",
     "Network": "Netzwerk",
     "Ping and wake": "Ping und Aufwecken",
-    "No online agent": "Kein Agent online"
+    "No online agent": "Kein Agent online",
+    "Waiting jobs can be listed only with the database queue driver.": "Wartende Jobs können nur mit dem Datenbank-Queue-Treiber aufgelistet werden."
 }

@@ -1154,5 +1154,6 @@
     "Unreachable": "Inaccesible",
     "Network": "Red",
     "Ping and wake": "Ping y encendido",
-    "No online agent": "Ningún agente en línea"
+    "No online agent": "Ningún agente en línea",
+    "Waiting jobs can be listed only with the database queue driver.": "Los trabajos en espera solo se pueden listar con el driver de cola de base de datos."
 }

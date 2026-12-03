@@ -32,7 +32,11 @@
 				</button>
 			</form>
 		</div>
-        @livewire('job.data-table', [], key('data-table'))
+        @if ($waiting_listable)
+            @livewire('job.data-table', [], key('data-table'))
+        @else
+            <p class="text-muted">{{ __('Waiting jobs can be listed only with the database queue driver.') }}</p>
+        @endif
 
 		<div class="page-header mb-2 mt-4">
 			<h2 class="h6 fw-semibold mb-0">{{ __("Failed") }} <span class="badge text-bg-secondary">{{ $failed_count }}</span></h2>
