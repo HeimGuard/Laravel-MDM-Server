@@ -48,7 +48,7 @@ class SecurityCves
         $codename = strtolower(trim((string) ($os['Codename'] ?? '')));
         $version = trim((string) ($os['Version'] ?? ''));
 
-        return $codename !== '' ? $codename : (strtolower((string) ($os['Id'] ?? '')) === 'debian' ? (self::DEBIAN_RELEASES[$version] ?? null) : (self::UBUNTU_RELEASES[$version] ?? null));
+        return $codename !== '' ? $codename : (in_array(strtolower((string) ($os['Id'] ?? '')), ['debian', 'osmc', 'raspbian'], true) ? (self::DEBIAN_RELEASES[$version] ?? null) : (self::UBUNTU_RELEASES[$version] ?? null));
     }
 
     /** amd64 for x86_64, arm64 for aarch64: the names of dpkg, whatever `uname -m` says. */
@@ -123,7 +123,8 @@ class SecurityCves
         $osId = strtolower(trim((string) $osId));
 
         return match (true) {
-            $osId === 'debian' => 'debian',
+            // OSMC and Raspberry Pi OS are Debian with a few packages of their own (the codename is the Debian one: bullseye).
+            in_array($osId, ['debian', 'osmc', 'raspbian'], true) => 'debian',
             $osId === '' || $osId === 'ubuntu' => 'ubuntu',
             default => null,
         };
@@ -211,7 +212,11 @@ class SecurityCves
         $candidate = trim((string) ($item['Candidate'] ?? ''));
         $origin = strtolower(trim((string) ($item['Origin'] ?? '')));
         $source = self::trackerSource((string) (($item['SourcePackage'] ?? '') !== '' ? $item['SourcePackage'] : ($item['Name'] ?? '')));
-        $distribution = in_array($origin, ['', 'ubuntu', 'debian'], true);
+        // The installed build is no longer in any repository index once a newer one is offered (apt then reports "dpkg/status" as its origin,
+        // for 1:9.16.50-1~deb11u5 beside the candidate ...u6): a candidate newer than the installed version proves a repository, so such a
+        // package is not "from no repository" and the tracker of its distribution speaks for it (a vendor .deb has no candidate).
+        $offered = $candidate !== '' && $version !== '' && DpkgVersion::compare($candidate, $version) > 0;
+        $distribution = in_array($origin, ['', 'ubuntu', 'debian'], true) || ($origin === 'dpkg/status' && $offered && self::hasSecurityRevision($version));
 
         $trackerKey = self::trackerOf($osId);
         if ($distribution && $release !== null && $trackerKey !== null) {
@@ -259,7 +264,7 @@ class SecurityCves
         // tracker of the distribution says nothing about this CVE (the feed asks the Ubuntu tracker only for the critical and high CVEs that
         // are not fixed): the distribution backports fixes without changing the upstream version, so "below the NVD fix" does not mean
         // "not fixed" and must not be shown as "no fix available" (with an advice to uninstall). It is listed as not assessed, the least urgent.
-        if ($distribution && $release !== null && $trackerKey !== null && $origin !== 'dpkg/status' && self::hasSecurityRevision($version)) {
+        if ($distribution && $release !== null && $trackerKey !== null && ($origin !== 'dpkg/status' || $offered) && self::hasSecurityRevision($version)) {
             // The device offers a newer build of the package (2:8.2.3995-1ubuntu2.37 for ...2.36) with the same upstream version: that is where the
             // distribution puts its backports, so the update is what to do, not "nothing to do until Ubuntu assesses it".
             if ($candidate !== '' && DpkgVersion::compare($candidate, $version) > 0) {
@@ -269,7 +274,7 @@ class SecurityCves
             return ['status' => 'not_triaged', 'fixed' => $fixed];
         }
 
-        return ['status' => $origin === 'dpkg/status' ? 'no_source' : 'no_fix', 'fixed' => $fixed];
+        return ['status' => $origin === 'dpkg/status' && ! $offered ? 'no_source' : 'no_fix', 'fixed' => $fixed];
     }
 
     /** Whether a dpkg version carries a security revision of the distribution (-1ubuntu2.36, -0ubuntu0.22.04.1, ~deb11u5, +deb12u3). */
