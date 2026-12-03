@@ -16,6 +16,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ### Fixed
 - Security: a finding of a package with CVEs (vim) no longer hides the update the device offers. When some CVEs have no fix yet and an update fixes the others, the finding keeps its most urgent status, but its advice has the apt line and the row of the update has the red shield (`UpdateCves`, `UpdatePackages` in the details); a newer build of a security release of Ubuntu / Debian (2:8.2.3995-1ubuntu2.37 for 2.36) is "update available", not "not yet assessed".
+- Remediate of a script run that only detected (manual remediation) goes on in the same run instead of adding a second one: the row shows pending, sent and then the result, with the output of the whole run (agents 1.44.0+; older agents get a new run as before). Agent 1.44.0: the manifest of a run has `attempt`, and the agent remembers and reports each attempt (`docs/agent-api.md`).
 - Security: a rescan of all devices (new feed, changed rules) no longer makes the stale findings of a device that has been offline for weeks current again; it is scanned by its first report after it wakes up.
 - Read-only API: a ping-only device no longer reports `platform: windows` (the column default) and `agent_outdated: true`; both are `null` / `false` for it.
 - Security collections of a device that is busy are no longer failed with `MaxAttemptsExceededException`: waiting for the collection before it (`WithoutOverlapping`) counted as an attempt; now only real errors count (3), within an hour.

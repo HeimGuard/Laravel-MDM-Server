@@ -36,6 +36,9 @@ class Device extends Model
 
     public const COMMANDS = DeviceCommand::COMMANDS;
 
+    /** Agents from this version run the same script run again as its next attempt (Remediate of a run that only detected). */
+    public const SCRIPT_ATTEMPT_VERSION = '1.44.0';
+
     /** Agents from this version report the progress and the result of their commands. */
     public const TRACKING_VERSION = '1.8.0';
 
@@ -583,6 +586,12 @@ class Device extends Model
     public function getAgentVersionAttribute(): ?string
     {
         return $this->data->machine->AgentVersion ?? null;
+    }
+
+    /** The agent takes the same script run again as its next attempt (agents 1.44.0+); older ones get a new run. */
+    public function getRerunsScriptRunsAttribute(): bool
+    {
+        return $this->agent_version !== null && version_compare($this->agent_version, self::SCRIPT_ATTEMPT_VERSION, '>=');
     }
 
     public function getAgentOutdatedAttribute(): bool

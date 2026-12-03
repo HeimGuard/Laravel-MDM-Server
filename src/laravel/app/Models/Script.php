@@ -166,6 +166,14 @@ class Script extends Model
         };
     }
 
+    /** The latest run on the device, when it only detected and found something to remediate. */
+    private function detectedRun(Device $device): ?ScriptRun
+    {
+        $latest = $this->runs()->where('device_id', $device->id)->latest('id')->first();
+
+        return $latest !== null && $latest->status === 'noncompliant' && $latest->detectsOnly ? $latest : null;
+    }
+
     /**
      * Queues a run on each device that can run it and triggers the agents. Returns the runs. A
      * script with manual remediation only detects, unless $remediate (Remediate on a device).
@@ -178,7 +186,14 @@ class Script extends Model
         $detectOnly = $this->detectsOnly && ! $remediate;
         $runs = Device::query()->whereIn('id', $deviceIds)->get()
             ->filter(fn (Device $device) => $this->unavailableReason($device) === null)
-            ->map(function (Device $device) use ($user, $detectOnly) {
+            ->map(function (Device $device) use ($user, $detectOnly, $remediate) {
+                // Remediate after a detection that found something: the same run goes on (its next attempt), not a second one.
+                if ($remediate && $device->rerunsScriptRuns && ($detected = $this->detectedRun($device)) !== null) {
+                    $detected->continueAsRemediation($this, $user);
+                    $device->queueCommand('runScripts');
+
+                    return $detected;
+                }
                 // A newer run replaces a waiting one of the same script.
                 $this->runs()->where('device_id', $device->id)->where('status', 'pending')->update(['status' => 'superseded']);
 
