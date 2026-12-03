@@ -1,0 +1,97 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Device;
+use App\Models\User;
+use App\Services\ApiRedactionService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+/** The read-only API (/api/v1): a user token, GET only, and never a secret or a certificate. */
+class ReadApiTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function device(): Device
+    {
+        $device = new Device;
+        $device->token = hash('sha256', 'read-api-secret-token');
+        $device->name = 'web01';
+        $device->os = 'Ubuntu 24.04';
+        $device->tags = ['servers'];
+        $device->public_key = ['kty' => 'EC', 'crv' => 'P-256', 'x' => 'AAAA', 'y' => 'BBBB'];
+        $device->data = json_encode(['machine' => ['Hostname' => 'web01', 'AgentVersion' => '1.43.0', 'Platform' => 'linux', 'ServerKeyFingerprint' => 'abcd', 'ApiToken' => 'leak-me', 'Drives' => []]]);
+        $device->save();
+        $device->recordInventory('service', 'nginx', ['State' => 'running', 'Password' => 'leak-me']);
+        $device->recordValues(['cpu' => 12.5]);
+
+        return $device->fresh();
+    }
+
+    private function token(): string
+    {
+        return User::factory()->create()->createToken('test', ['*'])->plainTextToken;
+    }
+
+    public function test_it_needs_a_token_and_answers_json(): void
+    {
+        $this->get('/api/v1/devices')->assertUnauthorized()->assertJsonStructure(['message']);
+        $this->withHeader('Authorization', 'Bearer nonsense')->get('/api/v1/devices')->assertUnauthorized();
+        // The token of a device is not a token of a user.
+        $this->withHeader('Authorization', 'Bearer read-api-secret-token')->get('/api/v1/devices')->assertUnauthorized();
+    }
+
+    public function test_it_lists_and_shows_devices_without_secrets(): void
+    {
+        $device = $this->device();
+        $auth = ['Authorization' => 'Bearer '.$this->token()];
+
+        $this->withHeaders($auth)->getJson('/api/v1/devices?tag=servers')
+            ->assertOk()->assertJsonPath('data.0.name', 'web01')->assertJsonPath('meta.total', 1);
+        $this->withHeaders($auth)->getJson('/api/v1/devices?tag=nothing')->assertOk()->assertJsonPath('meta.total', 0);
+
+        $body = $this->withHeaders($auth)->getJson('/api/v1/devices/'.$device->id)->assertOk()->assertJsonPath('data.report.machine.Hostname', 'web01')->getContent();
+        foreach (['leak-me', 'read-api-secret-token', hash('sha256', 'read-api-secret-token'), 'AAAA', 'ServerKeyFingerprint', 'public_key', '"token"'] as $secret) {
+            $this->assertStringNotContainsString($secret, $body);
+        }
+    }
+
+    public function test_the_inventory_and_values_are_read_without_secrets(): void
+    {
+        $device = $this->device();
+        $auth = ['Authorization' => 'Bearer '.$this->token()];
+
+        $inventory = $this->withHeaders($auth)->getJson("/api/v1/devices/{$device->id}/inventory?kind=service")->assertOk()
+            ->assertJsonPath('data.0.name', 'nginx')->assertJsonPath('data.0.data.State', 'running');
+        $this->assertStringNotContainsString('leak-me', $inventory->getContent());
+        $this->withHeaders($auth)->getJson("/api/v1/devices/{$device->id}/values")->assertOk()->assertJsonPath('data.0.key', 'cpu')->assertJsonPath('data.0.value', 12.5);
+        $this->withHeaders($auth)->getJson("/api/v1/devices/{$device->id}/values/history")->assertUnprocessable();
+        $this->withHeaders($auth)->getJson("/api/v1/devices/{$device->id}/values/history?key=cpu")->assertOk()->assertJsonCount(1, 'data');
+        foreach (['events', 'findings', 'alerts', 'commands', 'script-runs'] as $resource) {
+            $this->withHeaders($auth)->getJson("/api/v1/devices/{$device->id}/$resource")->assertOk()->assertJsonStructure(['data', 'meta' => ['page', 'per_page', 'total']]);
+        }
+        foreach (['events', 'findings', 'alerts', 'sites', 'neighbours'] as $resource) {
+            $this->withHeaders($auth)->getJson("/api/v1/$resource")->assertOk()->assertJsonStructure(['data', 'meta']);
+        }
+        $this->withHeaders($auth)->getJson('/api/v1/devices/999999')->assertNotFound();
+    }
+
+    public function test_it_only_reads(): void
+    {
+        $device = $this->device();
+        $auth = ['Authorization' => 'Bearer '.$this->token()];
+
+        foreach (['post', 'put', 'patch', 'delete'] as $method) {
+            $this->withHeaders($auth)->json($method, '/api/v1/devices/'.$device->id)->assertStatus(405);
+        }
+        $this->assertNotNull(Device::find($device->id));
+    }
+
+    public function test_the_redaction_drops_secrets_at_any_depth(): void
+    {
+        $clean = ApiRedactionService::clean(['Name' => 'x', 'Switch' => ['Password' => 'p', 'Community' => 'public', 'Port' => 3], 'Steps' => [['Secret' => 's', 'Path' => '/']], 'TlsCertificate' => 'pem', 'private_key' => 'k']);
+
+        $this->assertSame(['Name' => 'x', 'Switch' => ['Port' => 3], 'Steps' => [['Path' => '/']]], $clean);
+    }
+}
