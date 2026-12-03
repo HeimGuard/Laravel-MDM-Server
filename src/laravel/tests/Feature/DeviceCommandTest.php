@@ -416,6 +416,24 @@ class DeviceCommandTest extends TestCase
         $this->assertNull($device->cvesFixedByUpdate(''));
     }
 
+    public function test_an_update_has_a_red_shield_when_the_finding_has_no_fix_for_its_other_cves(): void
+    {
+        $this->actingAs(User::factory()->create());
+        SecurityRule::syncBuiltIn();
+        $rule = SecurityRule::query()->detection()->get()->first(fn ($rule) => ! $rule->isEvent);
+        $device = $this->device(AgentScript::version(), []);
+        SecurityFinding::query()->create([
+            'device_id' => $device->id, 'security_rule_id' => $rule->id, 'fingerprint' => 'vim', 'severity' => 'high', 'message' => 'vim: known vulnerabilities',
+            'details' => ['Status' => SecurityCves::STATUSES['no_fix'], 'PackageNames' => 'vim, vim-common, xxd', 'Cves' => 'CVE-2026-1, CVE-2026-2',
+                'UpdateCves' => 'CVE-2026-1', 'UpdatePackages' => 'vim, vim-common'],
+            'occurrences' => 1, 'first_seen_at' => now(), 'last_seen_at' => now(),
+        ]);
+
+        $device = $device->fresh();
+        $this->assertSame('CVE-2026-1', $device->cvesFixedByUpdate('vim-common'));
+        $this->assertNull($device->cvesFixedByUpdate('xxd'), 'its update is not offered');
+    }
+
     public function test_a_cumulative_update_that_fixes_the_missing_msrc_update_has_a_red_shield(): void
     {
         $this->actingAs(User::factory()->create());

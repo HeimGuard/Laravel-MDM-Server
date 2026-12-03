@@ -403,6 +403,9 @@ class SecurityCvesTest extends TestCase
         $this->assertSame('not_triaged', SecurityCves::affecting([$cve], $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
         // An update the device offers is still "update available".
         $this->assertSame('update_available', SecurityCves::affecting([$cve], ['Candidate' => '2:9.1.0016-1ubuntu7.1'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
+        // A newer build of the same upstream version is where the distribution puts a backport: the update is the advice, not "nothing to do".
+        $this->assertSame('update_available', SecurityCves::affecting([$cve], ['Candidate' => '2:8.2.3995-1ubuntu2.37'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
+        $this->assertSame('not_triaged', SecurityCves::affecting([$cve], ['Candidate' => '2:8.2.3995-1ubuntu2.36'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status'], 'the same build is no update');
         // A build without a security revision stays judged by the ranges.
         $this->assertSame('no_fix', SecurityCves::affecting([$cve], ['Version' => '2:8.2.3995-1'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
     }

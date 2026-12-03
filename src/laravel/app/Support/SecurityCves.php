@@ -260,6 +260,12 @@ class SecurityCves
         // are not fixed): the distribution backports fixes without changing the upstream version, so "below the NVD fix" does not mean
         // "not fixed" and must not be shown as "no fix available" (with an advice to uninstall). It is listed as not assessed, the least urgent.
         if ($distribution && $release !== null && $trackerKey !== null && $origin !== 'dpkg/status' && self::hasSecurityRevision($version)) {
+            // The device offers a newer build of the package (2:8.2.3995-1ubuntu2.37 for ...2.36) with the same upstream version: that is where the
+            // distribution puts its backports, so the update is what to do, not "nothing to do until Ubuntu assesses it".
+            if ($candidate !== '' && DpkgVersion::compare($candidate, $version) > 0) {
+                return ['status' => 'update_available', 'fixed' => $fixed];
+            }
+
             return ['status' => 'not_triaged', 'fixed' => $fixed];
         }
 
@@ -443,10 +449,16 @@ class SecurityCves
      * What to do about it, by where the package comes from: one line per kind of action that is needed.
      *
      * @param  array<int, array>  $items  the binary packages of the finding
+     * @param  bool  $updatable  an update fixes some of the CVEs, whatever the status of the finding is
      */
-    public static function remediation(array $items, array $affecting): string
+    public static function remediation(array $items, array $affecting, bool $updatable = false): string
     {
         $statuses = array_unique(array_column($affecting, 'status'));
+        // Some CVEs are fixed by an update the device offers although the most urgent status of the others is "no fix": the update is still advice.
+        if ($updatable) {
+            $statuses[] = 'update_available';
+            $statuses = array_unique($statuses);
+        }
         $names = implode(' ', array_unique(array_filter(array_map(fn ($item) => (string) ($item['Name'] ?? ''), $items))));
         $first = $items[0] ?? [];
         $source = strtolower((string) ($first['Source'] ?? ''));

@@ -99,6 +99,39 @@ class SecurityPoliciesTest extends TestCase
         $this->assertStringNotContainsString('linux-headers', array_values($found)[0]['item']['Packages'], 'headers are not loaded');
     }
 
+    public function test_an_update_that_fixes_some_cves_is_advice_even_when_others_have_no_fix_yet(): void
+    {
+        // vim: one CVE is released in 2:9.1.0016-1ubuntu7.21 (the device offers it), the other is still needed. The finding says "no fix"
+        // (the most urgent), but the update has to be offered: UpdateCves / UpdatePackages say what it fixes and the advice has the apt line.
+        $cves = [
+            ['id' => 'CVE-2026-1', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['vim' => ['noble' => ['released', '2:9.1.0016-1ubuntu7.21']]]],
+            ['id' => 'CVE-2026-2', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['vim' => ['noble' => ['needed', '']]]],
+        ];
+        $items = [
+            $this->deb('vim', '2:9.1.0016-1ubuntu7.20', null, ['Candidate' => '2:9.1.0016-1ubuntu7.21']),
+            $this->deb('vim-common', '2:9.1.0016-1ubuntu7.20', 'vim', ['Candidate' => '2:9.1.0016-1ubuntu7.21']),
+            $this->deb('xxd', '2:9.1.0016-1ubuntu7.20', 'vim'),
+        ];
+
+        $found = array_values(SecurityScanner::matches($this->cveRule($cves, '^(vim|xxd)'), $items, ['release' => 'noble', 'os' => 'ubuntu']));
+
+        $this->assertCount(1, $found);
+        $item = $found[0]['item'];
+        $this->assertSame('no fix available yet', $item['Status']);
+        $this->assertSame('CVE-2026-1', $item['UpdateCves']);
+        $this->assertSame('vim, vim-common, xxd', $item['UpdatePackages'], 'the tracker has the fix for every binary package of vim');
+        $this->assertStringContainsString('sudo apt update', $item['Remediation']);
+    }
+
+    public function test_a_finding_without_an_update_has_no_update_fields(): void
+    {
+        $cves = $this->cves(1, ['vim' => ['noble' => ['needed', '']]]);
+        $found = array_values(SecurityScanner::matches($this->cveRule($cves, '^vim'), [$this->deb('vim', '2:9.1.0016-1ubuntu7.20')], ['release' => 'noble', 'os' => 'ubuntu']));
+
+        $this->assertArrayNotHasKey('UpdateCves', $found[0]['item']);
+        $this->assertStringNotContainsString('sudo apt update', $found[0]['item']['Remediation']);
+    }
+
     public function test_the_fingerprint_of_one_package_is_the_one_it_always_had(): void
     {
         $rule = $this->cveRule($this->cves(1, ['foo' => ['resolute' => ['needed', '']]]), '^foo');
