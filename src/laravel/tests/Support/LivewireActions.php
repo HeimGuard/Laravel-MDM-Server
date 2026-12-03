@@ -80,6 +80,7 @@ final class LivewireActions
                 'deviceChanged' => $ui,
             ],
             L\Job\DataTable::class => [
+                'dataset' => $admin,            // the payloads of the jobs and the exceptions of the failed ones
                 'runNow' => $admin,
                 'stop' => $admin,
                 'trace' => $admin,

@@ -5,7 +5,7 @@ namespace App\Livewire\Job;
 use Illuminate\Support\Facades\Gate;
 use SteelAnts\DataTable\Livewire\DataTableComponent;
 use SteelAnts\LaravelBoilerplate\RenderCasts\FormatDateTime;
-use SteelAnts\LaravelBoilerplate\Services\JobsService;
+use App\Services\JobsService;
 
 /**
  * Waiting and failed jobs. The rows come from JobsService (the same for every queue driver),
@@ -17,12 +17,14 @@ class DataTable extends DataTableComponent
     public bool $failed = false;
 
     public $listeners = [
-        'jobAdded'   => '$refresh',
+        'jobAdded' => '$refresh',
         'closeModal' => '$refresh',
     ];
 
     public function dataset(): array
     {
+        Gate::authorize('is-system-admin');
+
         return ($this->failed ? JobsService::failed() : JobsService::jobs())->all();
     }
 
@@ -30,20 +32,20 @@ class DataTable extends DataTableComponent
     {
         if ($this->failed) {
             return [
-                'id'        => $row['id'],
-                'uuid'      => $row['uuid'],
-                'name'      => $row['name'],
-                'queue'     => '[' . $row['connection'] . '] ' . $row['queue'],
+                'id' => $row['id'],
+                'uuid' => $row['uuid'],
+                'name' => $row['name'],
+                'queue' => '[' . $row['connection'] . '] ' . $row['queue'],
                 'failed_at' => $row['failed_at'],
             ];
         }
 
         return [
-            'id'           => $row['id'],
-            'uuid'         => $row['uuid'],
-            'name'         => $row['name'],
-            'queue'        => $row['queue'],
-            'status'       => $row['status'],
+            'id' => $row['id'],
+            'uuid' => $row['uuid'],
+            'name' => $row['name'],
+            'queue' => $row['queue'],
+            'status' => $row['status'],
             'available_at' => $row['available_at'],
         ];
     }
@@ -52,18 +54,18 @@ class DataTable extends DataTableComponent
     {
         if ($this->failed) {
             return [
-                'uuid'      => __('UUID'),
-                'queue'     => __('Queue'),
-                'name'      => __('Name'),
+                'uuid' => __('UUID'),
+                'queue' => __('Queue'),
+                'name' => __('Name'),
                 'failed_at' => __('Failed At'),
             ];
         }
 
         return [
-            'uuid'         => __('UUID'),
-            'queue'        => __('Queue'),
-            'name'         => __('Name'),
-            'status'       => __('Status'),
+            'uuid' => __('UUID'),
+            'queue' => __('Queue'),
+            'name' => __('Name'),
+            'status' => __('Status'),
             'available_at' => __('Available At'),
         ];
     }
@@ -76,8 +78,8 @@ class DataTable extends DataTableComponent
     {
         $badges = [
             'processing' => ['text-bg-primary', __('Processing')],
-            'delayed'    => ['text-bg-info', __('Delayed')],
-            'waiting'    => ['text-bg-secondary', __('Waiting')],
+            'delayed' => ['text-bg-info', __('Delayed')],
+            'waiting' => ['text-bg-secondary', __('Waiting')],
         ];
 
         [$class, $label] = $badges[$value] ?? $badges['waiting'];
@@ -88,7 +90,7 @@ class DataTable extends DataTableComponent
     public function renderCasts(): array
     {
         return [
-            'failed_at'    => FormatDateTime::class,
+            'failed_at' => FormatDateTime::class,
             'available_at' => FormatDateTime::class,
         ];
     }
@@ -98,40 +100,40 @@ class DataTable extends DataTableComponent
         if ($this->failed) {
             return [
                 [
-                    'type'        => 'livewire',
-                    'action'      => 'trace',
-                    'parameters'  => $item['uuid'],
-                    'text'        => __('Trace'),
+                    'type' => 'livewire',
+                    'action' => 'trace',
+                    'parameters' => $item['uuid'],
+                    'text' => __('Trace'),
                     'actionClass' => '',
-                    'iconClass'   => 'fas fa-bug',
+                    'iconClass' => 'fas fa-bug',
                 ],
                 [
-                    'type'        => 'livewire',
-                    'action'      => 'retry',
-                    'parameters'  => $item['uuid'],
-                    'text'        => __('Retry'),
+                    'type' => 'livewire',
+                    'action' => 'retry',
+                    'parameters' => $item['uuid'],
+                    'text' => __('Retry'),
                     'actionClass' => '',
-                    'iconClass'   => 'fas fa-sync',
+                    'iconClass' => 'fas fa-sync',
                 ],
             ];
         }
 
         return [
             [
-                'type'        => 'livewire',
-                'action'      => 'runNow',
-                'parameters'  => $item['id'],
-                'text'        => __('Run now'),
+                'type' => 'livewire',
+                'action' => 'runNow',
+                'parameters' => $item['id'],
+                'text' => __('Run now'),
                 'actionClass' => '',
-                'iconClass'   => 'fas fa-play',
+                'iconClass' => 'fas fa-play',
             ],
             [
-                'type'        => 'livewire',
-                'action'      => 'stop',
-                'parameters'  => $item['id'],
-                'text'        => __('Delete'),
+                'type' => 'livewire',
+                'action' => 'stop',
+                'parameters' => $item['id'],
+                'text' => __('Delete'),
                 'actionClass' => '',
-                'iconClass'   => 'fas fa-trash',
+                'iconClass' => 'fas fa-trash',
             ],
         ];
     }
