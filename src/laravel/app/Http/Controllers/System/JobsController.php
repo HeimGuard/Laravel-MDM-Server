@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\System;
 
 use App\Http\Controllers\BaseController;
+use App\Services\QueueJobsService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use SteelAnts\LaravelBoilerplate\Helpers\JobHelper;
@@ -17,7 +18,9 @@ class JobsController extends BaseController
 
         return view('system.job.index', [
             'layout' => config('boilerplate.layouts.system'),
-            'waiting_count' => Job::count(),
+            'waiting_count' => QueueJobsService::isDatabase() ? Job::count() : QueueJobsService::waiting(),
+            'queue_driver' => QueueJobsService::driver(),
+            'queue_jobs' => QueueJobsService::driver() === 'redis' ? rescue(fn () => QueueJobsService::redisJobs(), [], false) : [],
             'failed_count' => FailedJob::count(),
             'jobs_classes' => $jobClasses,
         ]);
@@ -39,7 +42,7 @@ class JobsController extends BaseController
 
     public function stop()
     {
-        DB::table('jobs')->delete();
+        QueueJobsService::isDatabase() ? DB::table('jobs')->delete() : QueueJobsService::clear();
 
         return redirect()->route('system.jobs.index')->with('success', __('Waiting jobs stopped!'));
     }
