@@ -238,6 +238,19 @@ class SecurityCvesTest extends TestCase
         $this->assertSame('trixie', SecurityCves::release(['Id' => 'debian', 'Version' => '13', 'Codename' => null]));
     }
 
+    public function test_an_outdated_package_with_a_candidate_has_an_update_source_even_when_apt_reports_dpkg_status(): void
+    {
+        // OSMC (Debian 11): bind9-libs ...u5 is no longer in any index (Origin dpkg/status), the repository offers ...u6.
+        $cve = ['id' => 'CVE-1', 'severity' => 'high', 'ranges' => [[null, '9.99', null]], 'debian' => ['bind9' => ['bullseye' => ['released', '1:9.16.50-1~deb11u6']]]];
+        $item = ['Name' => 'bind9-libs', 'Version' => '1:9.16.50-1~deb11u5', 'SourcePackage' => 'bind9', 'Source' => 'dpkg', 'Origin' => 'dpkg/status', 'Candidate' => '1:9.16.50-1~deb11u6'];
+
+        $affecting = SecurityCves::affecting([$cve], $item, 'bullseye', 'osmc');
+        $this->assertSame('update_available', $affecting['CVE-1']['status']);
+        // The candidate is the fix: with the installed one fixed the CVE is gone.
+        $this->assertSame([], SecurityCves::affecting([$cve], ['Version' => '1:9.16.50-1~deb11u6', 'Origin' => 'Debian', 'Candidate' => null] + $item, 'bullseye', 'osmc'));
+        $this->assertSame('bullseye', SecurityCves::release(['Id' => 'osmc', 'Version' => '2026.05-1', 'Codename' => 'bullseye']));
+    }
+
     public function test_a_cve_of_arm_cores_is_found_only_on_an_arm_device(): void
     {
         $cve = ['id' => 'CVE-2025-10263', 'severity' => 'high', 'ranges' => [], 'arch' => ['arm64'], 'ubuntu' => ['linux' => ['resolute' => ['released', '7.0.0-31.31']]]];
