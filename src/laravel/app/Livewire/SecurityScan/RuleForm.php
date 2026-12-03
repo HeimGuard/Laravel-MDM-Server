@@ -2,6 +2,7 @@
 
 namespace App\Livewire\SecurityScan;
 
+use App\Jobs\RescanSecurity;
 use App\Models\Device;
 use App\Models\SecurityEvent;
 use App\Models\SecurityInventory;
@@ -202,7 +203,7 @@ class RuleForm extends Component
         $rule = $this->ruleId ? SecurityRule::query()->custom()->findOrFail($this->ruleId) : new SecurityRule(['origin' => SecurityRule::CUSTOM, 'enabled' => $definition['enabled'] ?? true]);
         $rule->fill(SecurityRule::attributesFor($definition))->save();
         if (! $rule->isParser) {
-            SecurityScanner::scanAll();
+            RescanSecurity::dispatch();
         }
 
         $this->dispatch('securityRuleSaved');

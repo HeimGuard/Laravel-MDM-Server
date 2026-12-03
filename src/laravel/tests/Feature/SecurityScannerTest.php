@@ -821,6 +821,8 @@ class SecurityScannerTest extends TestCase
         $admin = User::factory()->create();
         config(['boilerplate.system_admins' => [(string) $admin->id]]);
 
+        // The rescan of a rule that changed is a job: here it runs at once.
+        config(['queue.default' => 'sync']);
         // A rule switched off takes its findings with it.
         $rule = SecurityRule::query()->where('key', 'software.remote-access')->first();
         $this->actingAs($admin);
@@ -871,6 +873,18 @@ class SecurityScannerTest extends TestCase
         $this->actingAs(User::factory()->create());
         Livewire::test(Page::class, ['tab' => 'rules'])->call('toggleRule', $builtIn->id)->assertForbidden();
         Livewire::test(RuleForm::class)->assertForbidden();
+    }
+
+    public function test_scan_again_is_a_job_not_part_of_the_web_request(): void
+    {
+        $admin = User::factory()->create();
+        config(['boilerplate.system_admins' => [(string) $admin->id]]);
+        Queue::fake();
+
+        // Scanning every device in the request outlasted its 30 seconds (Bugsink HEIMGUARD-4).
+        $this->actingAs($admin);
+        Livewire::test(Page::class)->call('rescan')->assertHasNoErrors();
+        Queue::assertPushedOn(SecurityInbox::QUEUE, \App\Jobs\RescanSecurity::class);
     }
 
     public function test_the_pages_show_the_findings(): void
