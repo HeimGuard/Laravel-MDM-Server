@@ -381,6 +381,19 @@ class DeviceCommandTest extends TestCase
         $this->assertSame(0, DB::table('device_alert_dismissals')->count());
     }
 
+    public function test_widget_lists_app_updates_whatever_its_severity_with_one_action_for_all(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $row = fn ($id) => ['Id' => $id, 'Version' => '1', 'Avaliable' => '2', 'Source' => 'winget'];
+        $this->device(AgentScript::version(), ['packages_updates' => [$row('Git.Git')]]);
+        $this->device(AgentScript::version(), ['packages_updates' => [$row('7zip.7zip')]]);
+
+        // Apps only are an info alert, the default minimum is warning: still listed, with the button for both devices.
+        Livewire::test(SmartAlerts::class)
+            ->assertSee('1 update available')
+            ->assertSee('Install all (2 devices)');
+    }
+
     public function test_dismissed_agent_update_shows_again_for_a_newer_release(): void
     {
         $this->actingAs(User::factory()->create());
