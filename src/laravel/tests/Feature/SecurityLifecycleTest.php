@@ -176,6 +176,22 @@ class SecurityLifecycleTest extends TestCase
         $this->assertNull($finding->fresh()->stale_at, 'a report that finds it again makes it current');
     }
 
+    public function test_a_rescan_of_all_devices_leaves_a_silent_device_stale(): void
+    {
+        $device = $this->device();
+        $this->groupedRule();
+        $this->send(['software' => $this->soup(), 'os' => [['Id' => 'ubuntu', 'Name' => 'Ubuntu', 'Version' => '26.04', 'Codename' => 'resolute']]]);
+        $device->securityInventory()->update(['collected_at' => now()->subDays(20)]);
+        SecurityScanner::sweep();
+        $finding = $this->open()->first();
+        $this->assertNotNull($finding->stale_at);
+        $seen = $finding->last_seen_at;
+
+        SecurityScanner::scanAll();
+        $this->assertNotNull($finding->fresh()->stale_at, 'a new feed does not wake a device that is offline');
+        $this->assertEquals($seen, $finding->fresh()->last_seen_at);
+    }
+
     public function test_the_findings_of_a_rule_that_is_off_are_resolved_instead_of_staying_open(): void
     {
         $this->device();

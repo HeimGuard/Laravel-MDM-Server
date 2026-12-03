@@ -395,7 +395,13 @@ class SecurityScanner
     public static function scanAll(): array
     {
         $counts = ['opened' => 0, 'resolved' => 0];
-        $ids = SecurityInventory::query()->pluck('device_id');
+        // A device that has not reported for the stale days is left alone: its findings are stale (sweep) and a scan would make them current
+        // again (scan() clears stale_at) on data that is weeks old. It is scanned with the new rules by its first report after it wakes up,
+        // because the scan of a report compares the rules of the feed with what the last scan of the device used.
+        $days = self::staleDays();
+        $ids = SecurityInventory::query()
+            ->when($days > 0, fn ($query) => $query->where('collected_at', '>=', now()->subDays($days)))
+            ->pluck('device_id');
         foreach (Device::query()->whereIn('id', $ids)->get() as $device) {
             $result = self::scan($device);
             $counts['opened'] += $result['opened'];
