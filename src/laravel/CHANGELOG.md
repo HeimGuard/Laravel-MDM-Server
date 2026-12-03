@@ -16,6 +16,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ### Fixed
 - Security: *Scan again* (and a rule that is switched on or saved) scans the devices in a background job instead of the web request, which ran out of its 30 seconds with many devices (`Maximum execution time`).
+- Remediate of a script run that only detected (manual remediation) goes on in the same run instead of adding a second one: the row shows pending, sent and then the result, with the output of the whole run (agents 1.44.0+; older agents get a new run as before). Agent 1.44.0: the manifest of a run has `attempt`, and the agent remembers and reports each attempt (`docs/agent-api.md`).
 - Security: a rescan of all devices (new feed, changed rules) no longer makes the stale findings of a device that has been offline for weeks current again; it is scanned by its first report after it wakes up.
 - Read-only API: a ping-only device no longer reports `platform: windows` (the column default) and `agent_outdated: true`; both are `null` / `false` for it.
 - Security collections of a device that is busy are no longer failed with `MaxAttemptsExceededException`: waiting for the collection before it (`WithoutOverlapping`) counted as an attempt; now only real errors count (3), within an hour.
