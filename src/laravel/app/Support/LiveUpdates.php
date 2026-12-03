@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Events\DevicesChanged;
+use Illuminate\Support\Facades\Log;
 use Laravel\Reverb\Application;
 use Laravel\Reverb\Protocols\Pusher\EventDispatcher;
 use Throwable;
@@ -16,7 +17,8 @@ class LiveUpdates
         try {
             DevicesChanged::dispatch($deviceId, $what);
         } catch (Throwable $e) {
-            report($e);
+            // Reverb being down is expected (and says nothing of a bug), so it is only logged, not reported.
+            Log::warning('Live update not sent: '.$e->getMessage());
         }
     }
 
