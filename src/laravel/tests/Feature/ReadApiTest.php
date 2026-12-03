@@ -57,6 +57,16 @@ class ReadApiTest extends TestCase
         }
     }
 
+    public function test_a_ping_only_device_has_no_platform_and_is_never_outdated(): void
+    {
+        $ping = new Device;
+        $ping->forceFill(['kind' => 'ping', 'name' => 'printer', 'os' => '', 'token' => hash('sha256', '10.0.0.9'), 'ping_address' => '10.0.0.9', 'ping_prefix' => 24])->save();
+        $auth = ['Authorization' => 'Bearer '.$this->token()];
+
+        $this->withHeaders($auth)->getJson('/api/v1/devices/'.$ping->id)
+            ->assertOk()->assertJsonPath('data.kind', 'ping')->assertJsonPath('data.platform', null)->assertJsonPath('data.agent_outdated', false);
+    }
+
     public function test_the_inventory_and_values_are_read_without_secrets(): void
     {
         $device = $this->device();
