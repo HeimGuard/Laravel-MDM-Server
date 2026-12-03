@@ -704,6 +704,7 @@
     "Scan ports of :ip": "Ports von :ip scannen",
     "Scan the open ports of :ip and read what each service returns": "Die offenen Ports von :ip scannen und lesen, was jeder Dienst zurückgibt",
     "Scanned: :opened new, :resolved resolved.": "Gescannt: :opened neu, :resolved gelöst.",
+    "Scanning all devices.": "Alle Geräte werden gescannt.",
     "Scanning ports": "Ports werden gescannt",
     "Scanning the ports": "Ports werden gescannt",
     "Scanning through :agent": "Scannt über :agent",

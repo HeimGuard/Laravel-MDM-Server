@@ -2,6 +2,7 @@
 
 namespace App\Livewire\SecurityScan;
 
+use App\Jobs\RescanSecurity;
 use App\Jobs\SyncSecurityFeed;
 use App\Livewire\Concerns\RemediatesFindings;
 use App\Models\Device;
@@ -13,7 +14,6 @@ use App\Models\SecurityRule;
 use App\Support\SecurityFeed;
 use App\Support\SecurityInbox;
 use App\Support\SecurityRules;
-use App\Support\SecurityScanner;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
@@ -111,7 +111,7 @@ class Page extends Component
         $rule->update(['enabled' => ! $rule->enabled]);
         // A parser takes effect with the next collections, a detection rule now.
         if (! $rule->isParser) {
-            SecurityScanner::scanAll();
+            RescanSecurity::dispatch();
         }
     }
 
@@ -156,8 +156,9 @@ class Page extends Component
     public function rescan(): void
     {
         Gate::authorize('is-system-admin');
-        $counts = SecurityScanner::scanAll();
-        alert()->success(__('Scanned: :opened new, :resolved resolved.', $counts))->now();
+        // A job: the scan of every device does not fit in a web request (30 seconds).
+        RescanSecurity::dispatch();
+        alert()->success(__('Scanning all devices.'))->now();
     }
 
     #[On('securityRuleSaved')]
