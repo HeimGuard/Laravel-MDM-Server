@@ -23,6 +23,8 @@ class DataTable extends DataTableComponent
 
     public function dataset(): array
     {
+        Gate::authorize('is-system-admin');
+
         return ($this->failed ? JobsService::failed() : JobsService::jobs())->all();
     }
 
