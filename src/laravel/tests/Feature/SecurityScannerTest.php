@@ -873,6 +873,18 @@ class SecurityScannerTest extends TestCase
         Livewire::test(RuleForm::class)->assertForbidden();
     }
 
+    public function test_scan_again_is_a_job_not_part_of_the_web_request(): void
+    {
+        $admin = User::factory()->create();
+        config(['boilerplate.system_admins' => [(string) $admin->id]]);
+        Queue::fake();
+
+        // Scanning every device in the request outlasted its 30 seconds (Bugsink HEIMGUARD-4).
+        $this->actingAs($admin);
+        Livewire::test(Page::class)->call('rescan')->assertHasNoErrors();
+        Queue::assertPushedOn(SecurityInbox::QUEUE, \App\Jobs\RescanSecurity::class);
+    }
+
     public function test_the_pages_show_the_findings(): void
     {
         $this->withoutVite();

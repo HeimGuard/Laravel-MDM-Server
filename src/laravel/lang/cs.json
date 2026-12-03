@@ -704,6 +704,7 @@
     "Scan ports of :ip": "Skenovat porty :ip",
     "Scan the open ports of :ip and read what each service returns": "Naskenovat otevřené porty :ip a přečíst, co každá služba vrací",
     "Scanned: :opened new, :resolved resolved.": "Naskenováno: :opened nových, :resolved vyřešených.",
+    "Scanning all devices.": "Skenují se všechna zařízení.",
     "Scanning ports": "Skenuji porty",
     "Scanning the ports": "Skenuji porty",
     "Scanning through :agent": "Skenuje se přes :agent",
