@@ -16,7 +16,7 @@
         "laravel/tinker": "^3.0",
         "livewire/livewire": "^3.6",
         "sentry/sentry-laravel": "^4.31",
-        "steelants/laravel-boilerplate": "^2.6",
+        "steelants/laravel-boilerplate": "dev-claude/youthful-hamilton-qdbb3b as 2.6.99",
         "steelants/laravel-boilerplate.dashboard": "dev-main",
         "steelants/laravel-general": "^1.1"
     },
