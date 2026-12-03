@@ -20,6 +20,7 @@ RUN apk add --no-cache \
         php84-pdo_mysql \
         php84-pdo_pgsql \
         php84-pdo_sqlite \
+        php84-pecl-redis \
         php84-posix \
         php84-session \
         php84-simplexml \
