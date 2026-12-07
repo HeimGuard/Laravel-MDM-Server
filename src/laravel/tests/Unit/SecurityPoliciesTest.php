@@ -313,4 +313,44 @@ class SecurityPoliciesTest extends TestCase
             $this->assertSame([], SecurityRules::errors($rule), $rule['key']);
         }
     }
+    public function test_an_update_in_the_list_of_updates_is_the_candidate_of_a_package_the_agent_sent_none_for(): void
+    {
+        // Chrome of an old agent: no Candidate in the software, but the report lists "google-chrome-stable 158..." as an apt update.
+        $cves = [['id' => 'CVE-2026-1', 'severity' => 'critical', 'ranges' => [[null, '157.0.0', null]]]];
+        $chrome = ['Name' => 'google-chrome-stable', 'Version' => '155.0.8059.39-1', 'Source' => 'dpkg'];
+        $offered = SecurityRules::offeredVersions([['Title' => 'google-chrome-stable 158.0.8127.107-1', 'Status' => 'installable'], ['Title' => 'KB5000001 Security Update']]);
+        $this->assertSame(['google-chrome-stable' => '158.0.8127.107-1'], $offered, 'a title that is not "package version" is no package');
+
+        $without = array_values(SecurityScanner::matches($this->cveRule($cves, '^google-chrome'), [$chrome], ['release' => 'noble', 'os' => 'ubuntu']));
+        $this->assertSame('no fix available yet', $without[0]['item']['Status']);
+
+        $with = array_values(SecurityScanner::matches($this->cveRule($cves, '^google-chrome'), [$chrome], ['release' => 'noble', 'os' => 'ubuntu', 'updates' => $offered]));
+        $this->assertSame('update available', $with[0]['item']['Status']);
+        $this->assertSame('google-chrome-stable', $with[0]['item']['UpdatePackages']);
+        $this->assertStringContainsString('sudo apt update', $with[0]['item']['Remediation']);
+
+        // The same version offered as the installed one is no update, and the agent's own Candidate is not replaced.
+        $this->assertSame([], array_filter(SecurityRules::withOffered([$chrome], ['google-chrome-stable' => '155.0.8059.39-1']), fn ($item) => isset($item['Candidate'])));
+        $own = ['Candidate' => '156.0-1'] + $chrome;
+        $this->assertSame('156.0-1', SecurityRules::withOffered([$own], $offered)[0]['Candidate']);
+    }
+
+    public function test_a_package_with_a_candidate_is_not_without_a_source_of_updates(): void
+    {
+        // qemu-system-data 1:10.2.1+ds-1ubuntu3.3: apt says dpkg/status (the build left the index), 3.4 is offered.
+        $item = ['Name' => 'qemu-system-data', 'Version' => '1:10.2.1+ds-1ubuntu3.3', 'Source' => 'dpkg', 'Origin' => 'dpkg/status', 'Candidate' => '1:10.2.1+ds-1ubuntu3.4', 'UpdateAvailable' => true, 'NoUpdateSource' => true];
+        $rule = ['key' => 'x', 'source' => 'software', 'when' => ['all' => [['field' => 'NoUpdateSource', 'op' => 'true']]]];
+
+        $this->assertSame([], SecurityRules::matching($rule, [$item]));
+        $this->assertCount(1, SecurityRules::matching($rule, [['Candidate' => null, 'UpdateAvailable' => false] + $item]), 'a vendor .deb without a candidate still has none');
+    }
+
+    public function test_a_package_that_is_no_longer_installed_has_no_finding(): void
+    {
+        // vim of server-git: the finding was open although the inventory has no vim; a scan of an inventory without it finds nothing (and resolves it).
+        $rule = $this->cveRule($this->cves(3, ['vim' => ['jammy' => ['needed', '']]]), '^(vim|xxd)');
+        $with = [$this->deb('vim-common', '2:8.2.3995-1ubuntu2.36', 'vim'), $this->deb('libc6', '2.35-0ubuntu3.13', 'glibc')];
+        $this->assertCount(1, SecurityScanner::matches($rule, $with, ['release' => 'jammy', 'os' => 'ubuntu']));
+        $this->assertSame([], SecurityScanner::matches($rule, [$with[1]], ['release' => 'jammy', 'os' => 'ubuntu']));
+    }
 }
