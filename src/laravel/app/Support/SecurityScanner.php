@@ -547,7 +547,29 @@ class SecurityScanner
     {
         $os = SecurityInventory::query()->where('device_id', $device->id)->first()?->items('os')[0] ?? null;
 
-        return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null];
+        return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null, 'updates' => self::aptUpdates($device)];
+    }
+
+    /**
+     * The updates apt offers the device (its `os_update` rows, "libdrm2 2.4.134-3~ubuntu0.26.04.1"): package => version. An agent that
+     * does not send the Candidate of a package (an old one) still reports the update, and a finding must not say "no fix available yet"
+     * (and advise to uninstall the package) for a package the device itself says it can update. A held package is not an offer.
+     *
+     * @return array<string, string>
+     */
+    private static function aptUpdates(Device $device): array
+    {
+        $updates = [];
+        foreach ($device->inventoryDefinitions()->where('key', 'os_update')->whereNotNull('last_data')->get(['last_data']) as $definition) {
+            $row = is_array($definition->last_data) ? $definition->last_data : [];
+            $title = trim((string) ($row['Title'] ?? ''));
+            if ($title === '' || strtolower((string) ($row['Status'] ?? '')) === 'held' || ! preg_match('/^(\S+) (\S+)$/', $title, $m)) {
+                continue;
+            }
+            $updates[strtolower($m[1])] = $m[2];
+        }
+
+        return $updates;
     }
 
     /** Names of a finding of a threshold in its message; the details have them all. */
@@ -631,6 +653,11 @@ class SecurityScanner
                 // Headers, tools, perf and libc headers of the kernel source are not loaded: a kernel CVE is not a hole of them.
                 if (SecurityCves::isKernelDevelopment($item)) {
                     continue;
+                }
+                // The agent did not send the Candidate (an old one): the update the device reports for the package is it.
+                if (($item['Candidate'] ?? '') === '' && strtolower((string) ($item['Source'] ?? '')) === 'dpkg'
+                    && ($offered = ($context['updates'] ?? [])[strtolower((string) ($item['Name'] ?? ''))] ?? null) !== null) {
+                    $item['Candidate'] = $offered;
                 }
                 $affecting = SecurityCves::affecting($definition['cves'], $item, $context['release'] ?? null, $context['os'] ?? null, $index, $context['arch'] ?? null);
                 if ($affecting === []) {
