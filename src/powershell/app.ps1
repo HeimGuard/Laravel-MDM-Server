@@ -6982,23 +6982,236 @@ function Sync-PortScan {
     $script:PortScanCommand = $null
 }
 
+function Invoke-DockerApi {
+    # One request to the Docker engine over its socket (a Unix socket; on Windows the named pipe) as HTTP/1.0, so the answer is not
+    # chunked and ends when the connection closes (agents 1.47.0+). The `docker` command cannot create a container from the settings of
+    # another one. Returns Status and Body; throws when the engine cannot be reached.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Method,
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        $Body = $null,
+        [int]$TimeoutSeconds = 120
+    )
+
+    [byte[]]$payload = @()
+    if ($null -ne $Body) { $payload = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Body -Depth 30 -Compress)) }
+    [System.IO.Stream]$stream = $null
+    try {
+        if ($IsWindows) {
+            $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'docker_engine', [System.IO.Pipes.PipeDirection]::InOut)
+            $pipe.Connect(5000)
+            $stream = $pipe
+        } else {
+            [string]$socketPath = if (Test-Path -Path /var/run/docker.sock) { '/var/run/docker.sock' } else { '/run/docker.sock' }
+            $socket = [System.Net.Sockets.Socket]::new([System.Net.Sockets.AddressFamily]::Unix, [System.Net.Sockets.SocketType]::Stream, [System.Net.Sockets.ProtocolType]::Unspecified)
+            $socket.Connect([System.Net.Sockets.UnixDomainSocketEndPoint]::new($socketPath))
+            $networkStream = [System.Net.Sockets.NetworkStream]::new($socket, $true)
+            $networkStream.ReadTimeout = $TimeoutSeconds * 1000
+            $stream = $networkStream
+        }
+        [string]$head = "$Method $Path HTTP/1.0`r`nHost: docker`r`nContent-Type: application/json`r`nContent-Length: $($payload.Length)`r`nConnection: close`r`n`r`n"
+        [byte[]]$headBytes = [System.Text.Encoding]::ASCII.GetBytes($head)
+        $stream.Write($headBytes, 0, $headBytes.Length)
+        if ($payload.Length -gt 0) { $stream.Write($payload, 0, $payload.Length) }
+        $stream.Flush()
+        $memory = [System.IO.MemoryStream]::new()
+        $stream.CopyTo($memory)
+        [string]$text = [System.Text.Encoding]::UTF8.GetString($memory.ToArray())
+        [int]$split = $text.IndexOf("`r`n`r`n")
+        [bool]$valid = $text -match '^HTTP/1\.\d (?<status>\d{3})'
+        if ($split -lt 0 -or -not $valid) { throw 'The Docker engine gave no valid answer' }
+        [int]$status = [int]$Matches['status']
+        if ($text.Substring(0, $split) -match '(?i)transfer-encoding:\s*chunked') { throw 'The Docker engine answered in chunks' }
+
+        return @{ Status = $status; Body = $text.Substring($split + 4) }
+    }
+    finally {
+        if ($stream) { $stream.Dispose() }
+    }
+}
+
+function Get-DockerApiJson {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    $answer = Invoke-DockerApi -Method GET -Path $Path
+    if ($answer.Status -ne 200) { throw "GET $Path answered $($answer.Status): $("$($answer.Body)".Trim())" }
+
+    return ($answer.Body | ConvertFrom-Json -AsHashtable)
+}
+
+function ConvertTo-DockerEndpoint {
+    # The settings of one network of a container as the endpoint of a new one: its fixed address, links and aliases (without the short
+    # id of the old container, which Docker adds itself).
+    param (
+        $Endpoint,
+        [string]$OldId
+    )
+
+    [hashtable]$result = @{}
+    if ($Endpoint) {
+        if ($Endpoint['IPAMConfig']) { $result['IPAMConfig'] = $Endpoint['IPAMConfig'] }
+        if ($Endpoint['Links']) { $result['Links'] = $Endpoint['Links'] }
+        [string[]]$aliases = @($Endpoint['Aliases'] | Where-Object { $_ -and -not ("$_".Length -eq 12 -and $OldId.StartsWith("$_")) } | ForEach-Object { "$_" })
+        if ($aliases.Count -gt 0) { $result['Aliases'] = $aliases }
+    }
+
+    return $result
+}
+
+function Restore-DockerContainer {
+    # Puts the old container back after a recreate that did not work: the new one is removed (its volumes are the old one's, they stay),
+    # the old one gets its name again and is started when it was running.
+    param (
+        [string]$OldId,
+        [string]$Name,
+        [string]$NewId,
+        [bool]$WasRunning
+    )
+
+    try {
+        if ($NewId) { [void](Invoke-DockerApi -Method DELETE -Path "/containers/${NewId}?force=true&v=false") }
+        [void](Invoke-DockerApi -Method POST -Path "/containers/$OldId/rename?name=$Name")
+        if ($WasRunning) { [void](Invoke-DockerApi -Method POST -Path "/containers/$OldId/start") }
+    }
+    catch {
+        # Nothing more can be done here; the old container is still there under its temporary name.
+    }
+}
+
+function Invoke-DockerRecreate {
+    # Recreates one container on the image it already has pulled (agents 1.47.0+), from its own settings like Watchtower does: what the
+    # container was started with is taken from `inspect`, minus what only repeats the defaults of the old image (so the new image's
+    # defaults, its environment and command, apply). The old container is stopped and kept under another name until the new one has
+    # been up for a few seconds; if anything fails it is put back. Volumes (also anonymous ones) are mounted again. Returns Result
+    # `recreated`, `manual` (not touched: what it needs cannot be reproduced) or `failed` (the old container is back), and Message.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Id,
+        [Parameter(Mandatory = $true)]
+        [string]$Reference
+    )
+
+    [hashtable]$old = Get-DockerApiJson -Path "/containers/$Id/json"
+    [string]$oldId = "$($old['Id'])"
+    [string]$name = "$($old['Name'])".TrimStart('/')
+    [hashtable]$config = $old['Config']
+    [hashtable]$hostConfig = $old['HostConfig']
+    [string]$mode = "$($hostConfig['NetworkMode'])"
+    if ($name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$') { return @{ Result = 'manual'; Message = "$name (unusual name)" } }
+    if ($config['Labels'] -and $config['Labels'].ContainsKey('com.docker.swarm.service.id')) { return @{ Result = 'manual'; Message = "$name (part of a Swarm service)" } }
+    if ($mode -like 'container:*') { return @{ Result = 'manual'; Message = "$name (uses the network of another container)" } }
+    if ($hostConfig['AutoRemove']) { return @{ Result = 'manual'; Message = "$name (started with --rm)" } }
+    [string]$ownName = [System.Net.Dns]::GetHostName()
+    if ($ownName -and $oldId.StartsWith($ownName)) { return @{ Result = 'manual'; Message = "$name (the agent runs in it)" } }
+
+    [hashtable]$oldImage = Get-DockerApiJson -Path "/images/$($old['Image'])/json"
+    [hashtable]$newImage = Get-DockerApiJson -Path "/images/$([uri]::EscapeDataString($Reference))/json"
+    [hashtable]$imageConfig = if ($oldImage['Config']) { $oldImage['Config'] } else { @{} }
+
+    # What only repeats the defaults of the old image is not carried over.
+    foreach ($field in 'Cmd', 'Entrypoint', 'WorkingDir', 'User', 'StopSignal', 'Healthcheck') {
+        if ($config.ContainsKey($field) -and (ConvertTo-Json -InputObject $config[$field] -Compress -Depth 10) -eq (ConvertTo-Json -InputObject $imageConfig[$field] -Compress -Depth 10)) { $config.Remove($field) }
+    }
+    foreach ($field in 'Labels', 'ExposedPorts', 'Volumes') {
+        if (-not $config[$field] -or -not $imageConfig[$field]) { continue }
+        foreach ($entry in @($config[$field].Keys)) {
+            if ($imageConfig[$field].ContainsKey($entry) -and (ConvertTo-Json -InputObject $imageConfig[$field][$entry] -Compress) -eq (ConvertTo-Json -InputObject $config[$field][$entry] -Compress)) { $config[$field].Remove($entry) }
+        }
+    }
+    [string[]]$imageEnv = if ($imageConfig['Env']) { @($imageConfig['Env']) } else { @() }
+    $config['Env'] = @(@($config['Env']) | Where-Object { $_ -and $imageEnv -notcontains $_ })
+    if ("$($config['Hostname'])" -eq $oldId.Substring(0, 12)) { $config.Remove('Hostname') }
+    # Docker Compose remembers the image the container was made from.
+    if ($config['Labels'] -and $config['Labels'].ContainsKey('com.docker.compose.image')) { $config['Labels']['com.docker.compose.image'] = "$($newImage['Id'])" }
+
+    # Volumes the container got from the image (anonymous ones) are mounted again by their name, else the new container would start empty.
+    [string[]]$binds = if ($hostConfig['Binds']) { @($hostConfig['Binds']) } else { @() }
+    [string[]]$targets = @(@($hostConfig['Mounts']) | Where-Object { $_ } | ForEach-Object { "$($_['Target'])" })
+    foreach ($mount in @($old['Mounts'])) {
+        if (-not $mount -or $mount['Type'] -ne 'volume') { continue }
+        [string]$destination = "$($mount['Destination'])"
+        if ($targets -contains $destination -or @($binds | Where-Object { $_ -like "*:$destination" -or $_ -like "*:${destination}:*" }).Count -gt 0) { continue }
+        $binds += "$($mount['Name']):$destination$(if (-not $mount['RW']) { ':ro' })"
+    }
+    $hostConfig['Binds'] = $binds
+
+    # The network of the container (NetworkMode) is joined when it is created, the others afterwards.
+    [hashtable]$networks = if ($old['NetworkSettings'] -and $old['NetworkSettings']['Networks']) { $old['NetworkSettings']['Networks'] } else { @{} }
+    [string]$primary = if ($mode -and $mode -ne 'default' -and $networks.ContainsKey($mode)) { $mode } elseif ($networks.ContainsKey('bridge')) { 'bridge' } else { '' }
+    [bool]$joinsNetworks = $mode -notin 'host', 'none'
+    [hashtable]$body = $config.Clone()
+    $body['Image'] = $Reference
+    $body['HostConfig'] = $hostConfig
+    if ($joinsNetworks -and $primary) {
+        $body['NetworkingConfig'] = @{ EndpointsConfig = @{ $primary = (ConvertTo-DockerEndpoint -Endpoint $networks[$primary] -OldId $oldId) } }
+    }
+
+    [bool]$wasRunning = [bool]$old['State']['Running']
+    [string]$backup = "$name-old-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    [string]$newId = ''
+    try {
+        if ($wasRunning) {
+            $stop = Invoke-DockerApi -Method POST -Path "/containers/$oldId/stop?t=30"
+            if ($stop.Status -notin 204, 304) { return @{ Result = 'failed'; Message = "$name could not be stopped: $("$($stop.Body)".Trim())" } }
+        }
+        $rename = Invoke-DockerApi -Method POST -Path "/containers/$oldId/rename?name=$backup"
+        if ($rename.Status -ne 204) {
+            if ($wasRunning) { [void](Invoke-DockerApi -Method POST -Path "/containers/$oldId/start") }
+            return @{ Result = 'failed'; Message = "$name could not be renamed: $("$($rename.Body)".Trim())" }
+        }
+        $create = Invoke-DockerApi -Method POST -Path "/containers/create?name=$name" -Body $body
+        if ($create.Status -ne 201) {
+            Restore-DockerContainer -OldId $oldId -Name $name -NewId '' -WasRunning $wasRunning
+            return @{ Result = 'failed'; Message = "$name could not be created: $("$($create.Body)".Trim())" }
+        }
+        $newId = "$(($create.Body | ConvertFrom-Json -AsHashtable)['Id'])"
+        if ($joinsNetworks) {
+            foreach ($network in @($networks.Keys | Where-Object { $_ -ne $primary -and $_ -notin 'host', 'none' })) {
+                $connect = Invoke-DockerApi -Method POST -Path "/networks/$([uri]::EscapeDataString($network))/connect" -Body @{ Container = $newId; EndpointConfig = (ConvertTo-DockerEndpoint -Endpoint $networks[$network] -OldId $oldId) }
+                if ($connect.Status -ne 200) { throw "network ${network}: $("$($connect.Body)".Trim())" }
+            }
+        }
+        if ($wasRunning) {
+            $start = Invoke-DockerApi -Method POST -Path "/containers/$newId/start"
+            if ($start.Status -notin 204, 304) { throw "it did not start: $("$($start.Body)".Trim())" }
+            # A new image that crashes at once is not kept: the old container comes back.
+            Start-Sleep -Seconds 5
+            [hashtable]$state = (Get-DockerApiJson -Path "/containers/$newId/json")['State']
+            if (-not $state['Running']) { throw "it stopped right after it started (exit code $($state['ExitCode']))" }
+        }
+    }
+    catch {
+        Restore-DockerContainer -OldId $oldId -Name $name -NewId $newId -WasRunning $wasRunning
+        return @{ Result = 'failed'; Message = "$name was not recreated, the previous container is back: $($_.Exception.Message)" }
+    }
+    # Its volumes are used by the new container: only the container is removed.
+    try { [void](Invoke-DockerApi -Method DELETE -Path "/containers/${oldId}?v=false&force=true") } catch { }
+
+    return @{ Result = 'recreated'; Message = $name }
+}
+
 function Update-DockerImages {
     # Runs in a background job (agents 1.47.0+). Pulls the newer image of every container that has one (Get-DockerImageUpdates) and
-    # recreates the containers of Docker Compose projects (`docker compose up -d --no-deps <services>`: only a service whose image
-    # changed is recreated). A container that was not started by Compose (docker run) is only pulled: what it was started with cannot
-    # be told reliably from the container, so it is left running and reported to be recreated by hand. Emits progress objects, then one
-    # object with Done.
+    # recreates the containers on it: a container of a Docker Compose project by `docker compose up -d --no-deps <services>` (only a
+    # service whose image changed is recreated), every other one (and a Compose one when Docker Compose or the files of its project
+    # are not reachable from here) by Invoke-DockerRecreate. Emits progress objects, then one object with Done.
     [object[]]$outdated = @(Get-DockerImageUpdates | Where-Object { $_.Update })
     [System.Collections.Generic.List[string]]$pulled = [System.Collections.Generic.List[string]]::new()
     [System.Collections.Generic.List[string]]$recreated = [System.Collections.Generic.List[string]]::new()
     [System.Collections.Generic.List[string]]$manual = [System.Collections.Generic.List[string]]::new()
     [System.Collections.Generic.List[string]]$failed = [System.Collections.Generic.List[string]]::new()
     [hashtable]$projects = @{}
+    [System.Collections.Generic.List[hashtable]]$singles = [System.Collections.Generic.List[hashtable]]::new()
 
     [int]$step = 0
     foreach ($item in $outdated) {
         [string]$reference = "$($item.Image)"
-        [PSCustomObject]@{ Progress = [int](80 * $step / $outdated.Count); Message = "Pulling $reference" }
+        [PSCustomObject]@{ Progress = [int](60 * $step / $outdated.Count); Message = "Pulling $reference" }
         $step++
         $output = @(docker pull $reference 2>&1)
         if ($LASTEXITCODE -ne 0) {
@@ -7007,7 +7220,7 @@ function Update-DockerImages {
         }
         $pulled.Add($reference)
 
-        # The containers of this image: Compose ones are recreated, with their project, the others are left as they are.
+        # The containers of this image, running or not: Compose ones are grouped by project, the others recreated one by one.
         foreach ($line in @(docker ps --all --format '{{.ID}}|{{.Names}}|{{.Image}}' 2>$null)) {
             [string[]]$fields = "$line" -split '\|', 3
             if ($fields.Count -lt 3 -or $fields[2] -ne $reference) { continue }
@@ -7018,12 +7231,13 @@ function Update-DockerImages {
             [string]$directory = if ($labels -and $labels.PSObject.Properties['com.docker.compose.project.working_dir']) { "$($labels.'com.docker.compose.project.working_dir')" } else { '' }
             [string]$files = if ($labels -and $labels.PSObject.Properties['com.docker.compose.project.config_files']) { "$($labels.'com.docker.compose.project.config_files')" } else { '' }
             if (-not $project -or -not $service -or -not $directory -or -not $files) {
-                $manual.Add($fields[1])
+                $singles.Add(@{ Id = $fields[0]; Name = $fields[1]; Reference = $reference })
                 continue
             }
             [string]$key = "$project|$directory|$files"
-            if (-not $projects.ContainsKey($key)) { $projects[$key] = @{ Project = $project; Directory = $directory; Files = @($files -split ','); Services = [System.Collections.Generic.List[string]]::new() } }
+            if (-not $projects.ContainsKey($key)) { $projects[$key] = @{ Project = $project; Directory = $directory; Files = @($files -split ','); Services = [System.Collections.Generic.List[string]]::new(); Containers = [System.Collections.Generic.List[hashtable]]::new() } }
             if (-not $projects[$key].Services.Contains($service)) { $projects[$key].Services.Add($service) }
+            $projects[$key].Containers.Add(@{ Id = $fields[0]; Name = $fields[1]; Reference = $reference })
         }
     }
 
@@ -7036,13 +7250,13 @@ function Update-DockerImages {
     foreach ($key in @($projects.Keys)) {
         $entry = $projects[$key]
         $done++
-        [PSCustomObject]@{ Progress = [int](80 + 20 * $done / $projects.Count); Message = "Recreating the containers of $($entry.Project)" }
-        [string[]]$services = @($entry.Services)
+        [PSCustomObject]@{ Progress = [int](60 + 20 * $done / $projects.Count); Message = "Recreating the containers of $($entry.Project)" }
         if (-not $compose -or @($entry.Files | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0) {
-            # Docker Compose is not there, or the files of the project are not where it was started from.
-            foreach ($service in $services) { $manual.Add("$($entry.Project)/$service") }
+            # Docker Compose is not there, or the files of the project are not where it was started from: one by one.
+            foreach ($container in $entry.Containers) { $singles.Add($container) }
             continue
         }
+        [string[]]$services = @($entry.Services)
         [string[]]$composeArguments = @('compose', '--project-name', $entry.Project, '--project-directory', $entry.Directory)
         foreach ($file in @($entry.Files)) { $composeArguments += @('--file', $file) }
         $composeArguments += @('up', '--detach', '--no-deps') + $services
@@ -7054,13 +7268,30 @@ function Update-DockerImages {
         foreach ($service in $services) { $recreated.Add("$($entry.Project)/$service") }
     }
 
+    [int]$single = 0
+    foreach ($container in $singles) {
+        $single++
+        [PSCustomObject]@{ Progress = [int](80 + 20 * $single / $singles.Count); Message = "Recreating $($container.Name)" }
+        try {
+            $outcome = Invoke-DockerRecreate -Id $container.Id -Reference $container.Reference
+            switch ($outcome.Result) {
+                'recreated' { $recreated.Add("$($outcome.Message)") }
+                'manual' { $manual.Add("$($outcome.Message)") }
+                default { $failed.Add("$($outcome.Message)") }
+            }
+        }
+        catch {
+            $failed.Add("$($container.Name): $($_.Exception.Message)")
+        }
+    }
+
     [PSCustomObject]@{ Done = $true; Checked = $outdated.Count; Pulled = @($pulled); Recreated = @($recreated); Manual = @($manual | Sort-Object -Unique); Failed = @($failed) }
 }
 
 function Start-DockerImageUpdate {
     param ($CommandId)
 
-    $script:DockerUpdateJob = Start-AgentJob -Name 'dockerupdate' -Functions 'Update-DockerImages', 'Get-DockerImageUpdates', 'Get-DockerRegistryDigest', 'ConvertFrom-DockerReference' -ScriptBlock {
+    $script:DockerUpdateJob = Start-AgentJob -Name 'dockerupdate' -Functions 'Update-DockerImages', 'Invoke-DockerRecreate', 'Restore-DockerContainer', 'ConvertTo-DockerEndpoint', 'Get-DockerApiJson', 'Invoke-DockerApi', 'Get-DockerImageUpdates', 'Get-DockerRegistryDigest', 'ConvertFrom-DockerReference' -ScriptBlock {
         Update-DockerImages
     }
     $script:DockerUpdateCommand = @{ Id = $CommandId; ProgressSent = Get-Date; Result = $null; Last = $null }
@@ -7095,7 +7326,7 @@ function Sync-DockerImageUpdate {
     if ($result.Checked -eq 0) { $parts.Add('no image has a newer version any more') }
     if (@($result.Pulled).Count -gt 0) { $parts.Add("pulled $(@($result.Pulled).Count) image(s)") }
     if (@($result.Recreated).Count -gt 0) { $parts.Add("recreated $(@($result.Recreated) -join ', ')") }
-    if (@($result.Manual).Count -gt 0) { $parts.Add("to recreate by hand (not started by Docker Compose here): $(@($result.Manual) -join ', ')") }
+    if (@($result.Manual).Count -gt 0) { $parts.Add("to recreate by hand: $(@($result.Manual) -join ', ')") }
     if (@($result.Failed).Count -gt 0) { $parts.Add("failed: $(@($result.Failed) -join '; ')") }
     Write-AgentLog "Docker images: $($parts -join '; ')"
     if (@($result.Failed).Count -gt 0) {
@@ -8040,7 +8271,7 @@ function Invoke-DeviceCommand {
             Start-UpdateJob -CommandId $Id -Params $updateParams
         }
         'updateDockerImages' {
-            # Agents 1.47.0+: the newer images are pulled and the containers of Docker Compose projects recreated (a background job).
+            # Agents 1.47.0+: the newer images are pulled and the containers recreated on them (a background job).
             if ($script:DockerUpdateCommand) {
                 [void](Send-CommandStatus -Id $Id -Status failed -Message 'The Docker images are being updated already')
                 return

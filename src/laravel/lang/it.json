@@ -884,7 +884,7 @@
     "Image update available": "Aggiornamento dell'immagine disponibile",
     "Update Docker images": "Aggiorna le immagini Docker",
     "Update images": "Aggiorna le immagini",
-    "Pull the newer images on :device and recreate the containers of its Docker Compose projects? Those containers restart; the others are only pulled.": "Scaricare le nuove immagini su :device e ricreare i container dei suoi progetti Docker Compose? Questi container si riavviano, gli altri vengono solo scaricati.",
+    "Pull the newer images on :device and recreate the containers on them? The containers restart; if a new one does not stay up, the old one is put back.": "Scaricare le nuove immagini su :device e ricreare i container su di esse? I container si riavviano; se uno nuovo non resta attivo, viene ripristinato il precedente.",
     "Docker is not installed on this device": "Docker non è installato su questo dispositivo",
     ":count container image can be updated|:count container images can be updated": ":count immagine di container può essere aggiornata|:count immagini di container possono essere aggiornate",
     "A newer image is published for this tag in the registry. Pull it and recreate the container to update.": "Nel registro è pubblicata un'immagine più recente per questo tag. Eseguite il pull e ricreate il container per aggiornare.",

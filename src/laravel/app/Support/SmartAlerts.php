@@ -232,7 +232,7 @@ class SmartAlerts
                 'icon' => 'fab fa-docker',
                 'title' => trans_choice(':count container image can be updated|:count container images can be updated', $outdatedImages->count()),
                 'message' => $outdatedImages->take(5)->implode(', ').($outdatedImages->count() > 5 ? ' …' : ''),
-                'action' => ['command' => 'updateDockerImages', 'label' => __('Update images'), 'icon' => 'fas fa-download', 'confirm' => __('Pull the newer images on :device and recreate the containers of its Docker Compose projects? Those containers restart; the others are only pulled.', ['device' => $device->displayName])],
+                'action' => ['command' => 'updateDockerImages', 'label' => __('Update images'), 'icon' => 'fas fa-download', 'confirm' => __('Pull the newer images on :device and recreate the containers on them? The containers restart; if a new one does not stay up, the old one is put back.', ['device' => $device->displayName])],
                 'tab' => 'docker',
             ];
         }

@@ -884,7 +884,7 @@
     "Image update available": "Dostupná aktualizace image",
     "Update Docker images": "Aktualizovat image Docker",
     "Update images": "Aktualizovat image",
-    "Pull the newer images on :device and recreate the containers of its Docker Compose projects? Those containers restart; the others are only pulled.": "Stáhnout nové image na :device a znovu vytvořit kontejnery jeho projektů Docker Compose? Tyto kontejnery se restartují, ostatní se jen stáhnou.",
+    "Pull the newer images on :device and recreate the containers on them? The containers restart; if a new one does not stay up, the old one is put back.": "Stáhnout nové image na :device a znovu na nich vytvořit kontejnery? Kontejnery se restartují; pokud nový kontejner nepoběží, vrátí se původní.",
     "Docker is not installed on this device": "Docker na tomto zařízení není nainstalován",
     ":count container image can be updated|:count container images can be updated": ":count image kontejneru lze aktualizovat|:count image kontejnerů lze aktualizovat",
     "A newer image is published for this tag in the registry. Pull it and recreate the container to update.": "Pro tento tag je v registru novější image. Stáhněte ho (pull) a kontejner znovu vytvořte.",
