@@ -7,6 +7,11 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+### Fixed
+- The Security tab of a device no longer lists the findings of a device that has not reported for `security_stale_days`: they are stale, not what needs attention.
+
+## [1.46.3] - 2026-12-10
+
 ### Security
 - Dependency updates closing 30 Dependabot alerts (#193): Laravel 13.46 (validation, Blade, JSON, signed URL and mass-assignment
   advisories), Symfony 8.2 (host/path routing bypass), Vite 6.4.6 and two transitive npm packages. `quill` has no fixed version yet.
@@ -24,6 +29,9 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - Agent 1.43.0: the updates of Node.js and Python installed directly (not by apt, snap, the Store or winget) and of their global modules: the outdated global npm modules (`npm install --global`) and the modules of the Python of the machine (`pip` without `--user`, not where the distribution manages that Python) are listed in the sections *Node.js* and *Python* and updated by *Update* and Install updates. A Node.js / Python installed for all users on Windows is updated within its major version / series from nodejs.org / python.org (the installer is checked against the published SHA-256 and the signature of its publisher); on Linux a Node.js or Python in `/usr/local` is only listed.
 
 ### Fixed
+- Agent 1.46.3: the security collection no longer holds its logs in the agent's memory as objects: the collection job writes them to a file and the request is built from that file, with the same body (`device/security` is unchanged, the server needs no change). In a test with 60000 rows the agent's memory peak went from about 4 GB to about 0.36 GB. The Docker and web logs have the same 3 MB budget per run as the other logs, and a web log position no longer passes lines the budget did not take.
+- Agent 1.46.2: the security collection of the Linux journal is at most about 3 MB per run (as the Windows logs; the rest comes next time, from the cursor): a busy server no longer sends up to 20000 long messages in one request, and the agent holds less memory during the collection.
+- Agent 1.46.1: the backlog of metrics and pings collected while the server is not reachable is appended to a journal (`backlog-<kind>.jsonl`) instead of rewritten whole on every sample (about 1 GB of disk writes for a few hours without the server); the software scan reuses one buffer for the CVE changelogs instead of allocating one per package.
 - Security: *Packages without a source of updates* and *Network service without a source of updates* no longer list a package for which apt offers a newer build (`UpdateAvailable`): its installed build only left the repository index (apt then reports `dpkg/status`), the package has a repository and the update is the advice (qemu-guest-agent, nftables, Mesa, Samba on the devices of the portal).
 - System > Settings: saving an invalid value no longer ends with an error page (`Setting\Form::onError does not exist`); the validation message is shown.
 - Security: a package that the device is offered an update for is no longer "no fix available yet" / "without a source of updates". The apt updates of the report (`os_update`, e.g. `google-chrome-stable 158.0.8127.107-1`) are the candidate of an installed package whose agent sent none (old agents), so the finding says *update available* with the Update action; a package with a newer `Candidate` is never `NoUpdateSource` (qemu-system-data, bind9-libs with `Origin dpkg/status`), so it is not listed under "Packages without a source of updates". A new list of updates rescans the CVE rules of the device.

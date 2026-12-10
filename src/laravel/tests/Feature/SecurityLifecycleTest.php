@@ -2,12 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Livewire\DeviceSecurity;
 use App\Models\Device;
 use App\Models\SecurityFinding;
 use App\Models\SecurityRule;
 use App\Support\SecurityScanner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Collection;
+use Livewire\Livewire;
 use SteelAnts\LaravelBoilerplate\Models\Setting;
 use SteelAnts\LaravelBoilerplate\Types\SettingDataType;
 use Tests\Concerns\SignsDeviceRequests;
@@ -174,6 +176,19 @@ class SecurityLifecycleTest extends TestCase
 
         SecurityScanner::scan($device);
         $this->assertNull($finding->fresh()->stale_at, 'a report that finds it again makes it current');
+    }
+
+    public function test_the_security_tab_of_a_device_does_not_list_its_stale_findings(): void
+    {
+        $device = $this->device();
+        $this->groupedRule();
+        $this->send(['software' => $this->soup(), 'os' => [['Id' => 'ubuntu', 'Name' => 'Ubuntu', 'Version' => '26.04', 'Codename' => 'resolute']]]);
+        $this->assertCount(1, Livewire::test(DeviceSecurity::class, ['deviceId' => $device->id])->viewData('findings'), 'open before it is silent');
+
+        $device->securityInventory()->update(['collected_at' => now()->subDays(20)]);
+        SecurityScanner::sweep();
+
+        $this->assertCount(0, Livewire::test(DeviceSecurity::class, ['deviceId' => $device->id])->viewData('findings'), 'stale: not what needs attention');
     }
 
     public function test_a_rescan_of_all_devices_leaves_a_silent_device_stale(): void
