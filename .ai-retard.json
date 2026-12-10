@@ -1,7 +1,7 @@
 {
   "app": {
     "dir": "src/laravel",
-    "dockerfile": "FROM php:8.3-cli\nRUN apt-get update && apt-get install -y --no-install-recommends git unzip && rm -rf /var/lib/apt/lists/*\nCOPY --from=composer:2 /usr/bin/composer /usr/bin/composer\nCOPY --from=node:22-slim /usr/local/bin/node /usr/local/bin/node\nCOPY --from=node:22-slim /usr/local/lib/node_modules /usr/local/lib/node_modules\nRUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx\n",
+    "dockerfile": "FROM php:8.4-cli\nRUN apt-get update && apt-get install -y --no-install-recommends git unzip && rm -rf /var/lib/apt/lists/*\nCOPY --from=composer:2 /usr/bin/composer /usr/bin/composer\nCOPY --from=node:22-slim /usr/local/bin/node /usr/local/bin/node\nCOPY --from=node:22-slim /usr/local/lib/node_modules /usr/local/lib/node_modules\nRUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx\n",
     "install": [
       ["composer", "install", "--no-interaction"],
       ["sh", "-c", "[ -f .env ] || cp .env.example .env; grep -q '^APP_KEY=.' .env || php artisan key:generate --force"],
