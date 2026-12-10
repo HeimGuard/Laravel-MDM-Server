@@ -147,7 +147,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.46.0'
+$AgentVersion = '1.46.1'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -1345,7 +1345,10 @@ function Get-DpkgFixedCves {
             $file = [System.IO.File]::OpenRead($path)
             try {
                 $source = if ($name -like '*.gz') { New-Object System.IO.Compression.GZipStream($file, [System.IO.Compression.CompressionMode]::Decompress) } else { $file }
-                $buffer = New-Object byte[] 262144
+                # One buffer for every package: a new 256 KB array per call (a large-object-heap allocation) was most of the
+                # garbage of the software scan, and the heap kept its size.
+                if (-not $script:CveBuffer) { $script:CveBuffer = New-Object byte[] 262144 }
+                [byte[]]$buffer = $script:CveBuffer
                 $read = 0
                 while ($read -lt $buffer.Length) {
                     $count = $source.Read($buffer, $read, $buffer.Length - $read)
@@ -8441,45 +8444,81 @@ function Get-LiveState {
 function Get-Backlog {
     # Data collected while the server could not be reached (agents 1.11.0+): 'metrics' (CPU and
     # memory samples) and 'pings' (results of the ping-only devices), each with the time it was
-    # taken. Kept in backlog-<kind>.json until the server has it, also over a restart.
+    # taken. Kept until the server has it, also over a restart, in backlog-<kind>.jsonl: one JSON
+    # object per line, so a new sample is appended (a few bytes written), not the whole list again.
+    # backlog-<kind>.json (the list of agents before 1.46.1) is read once and moved into the
+    # journal at the next save.
     param ([string]$Kind)
 
     if (-not $script:Backlog) { $script:Backlog = @{} }
+    if (-not $script:BacklogLines) { $script:BacklogLines = @{} }
     if (-not $script:Backlog.ContainsKey($Kind)) {
         $list = New-Object System.Collections.ArrayList
-        $path = "$AgentDir/backlog-$Kind.json"
+        $base = "$AgentDir/backlog-$Kind"
         try {
-            if (Test-Path -Path $path) {
-                foreach ($item in @(Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })) { if ($item) { [void]$list.Add($item) } }
+            if (Test-Path -Path "$base.json") {
+                foreach ($item in @(Get-Content -Path "$base.json" -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })) { if ($item) { [void]$list.Add($item) } }
+            }
+        }
+        catch { Write-AgentLog "Backlog ${Kind}: $($_.Exception.Message)" -ErrorRecord $_ }
+        [int]$lines = 0
+        try {
+            if (Test-Path -Path "$base.jsonl") {
+                foreach ($line in [System.IO.File]::ReadAllLines("$base.jsonl", [System.Text.Encoding]::UTF8)) {
+                    if (-not $line.Trim()) { continue }
+                    $lines++
+                    # A line cut short (power lost while it was appended) is skipped; the others are kept.
+                    try { [void]$list.Add(($line | ConvertFrom-Json)) } catch { }
+                }
             }
         }
         catch { Write-AgentLog "Backlog ${Kind}: $($_.Exception.Message)" -ErrorRecord $_ }
         $script:Backlog[$Kind] = $list
+        $script:BacklogLines[$Kind] = $lines
     }
     return , $script:Backlog[$Kind]
 }
 
 function Save-Backlog {
+    # Rewrites the whole journal as one replacement (a file of the agent is written whole or not at all):
+    # after a batch is sent, and when the journal has grown to twice its limit (see Add-Backlog).
     param ([string]$Kind)
 
     $list = Get-Backlog -Kind $Kind
-    $path = "$AgentDir/backlog-$Kind.json"
+    $base = "$AgentDir/backlog-$Kind"
     try {
-        if ($list.Count -eq 0) { Remove-Item -Path $path -Force -ErrorAction SilentlyContinue; return }
-        Write-AgentFile -Path $path -Text (ConvertTo-Json -InputObject @($list) -Depth 4 -Compress)
+        if ($list.Count -eq 0) {
+            Remove-Item -Path "$base.jsonl", "$base.json" -Force -ErrorAction SilentlyContinue
+            $script:BacklogLines[$Kind] = 0
+            return
+        }
+        $text = (@($list | ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 4 -Compress }) -join "`n") + "`n"
+        Write-AgentFile -Path "$base.jsonl" -Text $text
+        Remove-Item -Path "$base.json" -Force -ErrorAction SilentlyContinue
+        $script:BacklogLines[$Kind] = $list.Count
     }
     catch { Write-AgentLog "Backlog ${Kind} not saved: $($_.Exception.Message)" -ErrorRecord $_ }
 }
 
 function Add-Backlog {
-    # Keeps the newest $Max items (a day of samples every 30 s).
+    # Keeps the newest $Max items (a day of samples every 30 s). The new items are appended to the journal;
+    # the journal is rewritten whole only when it would hold twice $Max lines (then the dropped ones go).
     param ([string]$Kind, $Items, [int]$Max)
 
     $list = Get-Backlog -Kind $Kind
     if ($list.Count -eq 0) { Write-AgentLog "Server not reachable: keeping the $Kind until it is" }
-    foreach ($item in @($Items)) { if ($item) { [void]$list.Add($item) } }
+    $new = @($Items | Where-Object { $_ })
+    foreach ($item in $new) { [void]$list.Add($item) }
     if ($list.Count -gt $Max) { $list.RemoveRange(0, $list.Count - $Max) }
-    Save-Backlog -Kind $Kind
+    if ($new.Count -eq 0) { return }
+    [int]$lines = $script:BacklogLines[$Kind] + $new.Count
+    if ($lines -gt 2 * $Max) { Save-Backlog -Kind $Kind; return }
+    try {
+        $text = (@($new | ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 4 -Compress }) -join "`n") + "`n"
+        [System.IO.File]::AppendAllText("$AgentDir/backlog-$Kind.jsonl", $text, [System.Text.UTF8Encoding]::new($false))
+        $script:BacklogLines[$Kind] = $lines
+    }
+    catch { Write-AgentLog "Backlog ${Kind} not saved: $($_.Exception.Message)" -ErrorRecord $_ }
 }
 
 function Send-Backlog {
