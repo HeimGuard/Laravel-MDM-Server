@@ -147,7 +147,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.44.0'
+$AgentVersion = '1.45.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -5689,6 +5689,10 @@ function Set-PingTargets {
     # address each, checked again here (at most 32).
     param ($Targets)
 
+    if ((Get-PingOnlyLevel) -eq 'off') {
+        $script:PingTargets = @()
+        return
+    }
     $script:PingTargets = @(@($Targets) | Where-Object { $_ } | ForEach-Object {
             $address = $null
             if ("$($_.id)" -match '^[0-9]{1,10}$' -and [System.Net.IPAddress]::TryParse("$($_.address)", [ref]$address) -and $address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
@@ -6372,6 +6376,22 @@ function Get-PortScan {
     param ($Config = (Get-AgentConfig))
 
     return $(if ("$($Config['port_scan'])" -eq 'on') { 'on' } else { 'off' })
+}
+
+function Get-WakeRelayLevel {
+    # wake_relay in config.json: off stops the Wake-on-LAN relay (the portal's wake command is refused),
+    # anything else (the default) is on. Only changed on the device (editing config.json).
+    param ($Config = (Get-AgentConfig))
+
+    return $(if ("$($Config['wake_relay'])" -eq 'off') { 'off' } else { 'on' })
+}
+
+function Get-PingOnlyLevel {
+    # ping_only in config.json: off stops the pings of the ping-only devices (the targets the server gives
+    # are dropped), anything else (the default) is on. Only changed on the device (editing config.json).
+    param ($Config = (Get-AgentConfig))
+
+    return $(if ("$($Config['ping_only'])" -eq 'off') { 'off' } else { 'on' })
 }
 
 function Test-UnicastMac {
@@ -7796,6 +7816,10 @@ function Invoke-DeviceCommand {
             Start-UpdateJob -CommandId $Id -Params $updateParams
         }
         'wake' {
+            if ((Get-WakeRelayLevel) -eq 'off') {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message 'The Wake-on-LAN relay is off on this device (wake_relay in config.json)')
+                return
+            }
             try {
                 $wake = Test-WakeParams -Params $Params
                 $via = @(Send-MagicPacket -Macs $wake.Macs -Broadcasts $wake.Broadcasts) -join ', '

@@ -297,6 +297,7 @@ class SecurityScanner
         $previous = ($scanned['full_at'] ?? 0) > time() - self::FULL_SCAN_AFTER ? ($scanned['rules'] ?? []) : [];
         $next = [];
         $open = null;
+        $offeredState = null;
         $platform = $device->platform;
         foreach (SecurityRule::scanPlan() as $plan) {
             $active = $plan['enabled'] && ($plan['platform'] === 'any' || $plan['platform'] === $platform) && ! self::allowed($plan['rule'], $device);
@@ -310,6 +311,11 @@ class SecurityScanner
                 continue;
             }
             $mark = [$plan['token'].($active ? '' : '!'), $states[$plan['source']] ?? ''];
+            // The CVEs of a package are judged with the updates the device offers: a new list of updates is a new state for these rules.
+            if (isset($plan['rule']->definition['cves'])) {
+                $offeredState ??= md5(json_encode(SecurityRules::offeredVersions(self::offeredUpdates($device))));
+                $mark[1] .= '+'.$offeredState;
+            }
             $before = $previous[$plan['id']] ?? null;
             if ($before !== null && $before[0] === $mark[0] && ($before[1] === $mark[1] || ! $active)) {
                 $next[$plan['id']] = $mark;
@@ -547,29 +553,14 @@ class SecurityScanner
     {
         $os = SecurityInventory::query()->where('device_id', $device->id)->first()?->items('os')[0] ?? null;
 
-        return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null, 'updates' => self::aptUpdates($device)];
+        return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null,
+            'updates' => SecurityRules::offeredVersions(self::offeredUpdates($device))];
     }
 
-    /**
-     * The updates apt offers the device (its `os_update` rows, "libdrm2 2.4.134-3~ubuntu0.26.04.1"): package => version. An agent that
-     * does not send the Candidate of a package (an old one) still reports the update, and a finding must not say "no fix available yet"
-     * (and advise to uninstall the package) for a package the device itself says it can update. A held package is not an offer.
-     *
-     * @return array<string, string>
-     */
-    private static function aptUpdates(Device $device): array
+    /** @return array<int, array> the apt updates the device offers (the `os_update` rows of the report; none for a device that is not on dpkg) */
+    private static function offeredUpdates(Device $device): array
     {
-        $updates = [];
-        foreach ($device->inventoryDefinitions()->where('key', 'os_update')->whereNotNull('last_data')->get(['last_data']) as $definition) {
-            $row = is_array($definition->last_data) ? $definition->last_data : [];
-            $title = trim((string) ($row['Title'] ?? ''));
-            if ($title === '' || strtolower((string) ($row['Status'] ?? '')) === 'held' || ! preg_match('/^(\S+) (\S+)$/', $title, $m)) {
-                continue;
-            }
-            $updates[strtolower($m[1])] = $m[2];
-        }
-
-        return $updates;
+        return $device->platform === 'windows' ? [] : array_values(array_filter($device->updates, 'is_array'));
     }
 
     /** Names of a finding of a threshold in its message; the details have them all. */
@@ -581,7 +572,7 @@ class SecurityScanner
      * with "cves"). Each: fingerprint, message, item (the details), and for a rule with "cves" the
      * severity of its CVEs and "legacy", the fingerprints the packages of the group had when each was a finding.
      *
-     * @param  array{release?: ?string, os?: ?string, kernel?: ?string, arch?: ?string}  $context
+     * @param  array{release?: ?string, os?: ?string, kernel?: ?string, arch?: ?string, updates?: array<string, string>}  $context
      * @return array<string, array{fingerprint: string, message: string, item: array, severity?: string, legacy?: array<int, string>}>
      */
     public static function matches(array $definition, array $items, array $context = []): array
@@ -589,6 +580,10 @@ class SecurityScanner
         if (($definition['source'] ?? null) === 'posture') {
             // A failed apt-get update: the repositories that are the problem and what to do about them (AptUpdate).
             $items = array_map(fn ($item) => is_array($item) && ($item['AptUpdateOk'] ?? null) === false ? $item + AptUpdate::fields($item['AptUpdateErrors'] ?? null) : $item, $items);
+        }
+        // What the device offers (the list of updates) is the candidate of a package whose agent sent none.
+        if (($definition['source'] ?? null) === 'software' && ! empty($context['updates'])) {
+            $items = SecurityRules::withOffered($items, $context['updates']);
         }
         $matching = SecurityRules::matching($definition, $items);
         // A rule with "cves" says what it found by itself (the "message" of the feed counts the CVEs for servers that do not judge them one by one).
@@ -653,11 +648,6 @@ class SecurityScanner
                 // Headers, tools, perf and libc headers of the kernel source are not loaded: a kernel CVE is not a hole of them.
                 if (SecurityCves::isKernelDevelopment($item)) {
                     continue;
-                }
-                // The agent did not send the Candidate (an old one): the update the device reports for the package is it.
-                if (($item['Candidate'] ?? '') === '' && strtolower((string) ($item['Source'] ?? '')) === 'dpkg'
-                    && ($offered = ($context['updates'] ?? [])[strtolower((string) ($item['Name'] ?? ''))] ?? null) !== null) {
-                    $item['Candidate'] = $offered;
                 }
                 $affecting = SecurityCves::affecting($definition['cves'], $item, $context['release'] ?? null, $context['os'] ?? null, $index, $context['arch'] ?? null);
                 if ($affecting === []) {
