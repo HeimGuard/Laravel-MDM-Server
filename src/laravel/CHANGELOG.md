@@ -7,6 +7,8 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+## [1.46.3] - 2026-12-10
+
 ### Added
 - Agent 1.46.0: a newer Docker image is detected. With the slow inventory (every 6 hours) the agent asks the registry for the digest of the tag each container runs (one `HEAD` of the manifest, anonymous, nothing is pulled) and compares it with the digests of the local image; the *Docker* tab marks the containers that have an *Image update available*. Images built locally, pinned by digest or in a private registry are not checked.
 - Agent 1.45.0: two switches in `config.json` for the features that had none: `wake_relay` off stops the Wake-on-LAN relay (the portal's wake command is refused on the device), `ping_only` off stops the pings of the ping-only devices (the targets the server gives are dropped). Both are on by default, as before; only changed on the device (editing `config.json`), the portal cannot change them.
