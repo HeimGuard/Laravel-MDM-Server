@@ -48,6 +48,9 @@ class Device extends Model
     /** Agents from this version update Google Chrome of all users on Windows from Google's MSI (installUpdate "chrome"). */
     public const CHROME_UPDATE_VERSION = '1.26.0';
 
+    /** Agents from this version pull the newer images of the containers and recreate the Compose ones (updateDockerImages). */
+    public const DOCKER_IMAGES_VERSION = '1.47.0';
+
     /** Agents from this version collect and report everything on request (sync). */
     public const SYNC_VERSION = '1.8.2';
 
@@ -495,6 +498,8 @@ class Device extends Model
                 'level' => $this->portScan ?? 'off', 'time' => $this->updated_at?->diffForHumans() ?? '-',
             ]),
             $command === 'scanPorts' && ! PortScanResult::enabled() => __('Port scanning is turned off in the portal'),
+            $command === 'updateDockerImages' && version_compare((string) $this->agent_version, self::DOCKER_IMAGES_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::DOCKER_IMAGES_VERSION]),
+            $command === 'updateDockerImages' && $this->docker === null => __('Docker is not installed on this device'),
             $command === 'sync' && version_compare((string) $this->agent_version, self::SYNC_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::SYNC_VERSION]),
             $command === 'installUpdate' && ($params['kind'] ?? null) === 'pwsh' && version_compare((string) $this->agent_version, self::PWSH_UPDATE_VERSION, '<') => __('The agent is too old for this command'),
             $command === 'installUpdate' && ($params['kind'] ?? null) === 'chrome' && version_compare((string) $this->agent_version, self::CHROME_UPDATE_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::CHROME_UPDATE_VERSION]),

@@ -81,7 +81,7 @@ Agents older than 1.1.0 cannot update themselves and have to be reinstalled via 
 
 The token is stored next to the script (`Token.xml` on Windows, `token` readable by root only on
 Linux) and logs are written to `agent.log`. The agent only executes the commands `turnOff`, `restart`,
-`doUpdates`, `installUpdate`, `updateAgent`, `runScripts`, `sync`, `wake`, `pingNow`, `scanNetwork` and `scanPorts`
+`doUpdates`, `installUpdate`, `updateAgent`, `runScripts`, `sync`, `wake`, `pingNow`, `scanNetwork`, `scanPorts` and `updateDockerImages`
 (`$AllowedCommands` in `app.ps1`); any other name is answered as failed.
 
 ## Checking the agent

@@ -379,6 +379,29 @@ class DeviceCommandTest extends TestCase
         Livewire::test(SmartAlerts::class)->assertSee('1 container image can be updated')->assertSee('nginx:1.27');
     }
 
+    public function test_the_images_of_the_containers_are_updated_on_all_devices_at_once(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $docker = ['docker' => ['containers' => [['Name' => 'web', 'Image' => 'nginx:1.27', 'State' => 'running', 'ImageUpdate' => true]]]];
+        $first = $this->device(AgentScript::version(), $docker, 'token-1');
+        $second = $this->device(AgentScript::version(), $docker, 'token-2');
+        $this->assertSame('updateDockerImages', collect(\App\Support\SmartAlerts::for($first))->firstWhere('key', 'docker_images')['action']['command']);
+
+        Livewire::test(SmartAlerts::class)
+            ->assertSee('Update images (2 devices)')
+            ->call('runForAll', 'docker_images');
+
+        $this->assertSame(1, $first->commands()->where('command', 'updateDockerImages')->count());
+        $this->assertSame(1, $second->commands()->where('command', 'updateDockerImages')->count());
+        $this->assertSame('Update Docker images', $first->commands()->first()->label);
+
+        // An agent before 1.47.0 and a device without Docker are refused, not queued.
+        $old = $this->device('1.46.0', $docker, 'token-3');
+        $this->assertSame('Needs agent 1.47.0 or newer', $old->commandRefusal('updateDockerImages'));
+        $none = $this->device(AgentScript::version(), [], 'token-4');
+        $this->assertSame('Docker is not installed on this device', $none->commandRefusal('updateDockerImages'));
+    }
+
     public function test_dismissed_alerts_stay_hidden_until_they_change(): void
     {
         $this->actingAs(User::factory()->create());

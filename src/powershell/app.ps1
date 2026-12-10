@@ -147,8 +147,8 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.46.0'
-$AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts')
+$AgentVersion = '1.47.0'
+$AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'updateDockerImages')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
     windows = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
@@ -6982,6 +6982,131 @@ function Sync-PortScan {
     $script:PortScanCommand = $null
 }
 
+function Update-DockerImages {
+    # Runs in a background job (agents 1.47.0+). Pulls the newer image of every container that has one (Get-DockerImageUpdates) and
+    # recreates the containers of Docker Compose projects (`docker compose up -d --no-deps <services>`: only a service whose image
+    # changed is recreated). A container that was not started by Compose (docker run) is only pulled: what it was started with cannot
+    # be told reliably from the container, so it is left running and reported to be recreated by hand. Emits progress objects, then one
+    # object with Done.
+    [object[]]$outdated = @(Get-DockerImageUpdates | Where-Object { $_.Update })
+    [System.Collections.Generic.List[string]]$pulled = [System.Collections.Generic.List[string]]::new()
+    [System.Collections.Generic.List[string]]$recreated = [System.Collections.Generic.List[string]]::new()
+    [System.Collections.Generic.List[string]]$manual = [System.Collections.Generic.List[string]]::new()
+    [System.Collections.Generic.List[string]]$failed = [System.Collections.Generic.List[string]]::new()
+    [hashtable]$projects = @{}
+
+    [int]$step = 0
+    foreach ($item in $outdated) {
+        [string]$reference = "$($item.Image)"
+        [PSCustomObject]@{ Progress = [int](80 * $step / $outdated.Count); Message = "Pulling $reference" }
+        $step++
+        $output = @(docker pull $reference 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            $failed.Add("pull of ${reference}: $((($output | Select-Object -Last 1) -as [string]).Trim())")
+            continue
+        }
+        $pulled.Add($reference)
+
+        # The containers of this image: Compose ones are recreated, with their project, the others are left as they are.
+        foreach ($line in @(docker ps --all --format '{{.ID}}|{{.Names}}|{{.Image}}' 2>$null)) {
+            [string[]]$fields = "$line" -split '\|', 3
+            if ($fields.Count -lt 3 -or $fields[2] -ne $reference) { continue }
+            $labels = $null
+            try { $labels = (@(docker inspect --format '{{json .Config.Labels}}' $fields[0] 2>$null) -join '') | ConvertFrom-Json } catch { }
+            [string]$project = if ($labels -and $labels.PSObject.Properties['com.docker.compose.project']) { "$($labels.'com.docker.compose.project')" } else { '' }
+            [string]$service = if ($labels -and $labels.PSObject.Properties['com.docker.compose.service']) { "$($labels.'com.docker.compose.service')" } else { '' }
+            [string]$directory = if ($labels -and $labels.PSObject.Properties['com.docker.compose.project.working_dir']) { "$($labels.'com.docker.compose.project.working_dir')" } else { '' }
+            [string]$files = if ($labels -and $labels.PSObject.Properties['com.docker.compose.project.config_files']) { "$($labels.'com.docker.compose.project.config_files')" } else { '' }
+            if (-not $project -or -not $service -or -not $directory -or -not $files) {
+                $manual.Add($fields[1])
+                continue
+            }
+            [string]$key = "$project|$directory|$files"
+            if (-not $projects.ContainsKey($key)) { $projects[$key] = @{ Project = $project; Directory = $directory; Files = @($files -split ','); Services = [System.Collections.Generic.List[string]]::new() } }
+            if (-not $projects[$key].Services.Contains($service)) { $projects[$key].Services.Add($service) }
+        }
+    }
+
+    [bool]$compose = $false
+    if ($projects.Count -gt 0) {
+        docker compose version 2>&1 | Out-Null
+        $compose = $LASTEXITCODE -eq 0
+    }
+    [int]$done = 0
+    foreach ($key in @($projects.Keys)) {
+        $entry = $projects[$key]
+        $done++
+        [PSCustomObject]@{ Progress = [int](80 + 20 * $done / $projects.Count); Message = "Recreating the containers of $($entry.Project)" }
+        [string[]]$services = @($entry.Services)
+        if (-not $compose -or @($entry.Files | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0) {
+            # Docker Compose is not there, or the files of the project are not where it was started from.
+            foreach ($service in $services) { $manual.Add("$($entry.Project)/$service") }
+            continue
+        }
+        [string[]]$composeArguments = @('compose', '--project-name', $entry.Project, '--project-directory', $entry.Directory)
+        foreach ($file in @($entry.Files)) { $composeArguments += @('--file', $file) }
+        $composeArguments += @('up', '--detach', '--no-deps') + $services
+        $output = @(& docker @composeArguments 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            $failed.Add("recreating $($entry.Project): $((($output | Select-Object -Last 1) -as [string]).Trim())")
+            continue
+        }
+        foreach ($service in $services) { $recreated.Add("$($entry.Project)/$service") }
+    }
+
+    [PSCustomObject]@{ Done = $true; Checked = $outdated.Count; Pulled = @($pulled); Recreated = @($recreated); Manual = @($manual | Sort-Object -Unique); Failed = @($failed) }
+}
+
+function Start-DockerImageUpdate {
+    param ($CommandId)
+
+    $script:DockerUpdateJob = Start-AgentJob -Name 'dockerupdate' -Functions 'Update-DockerImages', 'Get-DockerImageUpdates', 'Get-DockerRegistryDigest', 'ConvertFrom-DockerReference' -ScriptBlock {
+        Update-DockerImages
+    }
+    $script:DockerUpdateCommand = @{ Id = $CommandId; ProgressSent = Get-Date; Result = $null; Last = $null }
+}
+
+function Sync-DockerImageUpdate {
+    # The progress of the job goes to the server; when it ends the command is finished. True when it ended (the inventory is
+    # collected again then, so the images that were updated are no longer reported as outdated).
+    if (-not $script:DockerUpdateJob) { return $false }
+    $update = $script:DockerUpdateCommand
+    foreach ($item in @(Receive-Job -Job $script:DockerUpdateJob -ErrorAction SilentlyContinue)) {
+        if ($item.Done) { $update.Result = $item } elseif ($null -ne $item.Progress) { $update.Last = $item }
+    }
+    if ($update.Last -and ((Get-Date) - $update.ProgressSent).TotalSeconds -ge 3) {
+        $update.ProgressSent = Get-Date
+        [void](Send-CommandStatus -Id $update.Id -Status running -Progress $update.Last.Progress -Message "$($update.Last.Message)")
+    }
+    if ($script:DockerUpdateJob.State -eq 'Running') { return $false }
+
+    $reason = $script:DockerUpdateJob.ChildJobs[0].JobStateInfo.Reason
+    Remove-Job -Job $script:DockerUpdateJob -Force
+    $script:DockerUpdateJob = $null
+    $script:DockerUpdateCommand = $null
+    if (-not $update.Result) {
+        Write-AgentLog "Updating the Docker images failed: $reason" -IsError
+        [void](Send-CommandStatus -Id $update.Id -Status failed -Message "Updating the Docker images failed: $reason")
+        return $true
+    }
+
+    $result = $update.Result
+    [System.Collections.Generic.List[string]]$parts = [System.Collections.Generic.List[string]]::new()
+    if ($result.Checked -eq 0) { $parts.Add('no image has a newer version any more') }
+    if (@($result.Pulled).Count -gt 0) { $parts.Add("pulled $(@($result.Pulled).Count) image(s)") }
+    if (@($result.Recreated).Count -gt 0) { $parts.Add("recreated $(@($result.Recreated) -join ', ')") }
+    if (@($result.Manual).Count -gt 0) { $parts.Add("to recreate by hand (not started by Docker Compose here): $(@($result.Manual) -join ', ')") }
+    if (@($result.Failed).Count -gt 0) { $parts.Add("failed: $(@($result.Failed) -join '; ')") }
+    Write-AgentLog "Docker images: $($parts -join '; ')"
+    if (@($result.Failed).Count -gt 0) {
+        [void](Send-CommandStatus -Id $update.Id -Status failed -Message ($parts -join '; '))
+    } else {
+        [void](Send-CommandStatus -Id $update.Id -Status succeeded -Message ($parts -join '; '))
+    }
+
+    return $true
+}
+
 function Get-WakeInterfaces {
     # The local interfaces in the networks of the broadcast addresses (network broadcast => name and
     # address), so each packet leaves on the interface of its network, not the default route's.
@@ -7914,6 +8039,19 @@ function Invoke-DeviceCommand {
             }
             Start-UpdateJob -CommandId $Id -Params $updateParams
         }
+        'updateDockerImages' {
+            # Agents 1.47.0+: the newer images are pulled and the containers of Docker Compose projects recreated (a background job).
+            if ($script:DockerUpdateCommand) {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message 'The Docker images are being updated already')
+                return
+            }
+            if (-not (Test-DockerInstalled)) {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message 'Docker is not available on this device')
+                return
+            }
+            Start-DockerImageUpdate -CommandId $Id
+            [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message 'Checking the images')
+        }
         'wake' {
             if ((Get-WakeRelayLevel) -eq 'off') {
                 [void](Send-CommandStatus -Id $Id -Status failed -Message 'The Wake-on-LAN relay is off on this device (wake_relay in config.json)')
@@ -8688,6 +8826,7 @@ function Start-Agent {
                 $lastReport = [DateTime]::MinValue
             }
             Sync-PortScan
+            if (Sync-DockerImageUpdate) { $nextInventory = Get-Date }
             Sync-UpdateProgress
             if (Complete-UpdateJob) {
                 # Show what is left right away instead of the pre-update list for 6 hours.
@@ -8731,6 +8870,7 @@ function Start-Agent {
             Test-JobOverdue -Job $inventoryJob -Label 'The inventory collection' -Minutes 180
             Test-JobOverdue -Job $healthJob -Label 'The disk health collection' -Minutes 60
             Test-JobOverdue -Job $securityJob -Label 'The security collection' -Minutes 120
+            Test-JobOverdue -Job $script:DockerUpdateJob -Label 'The update of the Docker images' -Minutes 120
 
             if ($healthJob -and $healthJob.State -ne 'Running') {
                 if ($healthJob.State -eq 'Completed') {

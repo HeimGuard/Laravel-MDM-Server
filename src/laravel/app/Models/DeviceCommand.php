@@ -24,7 +24,7 @@ class DeviceCommand extends Model
     /** Finished commands are kept this many days (the device history). */
     public const KEEP_DAYS = 90;
 
-    public const COMMANDS = ['turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts'];
+    public const COMMANDS = ['turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'updateDockerImages'];
 
     public const STATUSES = ['queued', 'sent', 'running', 'succeeded', 'failed', 'delivered', 'expired', 'cancelled'];
 
@@ -58,6 +58,8 @@ class DeviceCommand extends Model
         'scanNetwork' => 300,
         // A full 1-65535 sweep takes a while; progress keeps it from timing out early.
         'scanPorts' => 1200,
+        // Pulling images takes a while; progress keeps it from timing out early.
+        'updateDockerImages' => 3600,
     ];
 
     /** The largest network an agent scans (a /22: 1022 addresses). */
@@ -357,6 +359,7 @@ class DeviceCommand extends Model
             'sync' => __('Sync'),
             'wake' => __('Wake :name', ['name' => $this->params['title'] ?? '?']),
             'pingNow' => __('Ping :name', ['name' => $this->params['title'] ?? '?']),
+            'updateDockerImages' => __('Update Docker images'),
             'scanNetwork' => __('Scan :network', ['network' => $this->params['cidr'] ?? '?']),
             'scanPorts' => ! empty($this->params['all'])
                 ? __('Scan all ports of :ip', ['ip' => $this->params['ip'] ?? '?'])
@@ -377,6 +380,7 @@ class DeviceCommand extends Model
             'wake' => 'fas fa-power-off',
             'pingNow' => 'fas fa-network-wired',
             'scanNetwork' => 'fas fa-search-location',
+            'updateDockerImages' => 'fab fa-docker',
             'scanPorts' => 'fas fa-plug',
             default => 'fas fa-terminal',
         };
