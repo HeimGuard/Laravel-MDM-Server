@@ -8,6 +8,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ## [Unreleased]
 
 ### Added
+- Agent 1.45.0: two switches in `config.json` for the features that had none: `wake_relay` off stops the Wake-on-LAN relay (the portal's wake command is refused on the device), `ping_only` off stops the pings of the ping-only devices (the targets the server gives are dropped). Both are on by default, as before; only changed on the device (editing `config.json`), the portal cannot change them.
 - Read-only API `/api/v1` for everything around the devices (devices and their report, measured values and history, inventory, events, findings, alerts, commands, script runs, sites, neighbours): GET only, with the token of a user (Profile > API), never the tokens, keys, certificates, passwords or communities (`docs/api.md`).
 - Docker image: the PHP extension `redis` (phpredis) is installed, so `CACHE_STORE`, `SESSION_DRIVER` and `QUEUE_CONNECTION` can be `redis` (`REDIS_HOST`, ...).
 - Sentry: unhandled errors of the server are reported when `SENTRY_LARAVEL_DSN` is set (`sentry/sentry-laravel`); without a DSN nothing is sent, no personal data of the requests and no tracing (`docs/server.md`).
