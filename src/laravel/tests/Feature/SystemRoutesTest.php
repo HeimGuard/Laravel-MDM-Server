@@ -14,7 +14,6 @@ class SystemRoutesTest extends TestCase
     private const CHANGING = [
         'system/log/clear',
         'system/log/delete/laravel.log',
-        'system/backup/run',
         'system/backup/delete/2026-10-01',
         'system/cache/clear',
         'system/jobs/clear',

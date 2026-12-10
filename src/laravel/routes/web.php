@@ -47,6 +47,7 @@ Route::prefix('system')->name('system.')->middleware(['auth', 'is-system-admin']
     Route::get('/user', [UserController::class, 'index'])->name('user.index');
 
     Route::get('/api', [ApiController::class, 'index'])->name('api.index');
+    Route::get('/api/export/{format}', [ApiController::class, 'export'])->whereIn('format', ['openapi', 'insomnia', 'restfox'])->name('api.export');
 
     Route::prefix('jobs')->name('jobs.')->group(function () {
         Route::get('/', [JobsController::class, 'index'])->name('index');
@@ -69,11 +70,8 @@ Route::prefix('system')->name('system.')->middleware(['auth', 'is-system-admin']
 
     Route::prefix('backup')->name('backup.')->group(function () {
         Route::get('/', [BackupController::class, 'index'])->name('index');
-        Route::post('/run', [BackupController::class, 'run'])->name('run');
         Route::post('/delete/{backup_date}', [BackupController::class, 'delete'])->name('delete');
         Route::get('/download/{file_name}', [BackupController::class, 'download'])->name('download');
-        Route::get('/download', [BackupController::class, 'download'])->name('download.latest');
-        Route::post('/restore/{backup_date}', [BackupController::class, 'restore'])->name('restore');
     });
 });
 

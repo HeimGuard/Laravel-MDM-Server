@@ -6,7 +6,7 @@ use App\Models\Device;
 use App\Services\SwitchService;
 use App\Support\Audit;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /**
  * The ports of a ping-only device that nothing reads (a switch without SNMP, a modem, a patch panel), set by hand: how many (from the device

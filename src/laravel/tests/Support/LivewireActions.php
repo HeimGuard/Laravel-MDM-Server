@@ -40,6 +40,12 @@ final class LivewireActions
         $admin = self::ADMIN;
 
         return [
+            L\Backup\Restore::class => [
+                'submit' => $admin,             // Gate::authorize('is-system-admin') in the method
+            ],
+            L\Backup\Run::class => [
+                'refreshStatus' => $ui,         // only reads the status of the backup that is running
+            ],
             L\DeviceAlerts::class => [
                 // The fix an alert offers: restart, update, run a remediation script ... on the device.
                 'runAlert' => $user,            // any signed-in user by design: no roles (restart, update ... on the device)

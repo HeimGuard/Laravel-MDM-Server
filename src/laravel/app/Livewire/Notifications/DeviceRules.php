@@ -6,7 +6,7 @@ use App\Models\AlertRule;
 use App\Models\Device;
 use App\Support\Audit;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /**
  * The bell of a device (as in Beszel): one switch per alert type with its threshold and minutes,

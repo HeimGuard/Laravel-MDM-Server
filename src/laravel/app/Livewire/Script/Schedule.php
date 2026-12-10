@@ -7,7 +7,7 @@ use App\Models\Device;
 use App\Models\Script;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /** Recurring runs of a script: a cron expression and the devices (all, tags, picked ones). */
 #[AllowInModal(ability: 'is-system-admin')]

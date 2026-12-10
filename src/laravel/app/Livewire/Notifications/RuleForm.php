@@ -9,7 +9,7 @@ use App\Models\NotificationSetting;
 use App\Support\AlertEvaluator;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /** Adds or edits one alert rule of the user: type, threshold, minutes and the devices. */
 #[AllowInModal]

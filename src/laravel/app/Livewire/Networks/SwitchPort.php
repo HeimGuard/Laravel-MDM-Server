@@ -6,7 +6,7 @@ use App\Models\Device;
 use App\Services\SwitchService;
 use App\Support\Audit;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /** The devices plugged into a port of a switch (from the card of the switch on the network map): the ones of its network without a port. */
 #[AllowInModal]
