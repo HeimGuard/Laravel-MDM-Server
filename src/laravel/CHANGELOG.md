@@ -7,8 +7,16 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+### Changed
+- The admin UI base is `steelants/laravel-boilerplate` 3.3 (was 2.6): the modal, the backups and the API page come from the package. Starting and restoring a backup run in a modal with its progress.
+- Icons use Font Awesome 7 (`fa-solid`, `fa-regular`, `fa-brands`).
+
+### Added
+- The API page exports the API routes as OpenAPI, Insomnia or Restfox.
+
 ### Fixed
 - The Security tab of a device no longer lists the findings of a device that has not reported for `security_stale_days`: they are stale, not what needs attention.
+- Downloading a backup with the name `..` answered 500 instead of 404.
 
 ## [1.46.3] - 2026-12-10
 

@@ -70,10 +70,8 @@ Route::prefix('system')->name('system.')->middleware(['auth', 'is-system-admin']
 
     Route::prefix('backup')->name('backup.')->group(function () {
         Route::get('/', [BackupController::class, 'index'])->name('index');
-        Route::post('/run', [BackupController::class, 'run'])->name('run');
         Route::post('/delete/{backup_date}', [BackupController::class, 'delete'])->name('delete');
         Route::get('/download/{file_name}', [BackupController::class, 'download'])->name('download');
-        Route::post('/restore/{backup_date}', [BackupController::class, 'restore'])->name('restore');
     });
 });
 

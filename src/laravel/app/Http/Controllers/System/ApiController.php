@@ -5,7 +5,6 @@ namespace App\Http\Controllers\System;
 use App\Http\Controllers\Controller;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
-use SteelAnts\LaravelBoilerplate\Support\ApiExport;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Route;
@@ -13,9 +12,9 @@ use ReflectionClass;
 use ReflectionFunction;
 use ReflectionFunctionAbstract;
 use ReflectionIntersectionType;
-use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionUnionType;
+use SteelAnts\LaravelBoilerplate\Support\ApiExport;
 use Stringable;
 use Throwable;
 
@@ -24,7 +23,7 @@ class ApiController extends Controller
     /**
      * Handle the incoming request.
      *
-     * @return \Illuminate\Http\Response
+     * @return Response
      */
     public function index(Request $request)
     {
@@ -40,17 +39,17 @@ class ApiController extends Controller
     public function export(string $format): Response
     {
         $routes = $this->apiRoutes();
-        $name = config('app.name') . ' API';
+        $name = config('app.name').' API';
 
         [$data, $filename] = match ($format) {
-            'openapi'  => [ApiExport::openApi($routes, $name, url('/')), 'openapi.json'],
+            'openapi' => [ApiExport::openApi($routes, $name, url('/')), 'openapi.json'],
             'insomnia' => [ApiExport::insomnia($routes, $name, url('/')), 'insomnia.json'],
-            'restfox'  => [ApiExport::restfox($routes, $name, url('/')), 'restfox.json'],
+            'restfox' => [ApiExport::restfox($routes, $name, url('/')), 'restfox.json'],
         };
 
         return response(json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 200, [
-            'Content-Type'        => 'application/json',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            'Content-Type' => 'application/json',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
         ]);
     }
 
@@ -60,7 +59,7 @@ class ApiController extends Controller
         $routesCollection = Route::getRoutes();
 
         foreach ($routesCollection as $route) {
-            if (!str_starts_with($route->uri(), 'api')) {
+            if (! str_starts_with($route->uri(), 'api')) {
                 continue;
             }
 
@@ -80,13 +79,13 @@ class ApiController extends Controller
             $phpDocParameters = $reflectionMethod != null ? $this->phpDocsParameters($reflectionMethod) : [];
 
             $routes[] = [
-                'Method'        => $route->methods()[0],
-                'Uri'           => $route->uri(),
-                'RouteParams'   => $route->parameterNames(),
-                'Description'   => ($reflectionMethod != null ? $this->phpDocsDescription($reflectionMethod) : ''),
-                'Parameters'    => $this->mergeParameters($fields, $phpDocParameters),
-                'Returns'       => ($reflectionMethod != null ? $this->returnTypeName($reflectionMethod) : 'NULL'),
-                'Fields'        => $fields,
+                'Method' => $route->methods()[0],
+                'Uri' => $route->uri(),
+                'RouteParams' => $route->parameterNames(),
+                'Description' => ($reflectionMethod != null ? $this->phpDocsDescription($reflectionMethod) : ''),
+                'Parameters' => $this->mergeParameters($fields, $phpDocParameters),
+                'Returns' => ($reflectionMethod != null ? $this->returnTypeName($reflectionMethod) : 'NULL'),
+                'Fields' => $fields,
                 'RequiresToken' => collect($route->gatherMiddleware())->contains(fn ($middleware) => is_string($middleware) && str_starts_with($middleware, 'auth')),
             ];
         }
@@ -102,7 +101,7 @@ class ApiController extends Controller
     {
         foreach ($method->getParameters() as $parameter) {
             $type = $parameter->getType();
-            if (!$type instanceof ReflectionNamedType || $type->isBuiltin() || !is_subclass_of($type->getName(), FormRequest::class)) {
+            if (! $type instanceof ReflectionNamedType || $type->isBuiltin() || ! is_subclass_of($type->getName(), FormRequest::class)) {
                 continue;
             }
 
@@ -167,11 +166,11 @@ class ApiController extends Controller
 
         $input = match (true) {
             (bool) array_intersect($rules, ['integer', 'numeric']) => 'number',
-            in_array('boolean', $rules, true)                      => 'checkbox',
+            in_array('boolean', $rules, true) => 'checkbox',
             (bool) array_intersect($rules, ['date', 'date_format:Y-m-d']) => 'date',
-            in_array('email', $rules, true)                        => 'email',
-            in_array('array', $rules, true)                        => 'array',
-            default                                                => 'text',
+            in_array('email', $rules, true) => 'email',
+            in_array('array', $rules, true) => 'array',
+            default => 'text',
         };
 
         return ['input' => $input, 'options' => []];
@@ -186,10 +185,10 @@ class ApiController extends Controller
         $type = $method->getReturnType();
 
         return match (true) {
-            $type instanceof ReflectionNamedType        => $type->getName(),
-            $type instanceof ReflectionUnionType        => $this->joinTypeNames($type->getTypes(), '|'),
+            $type instanceof ReflectionNamedType => $type->getName(),
+            $type instanceof ReflectionUnionType => $this->joinTypeNames($type->getTypes(), '|'),
             $type instanceof ReflectionIntersectionType => $this->joinTypeNames($type->getTypes(), '&'),
-            default                                     => 'NULL',
+            default => 'NULL',
         };
     }
 
@@ -241,8 +240,8 @@ class ApiController extends Controller
             ] = explode(' ', $line, 4);
 
             $args[] = [
-                'type'    => $type,
-                'name'    => $name,
+                'type' => $type,
+                'name' => $name,
                 'comment' => $comment,
             ];
         }
