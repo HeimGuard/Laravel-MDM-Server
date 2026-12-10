@@ -2,7 +2,8 @@
 <div data-keep-tab>
     @php
         $moduleUpdates = $selectedDevice->moduleUpdates;
-        $hasUpdates = count($selectedDevice->updates) > 0 || count($selectedDevice->apps_packages_updates) > 0 || count($moduleUpdates) > 0;
+        $containerUpdates = $selectedDevice->containerUpdates();
+        $hasUpdates = count($selectedDevice->updates) > 0 || count($selectedDevice->apps_packages_updates) > 0 || count($moduleUpdates) > 0 || count($containerUpdates) > 0;
         // Phased and held back updates cannot be installed now, they do not raise a warning.
         $pendingUpdates = count($selectedDevice->installableUpdates) + count($selectedDevice->apps_packages_updates) + count($moduleUpdates);
         $power = $selectedDevice->batteryLevel;
@@ -163,8 +164,9 @@
                 <li class="nav-item" role="presentation">
                     <button aria-controls="updates-tab-pane" aria-selected="{{ $activeTab === 'updates' ? 'true' : 'false' }}" class="nav-link {{ $activeTab === 'updates' ? 'active' : '' }}" x-on:click="$wire.set('tab', 'updates')" data-bs-target="#updates-tab-pane" data-bs-toggle="tab" id="updates-tab" role="tab" type="button">
                         <i class="fas fa-sync me-2"></i>{{ __('Updates') }}
-                        @if ($pendingUpdates > 0)
-                            <x-badge class="ms-1" :color="count($selectedDevice->installableUpdates) > 0 ? 'warning' : 'secondary'" size="sm" variant="subtle" title="{{ __('Installable updates') }}">{{ $pendingUpdates }}</x-badge>
+                        {{-- The containers count as the other sources; Install all does not pull them (the agent cannot yet). --}}
+                        @if ($pendingUpdates + count($containerUpdates) > 0)
+                            <x-badge class="ms-1" :color="count($selectedDevice->installableUpdates) > 0 ? 'warning' : 'secondary'" size="sm" variant="subtle" title="{{ __('Installable updates') }}">{{ $pendingUpdates + count($containerUpdates) }}</x-badge>
                         @endif
                     </button>
                 </li>
@@ -352,6 +354,7 @@
                     $osSearch = array_map(fn ($update) => strtolower($update['Title'] ?? ''), $selectedDevice->updates);
                     $appSearch = array_map(fn ($update) => strtolower(($update['Id'] ?? '') . ' ' . ($update['Source'] ?? '')), $selectedDevice->apps_packages_updates);
                     $moduleSearch = array_map(fn ($module) => strtolower(($module['Name'] ?? '') . ' ' . ($module['Edition'] ?? '') . ' ' . ($module['User'] ?? '')), $moduleUpdates);
+                    $containerSearch = array_map(fn ($container) => strtolower(($container['Name'] ?? '') . ' ' . ($container['Image'] ?? '')), $containerUpdates);
                 @endphp
                 <div aria-labelledby="updates-tab" class="tab-pane fade {{ $activeTab === 'updates' ? 'show active' : '' }}" id="updates-tab-pane" role="tabpanel" tabindex="0" x-data="{ search: '' }">
                     @if ($activeTab === 'updates')
@@ -465,6 +468,25 @@
                         </ul>
                         </div>
                     @endforeach
+                    @if (count($containerUpdates) > 0)
+                        <div class="mb-3" x-show="!search || @js($containerSearch).some(text => text.includes(search.toLowerCase()))">
+                        <h6 class="mb-2">{{ __('Docker') }}</h6>
+                        <ul class="list-group">
+                            @foreach ($containerUpdates as $containerIndex => $container)
+                                {{-- No Update button: the agent does not pull images; the owner pulls it and recreates the container. --}}
+                                <li class="list-group-item d-flex align-items-center gap-2" wire:key="container-update-{{ $containerIndex }}" x-show="!search || @js($containerSearch[$containerIndex]).includes(search.toLowerCase())">
+                                    <span class="flex-grow-1 min-w-0">
+                                        <span class="fw-semibold text-break">{{ $container['Name'] ?? '' }}</span>
+                                        <span class="small text-body-secondary ms-1">{{ $container['Image'] ?? '' }}</span>
+                                    </span>
+                                    <span class="flex-shrink-0">
+                                        <x-status-label icon="fas fa-arrow-up" tone="info" title="{{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}">{{ __('Image update available') }}</x-status-label>
+                                    </span>
+                                </li>
+                            @endforeach
+                        </ul>
+                        </div>
+                    @endif
                     @endif
                 </div>
             @endif
@@ -608,7 +630,7 @@
                                                         @endif
                                                         <div class="small text-body-secondary">{{ $container['Image'] ?? '' }}
                                                             @if (($container['ImageUpdate'] ?? null) === true)
-                                                                <x-badge color="info" variant="subtle" icon="fas fa-arrow-up" title="{{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}">{{ __('Image update available') }}</x-badge>
+                                                                <i class="fas fa-arrow-up text-info ms-1" title="{{ __('Image update available') }}: {{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}" aria-label="{{ __('Image update available') }}"></i>
                                                             @endif
                                                         </div>
                                                     </div>

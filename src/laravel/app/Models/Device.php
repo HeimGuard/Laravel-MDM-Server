@@ -1278,6 +1278,17 @@ class Device extends Model
     }
 
     /**
+     * The containers whose image has a newer build in the registry (agents 1.46.0+, the ImageUpdate of the Docker inventory). They are listed as
+     * the section Docker of the updates; they are not installed from here: the owner pulls the image and recreates the container.
+     *
+     * @return array<int, array>
+     */
+    public function containerUpdates(): array
+    {
+        return collect($this->docker['containers'] ?? [])->where('ImageUpdate', true)->values()->all();
+    }
+
+    /**
      * The application updates split into sections by provider (UPDATE_SECTIONS), each with its rows
      * under their index in apps_packages_updates (installUpdate finds the row by it). PowerShell
      * is there for the modules too, with no rows of its own when only modules are outdated.
