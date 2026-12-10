@@ -473,14 +473,18 @@
                         <h6 class="mb-2">{{ __('Docker') }}</h6>
                         <ul class="list-group">
                             @foreach ($containerUpdates as $containerIndex => $container)
-                                {{-- No Update button: the agent does not pull images; the owner pulls it and recreates the container. --}}
+                                {{-- The Pull button only when docker_actions is on in the approved config (agents 1.47.0+). Otherwise the owner pulls the image and recreates the container. --}}
                                 <li class="list-group-item d-flex align-items-center gap-2" wire:key="container-update-{{ $containerIndex }}" x-show="!search || @js($containerSearch[$containerIndex]).includes(search.toLowerCase())">
                                     <span class="flex-grow-1 min-w-0">
                                         <span class="fw-semibold text-break">{{ $container['Name'] ?? '' }}</span>
                                         <span class="small text-body-secondary ms-1">{{ $container['Image'] ?? '' }}</span>
                                     </span>
-                                    <span class="flex-shrink-0">
+                                    <span class="d-flex align-items-center gap-2 flex-shrink-0">
                                         <x-status-label icon="fas fa-arrow-up" tone="info" title="{{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}">{{ __('Image update available') }}</x-status-label>
+                                        @if ($selectedDevice->dockerActionsOn)
+                                            <x-button icon="fas fa-download" tone="primary" compact class="text-nowrap" title="{{ __('Pulls the newer image; then recreate the container to run it.') }}" aria-label="{{ __('Pull the newer image') }}"
+                                                wire:click="pullImage({{ \Illuminate\Support\Js::from($container['Image'] ?? '') }})" wire:loading.attr="disabled" :disabled="$selectedDevice->offline">{{ __('Pull the newer image') }}</x-button>
+                                        @endif
                                     </span>
                                 </li>
                             @endforeach
