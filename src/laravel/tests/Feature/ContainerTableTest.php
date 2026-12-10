@@ -122,4 +122,18 @@ class ContainerTableTest extends TestCase
         $this->assertStringContainsString('09:14–09:16', $html);
         $this->assertStringContainsString('Last 12 hours', $html);
     }
+
+    public function test_a_newer_image_is_marked_only_when_the_agent_says_so(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->device([
+            ['Name' => 'web', 'Image' => 'nginx:1.27', 'State' => 'running', 'ImageUpdate' => true],
+            ['Name' => 'db', 'Image' => 'mysql:8', 'State' => 'running', 'ImageUpdate' => false],
+            ['Name' => 'old', 'Image' => 'redis:7', 'State' => 'running'],
+        ]);
+
+        $html = Livewire::test(DeviceDetail::class, ['selectedDeviceId' => $device->id])->set('tab', 'docker')->html();
+
+        $this->assertSame(1, substr_count($html, __('Image update available')));
+    }
 }

@@ -881,6 +881,8 @@
     "URL formats (Shoutrrr, as in Beszel)": "Formatos de URL (Shoutrrr, como en Beszel)",
     "UUID": "UUID",
     "Unhealthy": "No sano",
+    "Image update available": "Actualización de imagen disponible",
+    "A newer image is published for this tag in the registry. Pull it and recreate the container to update.": "Hay una imagen más reciente para esta etiqueta en el registro. Descárguela (pull) y vuelva a crear el contenedor para actualizar.",
     "Unknown": "Desconocido",
     "Unknown address": "Dirección desconocida",
     "Unknown command": "Comando desconocido",

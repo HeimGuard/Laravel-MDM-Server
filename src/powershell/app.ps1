@@ -147,7 +147,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.44.0'
+$AgentVersion = '1.46.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -1119,6 +1119,95 @@ function Get-DockerContainers {
                     Created = $container.CreatedAt
                 }
             })
+    }
+}
+
+function ConvertFrom-DockerReference {
+    # "nginx", "user/app:1.2", "ghcr.io/acme/app:latest", "localhost:5000/app" -> the registry API host, the repository and the tag.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Reference
+    )
+
+    [string]$name = $Reference
+    [string]$tag = 'latest'
+    if ($Reference -match '^(?<name>.+?):(?<tag>[^:/]+)$') { $name = $Matches['name']; $tag = $Matches['tag'] }
+    [string[]]$parts = $name -split '/'
+    [string]$registry = 'registry-1.docker.io'
+    [string]$repository = $name
+    if ($parts.Count -gt 1 -and ($parts[0] -match '[.:]' -or $parts[0] -eq 'localhost')) {
+        $registry = $parts[0]
+        $repository = $parts[1..($parts.Count - 1)] -join '/'
+        if ($registry -in 'docker.io', 'index.docker.io') { $registry = 'registry-1.docker.io' }
+    }
+    if ($registry -eq 'registry-1.docker.io' -and -not $repository.Contains('/')) { $repository = "library/$repository" }
+
+    return @{ Registry = $registry; Repository = $repository; Tag = $tag }
+}
+
+function Get-DockerRegistryDigest {
+    # The digest the registry serves for a tag (agents 1.46.0+): one HEAD request of the manifest (nothing is pulled), with the anonymous
+    # token the registry asks for. $null when it cannot be told: a private image, no network, a registry that wants a login.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Registry,
+        [Parameter(Mandatory = $true)]
+        [string]$Repository,
+        [Parameter(Mandatory = $true)]
+        [string]$Tag
+    )
+
+    [string]$uri = "https://$Registry/v2/$Repository/manifests/$Tag"
+    [hashtable]$headers = @{ Accept = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' }
+    for ([int]$attempt = 0; $attempt -lt 2; $attempt++) {
+        $response = Invoke-WebRequest -Uri $uri -Method Head -Headers $headers -SkipHttpErrorCheck -TimeoutSec 15 -ErrorAction Stop
+        if ([int]$response.StatusCode -eq 200) {
+            [string]$served = "$(@($response.Headers['Docker-Content-Digest'])[0])"
+            if ($served -match '^sha256:[0-9a-f]{64}$') { return $served }
+            return $null
+        }
+        if ([int]$response.StatusCode -ne 401 -or $attempt -gt 0) { return $null }
+
+        [string]$challenge = "$(@($response.Headers['WWW-Authenticate'])[0])"
+        if ($challenge -notmatch '^Bearer\s' -or $challenge -notmatch 'realm="(?<realm>https://[^"]+)"') { return $null }
+        [string]$realm = $Matches['realm']
+        [string[]]$query = @()
+        if ($challenge -match 'service="(?<service>[^"]+)"') { $query += 'service=' + [uri]::EscapeDataString($Matches['service']) }
+        [string]$scope = "repository:${Repository}:pull"
+        if ($challenge -match 'scope="(?<scope>[^"]+)"') { $scope = $Matches['scope'] }
+        $query += 'scope=' + [uri]::EscapeDataString($scope)
+        $answer = Invoke-RestMethod -Uri ($realm + '?' + ($query -join '&')) -TimeoutSec 15 -ErrorAction Stop
+        [string]$bearer = if ($answer.token) { "$($answer.token)" } else { "$($answer.access_token)" }
+        if (-not $bearer) { return $null }
+        $headers['Authorization'] = "Bearer $bearer"
+    }
+
+    return $null
+}
+
+function Get-DockerImageUpdates {
+    # Is a newer image published for the tag a container runs (agents 1.46.0+)? The digest of the tag in the registry is compared with the
+    # digests this host has for the image (`RepoDigests`). One item per image: Update true / false; an image that cannot be told (built
+    # locally, pinned by digest, private, registry unreachable) has no item. Nothing is pulled and nothing is run in a container.
+    if (-not (Get-Command -Name docker -CommandType Application -ErrorAction SilentlyContinue)) { return }
+
+    [string[]]$images = @(docker ps --all --format '{{.Image}}' 2>$null | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object { $_.Trim() } | Sort-Object -Unique | Select-Object -First 50)
+    if ($LASTEXITCODE -ne 0) { return }
+    foreach ($reference in $images) {
+        if ($reference -match '^sha256:' -or $reference -match '@sha256:') { continue }
+        try {
+            [string]$local = (@(docker image inspect --format '{{json .RepoDigests}}' $reference 2>$null) -join '')
+            if ($LASTEXITCODE -ne 0) { continue }
+            [string[]]$localDigests = @([regex]::Matches($local, '@(sha256:[0-9a-f]{64})') | ForEach-Object { $_.Groups[1].Value })
+            if ($localDigests.Count -eq 0) { continue }
+            [hashtable]$parsed = ConvertFrom-DockerReference -Reference $reference
+            [string]$remote = "$(Get-DockerRegistryDigest -Registry $parsed.Registry -Repository $parsed.Repository -Tag $parsed.Tag)"
+            if (-not $remote) { continue }
+            [PSCustomObject]@{ Image = $reference; Update = ($localDigests -notcontains $remote) }
+        }
+        catch {
+            # This image cannot be told now; the next collection tries again.
+        }
     }
 }
 
@@ -5201,7 +5290,7 @@ function Test-JobOverdue {
 
 function Start-InventoryCollection {
     # Windows Update search and winget are expensive, run them rarely in a separate idle-priority process.
-    return Start-AgentJob -Name 'inventory' -Functions 'Get-ChromeInstall', 'Get-ChromeUpdate', 'Get-WingetSoftware', 'Get-WingetUpdates', 'Invoke-WingetInUserSession', 'Get-WindowsUpdate', 'Save-AptUpdateState', 'Get-AptUpdates', 'Get-UserCommand', 'Get-FlatpakUpdates', 'Get-SnapUpdates', 'Get-PythonUpdates', 'Test-PackageOwned', 'ConvertTo-ComparableVersion', 'Test-VersionNewer', 'Get-PythonCommand', 'Get-NodeInstall', 'Get-NodeUpdate', 'Get-NpmUpdates', 'Get-PythonInstall', 'Get-PythonRuntimeUpdate', 'Get-PythonGlobalUpdates', 'Test-PythonExternallyManaged', 'Get-PowerShellReleaseUpdate', 'Get-BadPowerShellVersions', 'Get-PowerShellManager', 'ConvertFrom-WingetTable', 'Get-WingetPath', 'Get-PowerShellHosts', 'Invoke-PowerShellModules' -ArgumentList $OnLinux, "$AgentDir/apt-update.json" -ScriptBlock {
+    return Start-AgentJob -Name 'inventory' -Functions 'Get-ChromeInstall', 'Get-ChromeUpdate', 'Get-WingetSoftware', 'Get-WingetUpdates', 'Invoke-WingetInUserSession', 'Get-WindowsUpdate', 'Save-AptUpdateState', 'Get-AptUpdates', 'Get-UserCommand', 'Get-FlatpakUpdates', 'Get-SnapUpdates', 'Get-PythonUpdates', 'Test-PackageOwned', 'ConvertTo-ComparableVersion', 'Test-VersionNewer', 'Get-PythonCommand', 'Get-NodeInstall', 'Get-NodeUpdate', 'Get-NpmUpdates', 'Get-PythonInstall', 'Get-PythonRuntimeUpdate', 'Get-PythonGlobalUpdates', 'Test-PythonExternallyManaged', 'Get-PowerShellReleaseUpdate', 'Get-BadPowerShellVersions', 'Get-PowerShellManager', 'ConvertFrom-WingetTable', 'Get-WingetPath', 'Get-PowerShellHosts', 'Invoke-PowerShellModules', 'Get-DockerImageUpdates', 'Get-DockerRegistryDigest', 'ConvertFrom-DockerReference' -ArgumentList $OnLinux, "$AgentDir/apt-update.json" -ScriptBlock {
         param ($OnLinux, $AptStatePath)
         try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Idle } catch { }
         $data = @{}
@@ -5224,6 +5313,8 @@ function Start-InventoryCollection {
         try { $packages += @(Get-PythonGlobalUpdates) } catch { }
         try { $packages += @(Get-PowerShellReleaseUpdate -OnLinux $OnLinux -Known (@($data['os_updates']) + $packages) -BadVersionsPath (Join-Path (Split-Path -Parent $AptStatePath) 'powershell-bad.json')) } catch { }
         $data['packages_updates'] = $packages
+        # Newer images of the containers (agents 1.46.0+), merged into the containers of the report.
+        try { $data['docker_images'] = @(Get-DockerImageUpdates) } catch { }
         return $data
     }
 }
@@ -5580,6 +5671,14 @@ function Get-Report {
     try { $data['services'] = @(Get-AgentServices) } catch { Write-AgentLog "Services failed: $($_.Exception.Message)" -ErrorRecord $_ }
     try {
         $docker = Get-DockerContainers
+        if ($docker -and $Inventory -and $Inventory.docker_images -and $docker.containers) {
+            # ImageUpdate: true when a newer image is published for the tag of the container; no field when it is not known (agents 1.46.0+).
+            [hashtable]$imageUpdates = @{}
+            foreach ($item in @($Inventory.docker_images)) { $imageUpdates["$($item.Image)"] = [bool]$item.Update }
+            foreach ($container in @($docker.containers)) {
+                if ($imageUpdates.ContainsKey("$($container.Image)")) { $container | Add-Member -NotePropertyName ImageUpdate -NotePropertyValue $imageUpdates["$($container.Image)"] -Force }
+            }
+        }
         if ($docker) { $data['docker'] = $docker }
     }
     catch {
@@ -5689,6 +5788,10 @@ function Set-PingTargets {
     # address each, checked again here (at most 32).
     param ($Targets)
 
+    if ((Get-PingOnlyLevel) -eq 'off') {
+        $script:PingTargets = @()
+        return
+    }
     $script:PingTargets = @(@($Targets) | Where-Object { $_ } | ForEach-Object {
             $address = $null
             if ("$($_.id)" -match '^[0-9]{1,10}$' -and [System.Net.IPAddress]::TryParse("$($_.address)", [ref]$address) -and $address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
@@ -6372,6 +6475,22 @@ function Get-PortScan {
     param ($Config = (Get-AgentConfig))
 
     return $(if ("$($Config['port_scan'])" -eq 'on') { 'on' } else { 'off' })
+}
+
+function Get-WakeRelayLevel {
+    # wake_relay in config.json: off stops the Wake-on-LAN relay (the portal's wake command is refused),
+    # anything else (the default) is on. Only changed on the device (editing config.json).
+    param ($Config = (Get-AgentConfig))
+
+    return $(if ("$($Config['wake_relay'])" -eq 'off') { 'off' } else { 'on' })
+}
+
+function Get-PingOnlyLevel {
+    # ping_only in config.json: off stops the pings of the ping-only devices (the targets the server gives
+    # are dropped), anything else (the default) is on. Only changed on the device (editing config.json).
+    param ($Config = (Get-AgentConfig))
+
+    return $(if ("$($Config['ping_only'])" -eq 'off') { 'off' } else { 'on' })
 }
 
 function Test-UnicastMac {
@@ -7796,6 +7915,10 @@ function Invoke-DeviceCommand {
             Start-UpdateJob -CommandId $Id -Params $updateParams
         }
         'wake' {
+            if ((Get-WakeRelayLevel) -eq 'off') {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message 'The Wake-on-LAN relay is off on this device (wake_relay in config.json)')
+                return
+            }
             try {
                 $wake = Test-WakeParams -Params $Params
                 $via = @(Send-MagicPacket -Macs $wake.Macs -Broadcasts $wake.Broadcasts) -join ', '

@@ -313,10 +313,84 @@ class SecurityPoliciesTest extends TestCase
         $this->assertSame('high', array_values($found)[0]['severity']);
     }
 
+    public function test_an_update_the_device_reports_is_the_candidate_of_a_package_the_agent_sent_none_for(): void
+    {
+        // google-chrome-stable of a vendor repository on an agent that sends no Candidate: the device itself lists 158 as an update
+        // (os_update "google-chrome-stable 158..."), so the finding is "update available", not "no fix available yet".
+        $rule = $this->cveRule([['id' => 'CVE-2026-1', 'severity' => 'high', 'ranges' => [[null, '158.0.8127.0', null]]]], '^google-chrome-stable$');
+        $chrome = ['Name' => 'google-chrome-stable', 'Version' => '155.0.8059.39-1', 'Source' => 'dpkg'];
+        $context = ['release' => 'questing', 'os' => 'ubuntu'];
+
+        $without = array_values(SecurityScanner::matches($rule, [$chrome], $context))[0];
+        $this->assertSame('no fix available yet', $without['item']['Status']);
+
+        $with = array_values(SecurityScanner::matches($rule, [$chrome], $context + ['updates' => ['google-chrome-stable' => '158.0.8127.107-1']]))[0];
+        $this->assertSame('update available', $with['item']['Status']);
+        $this->assertSame('google-chrome-stable', $with['item']['UpdatePackages']);
+
+        // A Candidate the agent sent is not replaced, and an update of another package does not matter.
+        $sent = array_values(SecurityScanner::matches($rule, [$chrome + ['Candidate' => '155.0.8059.39-1']], $context + ['updates' => ['google-chrome-stable' => '158.0.8127.107-1']]))[0];
+        $this->assertSame('no fix available yet', $sent['item']['Status']);
+        $other = array_values(SecurityScanner::matches($rule, [$chrome], $context + ['updates' => ['code' => '1.149.0']]))[0];
+        $this->assertSame('no fix available yet', $other['item']['Status']);
+    }
+
+    public function test_a_package_that_is_no_longer_installed_has_no_finding(): void
+    {
+        // vim on server-git: the rule still names it, the inventory does not list it any more, so the scan finds nothing and the
+        // finding it opened before is resolved (scanInventory resolves every open finding that is not found again).
+        $rule = $this->cveRule($this->cves(2, ['vim' => ['jammy' => ['released', '2:8.2.3995-1ubuntu2.37']]], []), '^(vim|xxd)');
+        $installed = [$this->deb('vim-common', '2:8.2.3995-1ubuntu2.36', 'vim')];
+        $this->assertCount(1, SecurityScanner::matches($rule, $installed, ['release' => 'jammy', 'os' => 'ubuntu']));
+        $this->assertSame([], SecurityScanner::matches($rule, [$this->deb('git', '1:2.34.1-1ubuntu1.20', 'git')], ['release' => 'jammy', 'os' => 'ubuntu']));
+        $this->assertSame([], SecurityScanner::matches($rule, [], ['release' => 'jammy', 'os' => 'ubuntu']));
+    }
+
     public function test_every_bundled_rule_is_valid(): void
     {
         foreach (json_decode(file_get_contents(__DIR__.'/../../resources/security/rules.json'), true) as $rule) {
             $this->assertSame([], SecurityRules::errors($rule), $rule['key']);
         }
+    }
+
+    public function test_an_update_in_the_list_of_updates_is_the_candidate_of_a_package_the_agent_sent_none_for(): void
+    {
+        // Chrome of an old agent: no Candidate in the software, but the report lists "google-chrome-stable 158..." as an apt update.
+        $cves = [['id' => 'CVE-2026-1', 'severity' => 'critical', 'ranges' => [[null, '157.0.0', null]]]];
+        $chrome = ['Name' => 'google-chrome-stable', 'Version' => '155.0.8059.39-1', 'Source' => 'dpkg'];
+        $offered = SecurityRules::offeredVersions([['Title' => 'google-chrome-stable 158.0.8127.107-1', 'Status' => 'installable'], ['Title' => 'KB5000001 Security Update']]);
+        $this->assertSame(['google-chrome-stable' => '158.0.8127.107-1'], $offered, 'a title that is not "package version" is no package');
+
+        $without = array_values(SecurityScanner::matches($this->cveRule($cves, '^google-chrome'), [$chrome], ['release' => 'noble', 'os' => 'ubuntu']));
+        $this->assertSame('no fix available yet', $without[0]['item']['Status']);
+
+        $with = array_values(SecurityScanner::matches($this->cveRule($cves, '^google-chrome'), [$chrome], ['release' => 'noble', 'os' => 'ubuntu', 'updates' => $offered]));
+        $this->assertSame('update available', $with[0]['item']['Status']);
+        $this->assertSame('google-chrome-stable', $with[0]['item']['UpdatePackages']);
+        $this->assertStringContainsString('sudo apt update', $with[0]['item']['Remediation']);
+
+        // The same version offered as the installed one is no update, and the agent's own Candidate is not replaced.
+        $this->assertSame([], array_filter(SecurityRules::withOffered([$chrome], ['google-chrome-stable' => '155.0.8059.39-1']), fn ($item) => isset($item['Candidate'])));
+        $own = ['Candidate' => '156.0-1'] + $chrome;
+        $this->assertSame('156.0-1', SecurityRules::withOffered([$own], $offered)[0]['Candidate']);
+    }
+
+    public function test_a_package_with_a_candidate_is_not_without_a_source_of_updates(): void
+    {
+        // qemu-system-data 1:10.2.1+ds-1ubuntu3.3: apt says dpkg/status (the build left the index), 3.4 is offered.
+        $item = ['Name' => 'qemu-system-data', 'Version' => '1:10.2.1+ds-1ubuntu3.3', 'Source' => 'dpkg', 'Origin' => 'dpkg/status', 'Candidate' => '1:10.2.1+ds-1ubuntu3.4', 'UpdateAvailable' => true, 'NoUpdateSource' => true];
+        $rule = ['key' => 'x', 'source' => 'software', 'when' => ['all' => [['field' => 'NoUpdateSource', 'op' => 'true']]]];
+
+        $this->assertSame([], SecurityRules::matching($rule, [$item]));
+        $this->assertCount(1, SecurityRules::matching($rule, [['Candidate' => null, 'UpdateAvailable' => false] + $item]), 'a vendor .deb without a candidate still has none');
+    }
+
+    public function test_a_package_missing_from_the_inventory_has_no_finding_when_the_rule_needs_an_update(): void
+    {
+        // vim of server-git: the finding was open although the inventory has no vim; a scan of an inventory without it finds nothing (and resolves it).
+        $rule = $this->cveRule($this->cves(3, ['vim' => ['jammy' => ['needed', '']]]), '^(vim|xxd)');
+        $with = [$this->deb('vim-common', '2:8.2.3995-1ubuntu2.36', 'vim'), $this->deb('libc6', '2.35-0ubuntu3.13', 'glibc')];
+        $this->assertCount(1, SecurityScanner::matches($rule, $with, ['release' => 'jammy', 'os' => 'ubuntu']));
+        $this->assertSame([], SecurityScanner::matches($rule, [$with[1]], ['release' => 'jammy', 'os' => 'ubuntu']));
     }
 }
