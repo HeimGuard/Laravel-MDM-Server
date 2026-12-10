@@ -61,8 +61,8 @@ class SmartAlerts extends Component
 
         return Device::all()
             ->flatMap(fn (Device $device) => collect(Alerts::for($device))->map(fn ($alert) => ['device' => $device, 'alert' => $alert]))
-            // Pending updates are always listed (with the "Install all" for all devices), whatever their severity: apps only are "info".
-            ->filter(fn ($item) => $item['alert']['key'] === 'updates' || Alerts::SEVERITIES[$item['alert']['severity']] <= $max)
+            // Pending updates and newer Docker images are always listed (updates with the "Install all" for all devices), whatever their severity: both can be "info".
+            ->filter(fn ($item) => in_array($item['alert']['key'], ['updates', 'docker_images'], true) || Alerts::SEVERITIES[$item['alert']['severity']] <= $max)
             ->sortBy(fn ($item) => [Alerts::SEVERITIES[$item['alert']['severity']], $item['device']->displayName])
             ->values();
     }

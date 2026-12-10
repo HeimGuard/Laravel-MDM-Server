@@ -1,6 +1,6 @@
 # Alerts and notifications
 
-**Smart alerts** show what needs attention on a device (restart required, a newer agent, updates,
+**Smart alerts** show what needs attention on a device (restart required, a newer agent, updates, a newer Docker image of a container,
 low disk space, disk health, failed services and remediations, security findings, a failed wake, a MAC or IP address
 that changed, failed commands, errors from the agent's log) with the action that fixes it. An alert can be dismissed: it stays hidden until it says something else (e.g. more
 updates) or goes away and comes back. The **Smart alerts** dashboard widget lists them for all

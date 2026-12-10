@@ -223,6 +223,19 @@ class SmartAlerts
             ];
         }
 
+        // A newer image is published for the tag of a container (agents 1.46.0+); nothing runs by itself: pulling and recreating is the operator's.
+        $outdatedImages = collect($device->docker['containers'] ?? [])->where('ImageUpdate', true)->pluck('Image')->filter()->unique()->values();
+        if ($outdatedImages->isNotEmpty()) {
+            $alerts[] = [
+                'key' => 'docker_images',
+                'severity' => 'info',
+                'icon' => 'fab fa-docker',
+                'title' => trans_choice(':count container image can be updated|:count container images can be updated', $outdatedImages->count()),
+                'message' => $outdatedImages->take(5)->implode(', ').($outdatedImages->count() > 5 ? ' …' : ''),
+                'tab' => 'docker',
+            ];
+        }
+
         $failedServices = collect($device->services)->where('State', 'failed');
         if ($failedServices->isNotEmpty()) {
             $alerts[] = [

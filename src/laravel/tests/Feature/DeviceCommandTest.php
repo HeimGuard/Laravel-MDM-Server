@@ -362,6 +362,23 @@ class DeviceCommandTest extends TestCase
         $this->assertStringContainsString('Smart alerts', $html);
     }
 
+    public function test_a_newer_docker_image_is_an_alert_and_the_widget_lists_it(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->device(AgentScript::version(), ['docker' => ['containers' => [
+            ['Name' => 'web', 'Image' => 'nginx:1.27', 'State' => 'running', 'ImageUpdate' => true],
+            ['Name' => 'db', 'Image' => 'mysql:8', 'State' => 'running', 'ImageUpdate' => false],
+        ]]]);
+
+        $alert = collect(\App\Support\SmartAlerts::for($device))->firstWhere('key', 'docker_images');
+        $this->assertSame('info', $alert['severity']);
+        $this->assertSame('nginx:1.27', $alert['message']);
+        $this->assertSame('docker', $alert['tab']);
+
+        // The widget filters by severity (warning by default) but lists this one.
+        Livewire::test(SmartAlerts::class)->assertSee('1 container image can be updated')->assertSee('nginx:1.27');
+    }
+
     public function test_dismissed_alerts_stay_hidden_until_they_change(): void
     {
         $this->actingAs(User::factory()->create());

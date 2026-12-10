@@ -882,6 +882,7 @@
     "UUID": "UUID",
     "Unhealthy": "Nicht gesund",
     "Image update available": "Image-Update verfügbar",
+    ":count container image can be updated|:count container images can be updated": ":count Container-Image kann aktualisiert werden|:count Container-Images können aktualisiert werden",
     "A newer image is published for this tag in the registry. Pull it and recreate the container to update.": "Für diesen Tag ist in der Registry ein neueres Image veröffentlicht. Zum Aktualisieren pullen und den Container neu erstellen.",
     "Unknown": "Unbekannt",
     "Unknown address": "Unbekannte Adresse",
