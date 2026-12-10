@@ -420,11 +420,74 @@ class SecurityRules
      */
     public static function matching(array $rule, array $items): array
     {
+        $items = ($rule['source'] ?? null) === 'software' ? array_map(fn ($item) => is_array($item) ? self::withOffer($item) : $item, $items) : $items;
         // A rule with "cves" says which packages it is about in "select" (the "when" next to it is for servers that do
         // not know "cves": it is the same with the versions, and the CVEs are evaluated one by one, see SecurityCves).
         $when = isset($rule['cves'], $rule['select']) ? $rule['select'] : $rule['when'];
 
         return array_values(array_filter($items, fn ($item) => is_array($item) && self::test($when, $item)));
+    }
+
+    /**
+     * A dpkg package whose repository offers a newer build (Candidate) has an update source and an update available, whatever the
+     * agent derived from the origin: apt reports `dpkg/status` for the installed build once it is gone from the index of the
+     * repository, and the agent set NoUpdateSource although it also sent the candidate (qemu-system-data 3.3 with 3.4 offered was
+     * "Packages without a source of updates").
+     *
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>
+     */
+    public static function withOffer(array $item): array
+    {
+        $candidate = trim((string) ($item['Candidate'] ?? ''));
+        $version = trim((string) ($item['Version'] ?? ''));
+        if (strtolower((string) ($item['Source'] ?? '')) !== 'dpkg' || $candidate === '' || $version === '' || DpkgVersion::compare($candidate, $version) <= 0) {
+            return $item;
+        }
+
+        return array_merge($item, ['UpdateAvailable' => true, 'NoUpdateSource' => false]);
+    }
+
+    /**
+     * The versions the device offers as updates by package name (lower case): the apt updates of the report ("libdrm2 2.4.134-3~ubuntu0.26.04.1").
+     * Agents before 1.2x do not send the Candidate of a package, the list of updates is the only word of what the device is offered.
+     *
+     * @param  iterable<array<string, mixed>>  $updates  the `os_update` rows (Title)
+     * @return array<string, string>
+     */
+    public static function offeredVersions(iterable $updates): array
+    {
+        $offered = [];
+        foreach ($updates as $update) {
+            if (preg_match('/^([a-z0-9][a-z0-9+.\-]*(?::[a-z0-9]+)?) (\S*\d\S*)$/i', trim((string) ($update['Title'] ?? '')), $m)) {
+                $offered[strtolower($m[1])] = $m[2];
+            }
+        }
+
+        return $offered;
+    }
+
+    /**
+     * The software items with the candidate that the list of updates names for packages the agent did not send one for.
+     *
+     * @param  array<int, array>  $items
+     * @param  array<string, string>  $offered  from offeredVersions
+     * @return array<int, array>
+     */
+    public static function withOffered(array $items, array $offered): array
+    {
+        if ($offered === []) {
+            return $items;
+        }
+
+        return array_map(function ($item) use ($offered) {
+            if (! is_array($item) || strtolower((string) ($item['Source'] ?? '')) !== 'dpkg' || trim((string) ($item['Candidate'] ?? '')) !== '') {
+                return $item;
+            }
+            $version = $offered[strtolower((string) ($item['Name'] ?? ''))] ?? null;
+
+            return $version !== null && DpkgVersion::compare($version, (string) ($item['Version'] ?? '')) > 0 ? array_merge($item, ['Candidate' => $version]) : $item;
+        }, $items);
     }
 
     /** What tells the item apart from the other items of its source (one finding per item). */
