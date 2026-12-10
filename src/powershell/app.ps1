@@ -147,7 +147,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.46.1'
+$AgentVersion = '1.46.2'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -2613,13 +2613,32 @@ function Get-SecurityLogs {
             $arguments += @('SYSLOG_FACILITY=4', 'SYSLOG_FACILITY=10')
             if ($ids) { $arguments += @($ids | ForEach-Object { "SYSLOG_IDENTIFIER=$_" }) }
             $last = $null
-            foreach ($line in @(journalctl @arguments 2>$null | Select-Object -First $MaxRecords)) {
-                try { $entry = $line | ConvertFrom-Json } catch { continue }
-                $last = $entry.__CURSOR
-                # A message that is not valid UTF-8 comes as a list of bytes.
-                $message = if ($entry.MESSAGE -is [string]) { $entry.MESSAGE } else { try { [System.Text.Encoding]::UTF8.GetString([byte[]]@($entry.MESSAGE)) } catch { $null } }
-                if (-not $message) { continue }
-                $rows.Add([object[]]@([DateTimeOffset]::FromUnixTimeMilliseconds([int64]([int64]$entry.__REALTIME_TIMESTAMP / 1000)).UtcDateTime.ToString('o'), $entry.SYSLOG_IDENTIFIER, $(if ($entry._PID) { [int]$entry._PID } else { $null }), (ConvertTo-SecurityText $message 2000)))
+            # Streamed, and at most about LogBytes of messages per collection (the budget of the Windows logs: the server
+            # takes 16 MB unpacked). journalctl is stopped there; the rest is read from the cursor next time, so nothing is lost.
+            [int64]$bytes = 0
+            $info = [System.Diagnostics.ProcessStartInfo]::new('journalctl')
+            foreach ($argument in $arguments) { $info.ArgumentList.Add([string]$argument) }
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            $info.UseShellExecute = $false
+            $journal = [System.Diagnostics.Process]::Start($info)
+            $journalErrors = $journal.StandardError.ReadToEndAsync()
+            try {
+                while ($null -ne ($line = $journal.StandardOutput.ReadLine())) {
+                    if ($rows.Count -ge $MaxRecords -or $bytes -ge $LogBytes) { break }
+                    try { $entry = $line | ConvertFrom-Json } catch { continue }
+                    $last = $entry.__CURSOR
+                    # A message that is not valid UTF-8 comes as a list of bytes.
+                    $message = if ($entry.MESSAGE -is [string]) { $entry.MESSAGE } else { try { [System.Text.Encoding]::UTF8.GetString([byte[]]@($entry.MESSAGE)) } catch { $null } }
+                    if (-not $message) { continue }
+                    $text = ConvertTo-SecurityText $message 2000
+                    $bytes += 100 + $text.Length
+                    $rows.Add([object[]]@([DateTimeOffset]::FromUnixTimeMilliseconds([int64]([int64]$entry.__REALTIME_TIMESTAMP / 1000)).UtcDateTime.ToString('o'), $entry.SYSLOG_IDENTIFIER, $(if ($entry._PID) { [int]$entry._PID } else { $null }), $text))
+                }
+            }
+            finally {
+                if (-not $journal.HasExited) { $journal.Kill() }
+                $journal.Dispose()
             }
             if ($last) { $moved['linux.auth'] = $last }
         }
