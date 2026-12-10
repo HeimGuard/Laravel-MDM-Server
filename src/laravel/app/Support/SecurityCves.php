@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Services\VersionService;
+
 /**
  * The vulnerabilities of a package, one CVE at a time. A CVE rule of the feed lists its CVEs
  * ("cves": [{id, severity, ranges, ubuntu}]) and a package is affected only by the CVEs it is below the fix of
@@ -46,7 +48,7 @@ class SecurityCves
         $codename = strtolower(trim((string) ($os['Codename'] ?? '')));
         $version = trim((string) ($os['Version'] ?? ''));
 
-        return $codename !== '' ? $codename : (strtolower((string) ($os['Id'] ?? '')) === 'debian' ? (self::DEBIAN_RELEASES[$version] ?? null) : (self::UBUNTU_RELEASES[$version] ?? null));
+        return $codename !== '' ? $codename : (in_array(strtolower((string) ($os['Id'] ?? '')), ['debian', 'osmc', 'raspbian'], true) ? (self::DEBIAN_RELEASES[$version] ?? null) : (self::UBUNTU_RELEASES[$version] ?? null));
     }
 
     /** amd64 for x86_64, arm64 for aarch64: the names of dpkg, whatever `uname -m` says. */
@@ -121,7 +123,8 @@ class SecurityCves
         $osId = strtolower(trim((string) $osId));
 
         return match (true) {
-            $osId === 'debian' => 'debian',
+            // OSMC and Raspberry Pi OS are Debian with a few packages of their own (the codename is the Debian one: bullseye).
+            in_array($osId, ['debian', 'osmc', 'raspbian'], true) => 'debian',
             $osId === '' || $osId === 'ubuntu' => 'ubuntu',
             default => null,
         };
@@ -167,7 +170,7 @@ class SecurityCves
      * The CVEs of a rule that affect an item.
      *
      * @param  array<int, array>  $cves
-     * @return array<string, array{id: string, severity: string, status: string, fixed: ?string}> by CVE id
+     * @return array<string, array{id: string, severity: string, cvss: ?float, kev: bool, status: string, fixed: ?string}> by CVE id
      */
     public static function affecting(array $cves, array $item, ?string $release, ?string $osId = null, ?array $index = null, ?string $arch = null): array
     {
@@ -195,7 +198,7 @@ class SecurityCves
                 $result = ['status' => 'modified', 'fixed' => $result['fixed']];
             }
             if ($result !== null) {
-                $found[$cve['id']] = ['id' => $cve['id'], 'severity' => $cve['severity'] ?? 'medium'] + $result;
+                $found[$cve['id']] = ['id' => $cve['id'], 'severity' => self::effectiveSeverity($cve), 'cvss' => self::cvss($cve), 'kev' => ! empty($cve['kev'])] + $result;
             }
         }
 
@@ -209,7 +212,11 @@ class SecurityCves
         $candidate = trim((string) ($item['Candidate'] ?? ''));
         $origin = strtolower(trim((string) ($item['Origin'] ?? '')));
         $source = self::trackerSource((string) (($item['SourcePackage'] ?? '') !== '' ? $item['SourcePackage'] : ($item['Name'] ?? '')));
-        $distribution = in_array($origin, ['', 'ubuntu', 'debian'], true);
+        // The installed build is no longer in any repository index once a newer one is offered (apt then reports "dpkg/status" as its origin,
+        // for 1:9.16.50-1~deb11u5 beside the candidate ...u6): a candidate newer than the installed version proves a repository, so such a
+        // package is not "from no repository" and the tracker of its distribution speaks for it (a vendor .deb has no candidate).
+        $offered = $candidate !== '' && $version !== '' && DpkgVersion::compare($candidate, $version) > 0;
+        $distribution = in_array($origin, ['', 'ubuntu', 'debian'], true) || ($origin === 'dpkg/status' && $offered && self::hasSecurityRevision($version));
 
         $trackerKey = self::trackerOf($osId);
         if ($distribution && $release !== null && $trackerKey !== null) {
@@ -242,16 +249,38 @@ class SecurityCves
 
         // No word of the distribution: the project's own versions (NVD), without the epoch and Debian revision.
         $upstream = DpkgVersion::upstream($version);
-        if ($upstream === '' || ! self::inRanges($cve['ranges'] ?? [], $upstream, fn ($a, $b) => DpkgVersion::compare($a, $b))) {
+        // The ranges are versions of the project (the NVD), so the upstream part is compared as a project version (1.1.1w, 2.0~rc1), not as a package.
+        $project = fn ($a, $b) => VersionService::compare($a, $b) ?? 0;
+        if ($upstream === '' || ! self::inRanges($cve['ranges'] ?? [], $upstream, $project)) {
             return null;
         }
-        $fixed = self::fixedIn($cve['ranges'] ?? [], $upstream, fn ($a, $b) => DpkgVersion::compare($a, $b));
+        $fixed = self::fixedIn($cve['ranges'] ?? [], $upstream, $project);
         if ($candidate !== '' && DpkgVersion::compare($candidate, $version) > 0
-            && ! self::inRanges($cve['ranges'] ?? [], DpkgVersion::upstream($candidate), fn ($a, $b) => DpkgVersion::compare($a, $b))) {
+            && ! self::inRanges($cve['ranges'] ?? [], DpkgVersion::upstream($candidate), $project)) {
             return ['status' => 'update_available', 'fixed' => $fixed];
         }
 
-        return ['status' => $origin === 'dpkg/status' ? 'no_source' : 'no_fix', 'fixed' => $fixed];
+        // The package is a build of the distribution that has had security updates (2:8.2.3995-1ubuntu2.36, 1:9.16.50-1~deb11u5), and the
+        // tracker of the distribution says nothing about this CVE (the feed asks the Ubuntu tracker only for the critical and high CVEs that
+        // are not fixed): the distribution backports fixes without changing the upstream version, so "below the NVD fix" does not mean
+        // "not fixed" and must not be shown as "no fix available" (with an advice to uninstall). It is listed as not assessed, the least urgent.
+        if ($distribution && $release !== null && $trackerKey !== null && ($origin !== 'dpkg/status' || $offered) && self::hasSecurityRevision($version)) {
+            // The device offers a newer build of the package (2:8.2.3995-1ubuntu2.37 for ...2.36) with the same upstream version: that is where the
+            // distribution puts its backports, so the update is what to do, not "nothing to do until Ubuntu assesses it".
+            if ($candidate !== '' && DpkgVersion::compare($candidate, $version) > 0) {
+                return ['status' => 'update_available', 'fixed' => $fixed];
+            }
+
+            return ['status' => 'not_triaged', 'fixed' => $fixed];
+        }
+
+        return ['status' => $origin === 'dpkg/status' && ! $offered ? 'no_source' : 'no_fix', 'fixed' => $fixed];
+    }
+
+    /** Whether a dpkg version carries a security revision of the distribution (-1ubuntu2.36, -0ubuntu0.22.04.1, ~deb11u5, +deb12u3). */
+    private static function hasSecurityRevision(string $version): bool
+    {
+        return (bool) preg_match('/(?:ubuntu\d+\.\d|deb\d+u\d)/i', $version);
     }
 
     /** @return array{status: string, fixed: ?string}|null */
@@ -341,31 +370,56 @@ class SecurityCves
         return null;
     }
 
+    /** The CVSS base score of a CVE of a rule (the feed, agents do not matter), null when it says none. */
+    public static function cvss(array $cve): ?float
+    {
+        $score = $cve['cvss'] ?? null;
+
+        return is_numeric($score) && $score >= 0 && $score <= 10 ? round((float) $score, 1) : null;
+    }
+
+    /** The severity band of a CVSS score (the bands of the CVSS specification: 9.0 critical, 7.0 high, 4.0 medium, below low). */
+    public static function band(float $score): string
+    {
+        return match (true) {
+            $score >= 9.0 => 'critical',
+            $score >= 7.0 => 'high',
+            $score >= 4.0 => 'medium',
+            $score > 0 => 'low',
+            default => 'info',
+        };
+    }
+
     /**
-     * The severity of a finding: the most severe of its CVEs. A CVE nobody can fix yet (no fix, not yet assessed by Ubuntu) counts
-     * at most as medium: the severity says how urgent it is to act, and there is nothing to do but wait or restrict the package.
-     * worst() has the severity the CVEs really have.
+     * The severity of one CVE, as a scanner that goes by the CVE and not by what the distribution thinks of it (Nessus, OpenVAS):
+     * the more severe of what the feed says and the band of its CVSS score (a distribution's priority is its own opinion: Debian
+     * says "medium" to a CVE the NVD scores 9.8), and at least high for a CVE on the CISA list of the ones exploited in the wild.
+     */
+    public static function effectiveSeverity(array $cve): string
+    {
+        $levels = [isset(SecurityRules::SEVERITIES[$cve['severity'] ?? null]) ? $cve['severity'] : 'medium'];
+        if (($score = self::cvss($cve)) !== null && $score > 0) {
+            $levels[] = self::band($score);
+        }
+        if (! empty($cve['kev'])) {
+            $levels[] = 'high';
+        }
+        usort($levels, fn ($a, $b) => SecurityRules::SEVERITIES[$a] <=> SecurityRules::SEVERITIES[$b]);
+
+        return $levels[0];
+    }
+
+    /**
+     * The severity of a finding: the most severe of its CVEs, whatever can be done about them. How urgent the action is is said by the
+     * status (no fix yet, update available, ...), not by lowering the severity: a 9.8 nobody has fixed is still a 9.8 (it was shown as
+     * medium or low before, which hid it).
      */
     public static function severity(array $affecting, string $default = 'medium'): string
     {
-        $best = null;
-        foreach ($affecting as $cve) {
-            $level = $cve['severity'] ?? null;
-            if (! isset(SecurityRules::SEVERITIES[$level])) {
-                continue;
-            }
-            if (in_array($cve['status'] ?? null, ['no_fix', 'not_triaged', 'modified'], true) && SecurityRules::SEVERITIES[$level] < SecurityRules::SEVERITIES['medium']) {
-                $level = 'medium';
-            }
-            if ($best === null || SecurityRules::SEVERITIES[$level] < SecurityRules::SEVERITIES[$best]) {
-                $best = $level;
-            }
-        }
-
-        return $best ?? $default;
+        return self::worst($affecting) ?? $default;
     }
 
-    /** The most severe severity the CVEs have, whatever can be done about them. */
+    /** The most severe severity the CVEs have. */
     public static function worst(array $affecting): ?string
     {
         $best = null;
@@ -379,14 +433,37 @@ class SecurityCves
         return $best;
     }
 
+    /** The highest CVSS score of the CVEs, null when none has one. */
+    public static function maxCvss(array $affecting): ?float
+    {
+        $scores = array_filter(array_map(fn ($cve) => $cve['cvss'] ?? null, $affecting), fn ($score) => $score !== null);
+
+        return $scores === [] ? null : max($scores);
+    }
+
+    /** The ids of the CVEs on the CISA list of the exploited ones, sorted. */
+    public static function exploited(array $affecting): array
+    {
+        $ids = array_keys(array_filter($affecting, fn ($cve) => ! empty($cve['kev'])));
+        sort($ids);
+
+        return $ids;
+    }
+
     /**
      * What to do about it, by where the package comes from: one line per kind of action that is needed.
      *
      * @param  array<int, array>  $items  the binary packages of the finding
+     * @param  bool  $updatable  an update fixes some of the CVEs, whatever the status of the finding is
      */
-    public static function remediation(array $items, array $affecting): string
+    public static function remediation(array $items, array $affecting, bool $updatable = false): string
     {
         $statuses = array_unique(array_column($affecting, 'status'));
+        // Some CVEs are fixed by an update the device offers although the most urgent status of the others is "no fix": the update is still advice.
+        if ($updatable) {
+            $statuses[] = 'update_available';
+            $statuses = array_unique($statuses);
+        }
         $names = implode(' ', array_unique(array_filter(array_map(fn ($item) => (string) ($item['Name'] ?? ''), $items))));
         $first = $items[0] ?? [];
         $source = strtolower((string) ($first['Source'] ?? ''));

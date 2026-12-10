@@ -125,6 +125,11 @@ in `.env` (e.g. `LOG_CHANNEL=single`) is used instead of the daily files; `LOG_C
 to `docker logs` only. **System → Backup** does not work in the image (no `mysqldump`): back up as described
 in [Retention, backup and restore](#retention-backup-and-restore).
 
+**Sentry.** Unhandled errors of the server (not of the agents) are reported to Sentry when `SENTRY_LARAVEL_DSN` is set in
+`.env` or in the environment of the container to the DSN of a Sentry project (Docker: `SENTRY_LARAVEL_DSN: https://...`).
+Empty, nothing is sent. Personal data of the requests is not sent (`SENTRY_SEND_DEFAULT_PII` is `false`) and performance
+tracing is off (`SENTRY_TRACES_SAMPLE_RATE` is not set); the environment name is `APP_ENV`. The errors are still logged as before.
+
 ## Retention, backup and restore
 
 **What is kept how long.** The scheduler cleans up once a day (`routes/console.php`):
@@ -244,6 +249,9 @@ Edge or Safari over HTTPS and choose *Install* / *Add to Home Screen*. The servi
 nothing but an offline page. Change the icon with
 `php artisan pwa:make-icons --icon=resources/images/icon.png` (the vector source is
 `resources/images/icon.svg`, also served as `favicon.svg`).
+The pages link the icon of iOS with a hash of the file (`resources/views/partials/pwa.blade.php`), the icons inside `manifest.json` have a
+`?v=` that is raised by hand when they are replaced. The URL of the manifest itself must stay `/manifest.json`: Chrome on Android knows the installed app by it. A phone that already added the app keeps the icon from that moment (iOS never refreshes it, Android
+does after Chrome re-reads the manifest): remove the app and add it again.
 
 ## Measured values
 

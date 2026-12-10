@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\SecurityEvent;
+use App\Services\VersionService;
 
 /**
  * The rule language of the security scanner: a rule (JSON) says which list of the device's
@@ -180,7 +181,7 @@ class SecurityRules
     /** At most this many CVEs in a rule. */
     public const MAX_CVES = 3000;
 
-    /** @param  mixed  $cves  [{id, severity, ranges: [[start, end_excl, end_incl]], ubuntu: {source: {release: [status, fixed version]}}}] */
+    /** @param  mixed  $cves  [{id, severity, cvss (0-10, optional), kev (exploited in the wild, optional), ranges: [[start, end_excl, end_incl]], ubuntu: {source: {release: [status, fixed version]}}}] */
     private static function cvesValid(mixed $cves): bool
     {
         if (! is_array($cves) || ! array_is_list($cves) || $cves === [] || count($cves) > self::MAX_CVES) {
@@ -189,6 +190,8 @@ class SecurityRules
         foreach ($cves as $cve) {
             if (! is_array($cve) || ! is_string($cve['id'] ?? null) || ! preg_match('/^CVE-\d{4}-\d+$/', $cve['id'])
                 || (isset($cve['severity']) && ! isset(self::SEVERITIES[$cve['severity']]))
+                || (isset($cve['cvss']) && (! is_numeric($cve['cvss']) || $cve['cvss'] < 0 || $cve['cvss'] > 10))
+                || (isset($cve['kev']) && ! is_bool($cve['kev']))
                 || (isset($cve['ranges']) && (! is_array($cve['ranges']) || ! array_is_list($cve['ranges'])))
                 || (isset($cve['ubuntu']) && ! is_array($cve['ubuntu'])) || (isset($cve['debian']) && ! is_array($cve['debian']))) {
                 return false;
@@ -417,11 +420,74 @@ class SecurityRules
      */
     public static function matching(array $rule, array $items): array
     {
+        $items = ($rule['source'] ?? null) === 'software' ? array_map(fn ($item) => is_array($item) ? self::withOffer($item) : $item, $items) : $items;
         // A rule with "cves" says which packages it is about in "select" (the "when" next to it is for servers that do
         // not know "cves": it is the same with the versions, and the CVEs are evaluated one by one, see SecurityCves).
         $when = isset($rule['cves'], $rule['select']) ? $rule['select'] : $rule['when'];
 
         return array_values(array_filter($items, fn ($item) => is_array($item) && self::test($when, $item)));
+    }
+
+    /**
+     * A dpkg package whose repository offers a newer build (Candidate) has an update source and an update available, whatever the
+     * agent derived from the origin: apt reports `dpkg/status` for the installed build once it is gone from the index of the
+     * repository, and the agent set NoUpdateSource although it also sent the candidate (qemu-system-data 3.3 with 3.4 offered was
+     * "Packages without a source of updates").
+     *
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>
+     */
+    public static function withOffer(array $item): array
+    {
+        $candidate = trim((string) ($item['Candidate'] ?? ''));
+        $version = trim((string) ($item['Version'] ?? ''));
+        if (strtolower((string) ($item['Source'] ?? '')) !== 'dpkg' || $candidate === '' || $version === '' || DpkgVersion::compare($candidate, $version) <= 0) {
+            return $item;
+        }
+
+        return array_merge($item, ['UpdateAvailable' => true, 'NoUpdateSource' => false]);
+    }
+
+    /**
+     * The versions the device offers as updates by package name (lower case): the apt updates of the report ("libdrm2 2.4.134-3~ubuntu0.26.04.1").
+     * Agents before 1.2x do not send the Candidate of a package, the list of updates is the only word of what the device is offered.
+     *
+     * @param  iterable<array<string, mixed>>  $updates  the `os_update` rows (Title)
+     * @return array<string, string>
+     */
+    public static function offeredVersions(iterable $updates): array
+    {
+        $offered = [];
+        foreach ($updates as $update) {
+            if (preg_match('/^([a-z0-9][a-z0-9+.\-]*(?::[a-z0-9]+)?) (\S*\d\S*)$/i', trim((string) ($update['Title'] ?? '')), $m)) {
+                $offered[strtolower($m[1])] = $m[2];
+            }
+        }
+
+        return $offered;
+    }
+
+    /**
+     * The software items with the candidate that the list of updates names for packages the agent did not send one for.
+     *
+     * @param  array<int, array>  $items
+     * @param  array<string, string>  $offered  from offeredVersions
+     * @return array<int, array>
+     */
+    public static function withOffered(array $items, array $offered): array
+    {
+        if ($offered === []) {
+            return $items;
+        }
+
+        return array_map(function ($item) use ($offered) {
+            if (! is_array($item) || strtolower((string) ($item['Source'] ?? '')) !== 'dpkg' || trim((string) ($item['Candidate'] ?? '')) !== '') {
+                return $item;
+            }
+            $version = $offered[strtolower((string) ($item['Name'] ?? ''))] ?? null;
+
+            return $version !== null && DpkgVersion::compare($version, (string) ($item['Version'] ?? '')) > 0 ? array_merge($item, ['Candidate' => $version]) : $item;
+        }, $items);
     }
 
     /** What tells the item apart from the other items of its source (one finding per item). */
@@ -546,15 +612,12 @@ class SecurityRules
     }
 
     /**
-     * Versions as programs write them ("1.2.3", "2:1.2-3ubuntu1", "v10.0.19045"): only the leading numbers count,
-     * a missing part is 0 ("8.5" is "8.5.0"), so "7.1.2-31" is "7.1.2" - write such a bound as "7.1.2.31".
+     * Versions as programs write them ("1.2.3", "2:1.2-3ubuntu1", "v10.0.19045", "1.1.1w", "2.0-rc1"), see VersionService: a missing
+     * part is 0 ("8.5" is "8.5.0"), a distribution's revision is not part of it ("7.1.2-31" is "7.1.2": write such a bound as "7.1.2.31").
      */
     public static function versionOrder(mixed $actual, mixed $expected): ?int
     {
-        $a = self::version($actual);
-        $b = self::version($expected);
-
-        return $a === null || $b === null ? null : self::compareNumbers(explode('.', $a), explode('.', $b));
+        return VersionService::compare($actual, $expected);
     }
 
     /** Debian package versions in the order of dpkg (see DpkgVersion), null when one of them is empty. */
@@ -565,20 +628,5 @@ class SecurityRules
         }
 
         return DpkgVersion::compare((string) $actual, (string) $expected);
-    }
-
-    /** @param  array<int, string>  $a @param  array<int, string>  $b */
-    private static function compareNumbers(array $a, array $b): int
-    {
-        return DpkgVersion::compareNumbers($a, $b);
-    }
-
-    private static function version(mixed $value): ?string
-    {
-        if (! is_scalar($value) || ! preg_match('/(\d+(?:\.\d+)*)/', preg_replace('/^\d+:/', '', (string) $value), $m)) {
-            return null;
-        }
-
-        return $m[1];
     }
 }

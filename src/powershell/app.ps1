@@ -147,7 +147,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.36.2'
+$AgentVersion = '1.46.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -164,6 +164,12 @@ $UpdateKinds = @{
     # A Python package (pip --user) or pipx app, by its name.
     pip     = '^[A-Za-z0-9][A-Za-z0-9._\-]*$'
     pipx    = '^[A-Za-z0-9][A-Za-z0-9._\-]*$'
+    # Agents 1.43.0+: a global module of the Node.js of the machine (npm install --global, @scope/name too), a module of the Python of
+    # the machine (pip without --user), and a Node.js / Python installed directly (Windows, all users), by the release it is updated to.
+    npm       = '^(@[A-Za-z0-9][A-Za-z0-9._\-]*/)?[A-Za-z0-9][A-Za-z0-9._\-]*$'
+    pipglobal = '^[A-Za-z0-9][A-Za-z0-9._\-]*$'
+    node      = '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}$'
+    python    = '^3\.[0-9]{1,2}\.[0-9]{1,3}$'
 }
 # The server's public key ("n:e", base64), filled in by the server when it serves this script.
 # The agent pins it on the first start and then trusts only what is signed with it.
@@ -1116,6 +1122,95 @@ function Get-DockerContainers {
     }
 }
 
+function ConvertFrom-DockerReference {
+    # "nginx", "user/app:1.2", "ghcr.io/acme/app:latest", "localhost:5000/app" -> the registry API host, the repository and the tag.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Reference
+    )
+
+    [string]$name = $Reference
+    [string]$tag = 'latest'
+    if ($Reference -match '^(?<name>.+?):(?<tag>[^:/]+)$') { $name = $Matches['name']; $tag = $Matches['tag'] }
+    [string[]]$parts = $name -split '/'
+    [string]$registry = 'registry-1.docker.io'
+    [string]$repository = $name
+    if ($parts.Count -gt 1 -and ($parts[0] -match '[.:]' -or $parts[0] -eq 'localhost')) {
+        $registry = $parts[0]
+        $repository = $parts[1..($parts.Count - 1)] -join '/'
+        if ($registry -in 'docker.io', 'index.docker.io') { $registry = 'registry-1.docker.io' }
+    }
+    if ($registry -eq 'registry-1.docker.io' -and -not $repository.Contains('/')) { $repository = "library/$repository" }
+
+    return @{ Registry = $registry; Repository = $repository; Tag = $tag }
+}
+
+function Get-DockerRegistryDigest {
+    # The digest the registry serves for a tag (agents 1.46.0+): one HEAD request of the manifest (nothing is pulled), with the anonymous
+    # token the registry asks for. $null when it cannot be told: a private image, no network, a registry that wants a login.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Registry,
+        [Parameter(Mandatory = $true)]
+        [string]$Repository,
+        [Parameter(Mandatory = $true)]
+        [string]$Tag
+    )
+
+    [string]$uri = "https://$Registry/v2/$Repository/manifests/$Tag"
+    [hashtable]$headers = @{ Accept = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' }
+    for ([int]$attempt = 0; $attempt -lt 2; $attempt++) {
+        $response = Invoke-WebRequest -Uri $uri -Method Head -Headers $headers -SkipHttpErrorCheck -TimeoutSec 15 -ErrorAction Stop
+        if ([int]$response.StatusCode -eq 200) {
+            [string]$served = "$(@($response.Headers['Docker-Content-Digest'])[0])"
+            if ($served -match '^sha256:[0-9a-f]{64}$') { return $served }
+            return $null
+        }
+        if ([int]$response.StatusCode -ne 401 -or $attempt -gt 0) { return $null }
+
+        [string]$challenge = "$(@($response.Headers['WWW-Authenticate'])[0])"
+        if ($challenge -notmatch '^Bearer\s' -or $challenge -notmatch 'realm="(?<realm>https://[^"]+)"') { return $null }
+        [string]$realm = $Matches['realm']
+        [string[]]$query = @()
+        if ($challenge -match 'service="(?<service>[^"]+)"') { $query += 'service=' + [uri]::EscapeDataString($Matches['service']) }
+        [string]$scope = "repository:${Repository}:pull"
+        if ($challenge -match 'scope="(?<scope>[^"]+)"') { $scope = $Matches['scope'] }
+        $query += 'scope=' + [uri]::EscapeDataString($scope)
+        $answer = Invoke-RestMethod -Uri ($realm + '?' + ($query -join '&')) -TimeoutSec 15 -ErrorAction Stop
+        [string]$bearer = if ($answer.token) { "$($answer.token)" } else { "$($answer.access_token)" }
+        if (-not $bearer) { return $null }
+        $headers['Authorization'] = "Bearer $bearer"
+    }
+
+    return $null
+}
+
+function Get-DockerImageUpdates {
+    # Is a newer image published for the tag a container runs (agents 1.46.0+)? The digest of the tag in the registry is compared with the
+    # digests this host has for the image (`RepoDigests`). One item per image: Update true / false; an image that cannot be told (built
+    # locally, pinned by digest, private, registry unreachable) has no item. Nothing is pulled and nothing is run in a container.
+    if (-not (Get-Command -Name docker -CommandType Application -ErrorAction SilentlyContinue)) { return }
+
+    [string[]]$images = @(docker ps --all --format '{{.Image}}' 2>$null | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object { $_.Trim() } | Sort-Object -Unique | Select-Object -First 50)
+    if ($LASTEXITCODE -ne 0) { return }
+    foreach ($reference in $images) {
+        if ($reference -match '^sha256:' -or $reference -match '@sha256:') { continue }
+        try {
+            [string]$local = (@(docker image inspect --format '{{json .RepoDigests}}' $reference 2>$null) -join '')
+            if ($LASTEXITCODE -ne 0) { continue }
+            [string[]]$localDigests = @([regex]::Matches($local, '@(sha256:[0-9a-f]{64})') | ForEach-Object { $_.Groups[1].Value })
+            if ($localDigests.Count -eq 0) { continue }
+            [hashtable]$parsed = ConvertFrom-DockerReference -Reference $reference
+            [string]$remote = "$(Get-DockerRegistryDigest -Registry $parsed.Registry -Repository $parsed.Repository -Tag $parsed.Tag)"
+            if (-not $remote) { continue }
+            [PSCustomObject]@{ Image = $reference; Update = ($localDigests -notcontains $remote) }
+        }
+        catch {
+            # This image cannot be told now; the next collection tries again.
+        }
+    }
+}
+
 function Get-DiskHealth {
     param (
         # The previous result, reused for disks that are asleep now.
@@ -1907,6 +2002,36 @@ function Add-SecurityModifiedPackages {
     }
 }
 
+function Get-DockerSoftware {
+    # The software inside the running containers (agents 1.42.0+): what the package manager of the host does not list. One item per
+    # image with a version, Source 'docker', Name the short name of the image ("nginx" for "ghcr.io/acme/nginx:1.27.1-alpine"), Version
+    # from the tag, or, for a tag like "latest", the NAME_VERSION variable the image sets (NGINX_VERSION of the official nginx).
+    # Nothing is run in a container: only `docker ps` and `docker image inspect` of the local daemon.
+    if (-not (Get-Command -Name docker -CommandType Application -ErrorAction SilentlyContinue)) { return }
+
+    [string[]]$images = @(docker ps --format '{{.Image}}' 2>$null | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object { $_.Trim() } | Sort-Object -Unique)
+    if ($LASTEXITCODE -ne 0) { return }
+    foreach ($reference in $images) {
+        if ($reference -match '^sha256:' -or $reference -match '@sha256:') { continue }
+        # registry:5000/team/nginx:1.27.1-alpine -> repository, tag ("latest" when there is none)
+        [string]$repository = $reference
+        [string]$tag = 'latest'
+        if ($reference -match '^(?<repo>.+?):(?<tag>[^:/]+)$') { $repository = $Matches['repo']; $tag = $Matches['tag'] }
+        [string]$product = ($repository -split '/')[-1]
+        [string]$imageVersion = ''
+        if ($tag -match '^v?(?<number>\d+(?:\.\d+){1,3})(?:$|[-_+])') {
+            $imageVersion = $Matches['number']
+        } else {
+            [string]$variable = ($product.ToUpperInvariant() -replace '[^A-Z0-9]', '_') + '_VERSION'
+            foreach ($line in @(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $reference 2>$null)) {
+                if ("$line" -match "^$variable=v?(?<number>\d+(?:\.\d+){1,3})") { $imageVersion = $Matches['number']; break }
+            }
+        }
+        if (-not $imageVersion) { continue }
+        [PSCustomObject]@{ Name = ConvertTo-SecurityText $product 300; Version = $imageVersion; Publisher = ConvertTo-SecurityText $repository 200; Source = 'docker' }
+    }
+}
+
 function Get-SecurityProcesses {
     param (
         [bool]$OnLinux,
@@ -2615,7 +2740,12 @@ function Get-SecurityInventory {
     )
 
     $inventory = @{}
-    try { $inventory['software'] = @(Get-SecuritySoftware -OnLinux $OnLinux -CachePath $CachePath -FileScan $FileScan | Select-Object -First 5000) } catch { }
+    # The software of the running containers (agents 1.42.0+) and of the host together are at most what the server takes (5000): the containers
+    # (a few) are read first, so the limit cuts the host's own packages, never the containers.
+    [object[]]$containerSoftware = @()
+    try { $containerSoftware = @(Get-DockerSoftware | Select-Object -First 200) } catch { }
+    try { $inventory['software'] = @(Get-SecuritySoftware -OnLinux $OnLinux -CachePath $CachePath -FileScan $FileScan | Select-Object -First (5000 - $containerSoftware.Count)) } catch { }
+    if ($containerSoftware.Count -gt 0) { $inventory['software'] = @(@($inventory['software'] | Where-Object { $_ }) + $containerSoftware) }
     # As many as the server takes of each list (more and it refuses the whole collection).
     try { $inventory['processes'] = @(Get-SecurityProcesses -OnLinux $OnLinux -AgentPid $AgentPid | Select-Object -First 1000) } catch { }
     try { $inventory['listening'] = @(Get-SecurityListening -OnLinux $OnLinux | Select-Object -First 1000) } catch { }
@@ -3218,6 +3348,326 @@ function Get-PythonUpdates {
     }
 }
 
+function Test-PackageOwned {
+    # Whether a package manager owns a program (dpkg, rpm, snap; the Store on Windows). What it owns it updates itself; a copy
+    # that nobody owns was installed directly (an installer, a tarball, a build in /usr/local) and is the agent's to look at.
+    param ([string]$Path)
+
+    if (-not $Path) { return $false }
+    if (-not $OnLinux) { return [bool]($Path -like '*\WindowsApps\*') }
+    [string]$real = "$(readlink -f $Path 2>$null)"
+    if (-not $real) { $real = $Path }
+    # The directories of the system are the packages' (a usr-merged /bin is not told apart by dpkg -S).
+    if ($real -like '/snap/*' -or $real -like '/usr/bin/*' -or $real -like '/bin/*' -or $real -like '/usr/sbin/*' -or $real -like '/sbin/*') { return $true }
+    if (Get-Command -Name dpkg -CommandType Application -ErrorAction SilentlyContinue) {
+        dpkg -S $real 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return $true }
+    }
+    if (Get-Command -Name rpm -CommandType Application -ErrorAction SilentlyContinue) {
+        rpm -qf $real 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return $true }
+    }
+    return $false
+}
+
+function ConvertTo-ComparableVersion {
+    # The numbers at the start of a version as [version] ('v20.11.0' -> 20.11.0, '3.12' -> 3.12), $null when there are none.
+    param ([string]$Text)
+
+    if ("$Text" -notmatch '^[vV]?(\d+(?:\.\d+){0,3})') { return $null }
+    [string]$numbers = $Matches[1]
+    if ($numbers -notmatch '\.') { $numbers += '.0' }
+    [version]$parsed = $null
+    if ([version]::TryParse($numbers, [ref]$parsed)) { return $parsed }
+    return $null
+}
+
+function Test-VersionNewer {
+    # Whether Candidate is a newer version than Current; when one of them has no numbers, whether they differ.
+    param ([string]$Candidate, [string]$Current)
+
+    $left = ConvertTo-ComparableVersion -Text $Candidate
+    $right = ConvertTo-ComparableVersion -Text $Current
+    if ($null -eq $left -or $null -eq $right) { return $Candidate -ne $Current }
+    return $left -gt $right
+}
+
+function Get-PythonCommand {
+    # The python of the PATH that is an interpreter (not the alias of the Microsoft Store, which opens the Store), $null when there is none.
+    foreach ($candidate in @('python3', 'python')) {
+        $command = Get-Command -Name $candidate -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1
+        if ($command) { return "$($command.Source)" }
+    }
+    return $null
+}
+
+function Get-NodeInstall {
+    # The node of the PATH of the machine: @{ Path; Version; Managed } (Managed: a package manager owns it), $null when there is none.
+    $command = Get-Command -Name node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1
+    if (-not $command) { return $null }
+    [string]$path = "$($command.Source)"
+    [string]$text = "$(& $path --version 2>$null)".Trim()
+    if ($text -notmatch '^v(\d+\.\d+\.\d+)$') { return $null }
+    [string]$found = $Matches[1]
+    return @{ Path = $path; Version = $found; Managed = (Test-PackageOwned -Path $path) }
+}
+
+function Get-NodeUpdate {
+    # The update of a Node.js that was installed directly (the installer of nodejs.org, a tarball in /usr/local), within its major version:
+    # 20.x is offered 20.y, a new major version is the owner's decision. A Node.js of apt, snap or the Store is updated by them, and winget
+    # lists it where it manages it ($Known), so it is not reported twice. Agents 1.43.0+.
+    param ($Known)
+
+    $node = Get-NodeInstall
+    if (-not $node -or $node.Managed -or @($Known | Where-Object { "$($_.Id)" -like 'OpenJS.NodeJS*' })) { return }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    [string]$major = ($node.Version -split '\.')[0]
+    $index = Invoke-RestMethod -Uri 'https://nodejs.org/dist/index.json' -TimeoutSec 60
+    $releases = @($index | ForEach-Object { "$($_.version)".TrimStart('v') } | Where-Object { $_ -match "^$major\.\d+\.\d+$" })
+    if (-not $releases) { return }
+    [string]$latest = "$(@($releases | Sort-Object -Property { [version]$_ } -Descending | Select-Object -First 1))"
+    if (Test-VersionNewer -Candidate $latest -Current $node.Version) {
+        [PSCustomObject]@{ Id = 'Node.js'; Version = $node.Version; Avaliable = $latest; Source = 'nodejs.org'; Provider = 'node' }
+    }
+}
+
+function Get-NpmUpdates {
+    # The outdated global modules of the Node.js of the machine (npm install --global): the rows of Source 'npm', by the name of the
+    # package (@scope/name too). npm and corepack come with Node.js and are updated with it. A module that is a user's own
+    # (a prefix in a home directory) is not seen from here. Agents 1.43.0+.
+    $npm = Get-Command -Name npm -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1
+    if (-not $npm) { return }
+    $env:npm_config_update_notifier = 'false'
+    $env:npm_config_fund = 'false'
+    $env:npm_config_audit = 'false'
+    # Exit code 1 means "something is outdated": the answer is the JSON on stdout.
+    [string]$raw = "$(& $npm.Source outdated --global --json 2>$null)".Trim()
+    if (-not $raw.StartsWith('{')) { return }
+    $outdated = try { $raw | ConvertFrom-Json } catch { $null }
+    foreach ($property in @($outdated.PSObject.Properties)) {
+        [string]$moduleName = "$($property.Name)"
+        [string]$installed = "$($property.Value.current)"
+        [string]$latest = "$($property.Value.latest)"
+        if (($moduleName -in 'npm', 'corepack') -or $installed -notmatch '^\d' -or $latest -notmatch '^\d' -or -not (Test-VersionNewer -Candidate $latest -Current $installed)) { continue }
+        [PSCustomObject]@{ Id = $moduleName; Version = $installed; Avaliable = $latest; Source = 'npm'; Provider = 'node' }
+    }
+}
+
+function Get-PythonInstall {
+    # The Pythons that were installed directly: @{ Path; Version; Arch } of the all-users installer of python.org on Windows (the registry; one
+    # in a user's profile is theirs), the builds in /usr/local/bin on Linux. The Python of apt, snap or the Store is theirs to update.
+    $found = [System.Collections.Generic.List[hashtable]]::new()
+    if ($OnLinux) {
+        foreach ($file in @(Get-ChildItem -Path /usr/local/bin -Filter 'python3.*' -ErrorAction SilentlyContinue)) {
+            [string]$path = "$($file.FullName)"
+            if ($file.Name -notmatch '^python3\.\d+$' -or (Test-PackageOwned -Path $path)) { continue }
+            [string]$text = "$(& $path --version 2>$null)".Trim()
+            if ($text -match '^Python (\d+\.\d+\.\d+)$') { $found.Add(@{ Path = $path; Version = $Matches[1]; Arch = '' }) }
+        }
+        return @($found)
+    }
+    foreach ($key in @(Get-ChildItem -Path 'HKLM:\SOFTWARE\Python\PythonCore', 'HKLM:\SOFTWARE\WOW6432Node\Python\PythonCore' -ErrorAction SilentlyContinue)) {
+        $registered = Get-ItemProperty -Path "$($key.PSPath)\InstallPath" -ErrorAction SilentlyContinue
+        [string]$path = "$($registered.ExecutablePath)"
+        [bool]$allUsers = $path -like "$env:ProgramFiles\*" -or $path -like "${env:ProgramFiles(x86)}\*"
+        if (-not $path -or -not $allUsers -or -not (Test-Path -Path $path) -or @($found | Where-Object { $_.Path -eq $path })) { continue }
+        [string]$text = "$(& $path --version 2>$null)".Trim()
+        if ($text -notmatch '^Python (\d+\.\d+\.\d+)$') { continue }
+        [string]$foundVersion = $Matches[1]
+        [string]$arch = if ("$($key.PSChildName)" -match '-arm64$') { 'arm64' } elseif ("$($key.PSChildName)" -match '-32$' -or "$($key.PSPath)" -match 'WOW6432Node') { 'x86' } else { 'x64' }
+        $found.Add(@{ Path = $path; Version = $foundVersion; Arch = $arch })
+    }
+    return @($found)
+}
+
+function Get-PythonRuntimeUpdate {
+    # The update of a Python that was installed directly, within its series (3.12.1 is offered 3.12.x; 3.13 is the owner's decision). On
+    # Windows only a release that python.org has an installer for (the last releases of a series are source only), on Linux a build
+    # is reported and not installed. winget lists the Python it manages ($Known). Agents 1.43.0+.
+    param ($Known)
+
+    $installs = @(Get-PythonInstall)
+    if (-not $installs -or @($Known | Where-Object { "$($_.Id)" -like 'Python.Python.*' })) { return }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $page = Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/' -UseBasicParsing -TimeoutSec 60
+    $releases = @([regex]::Matches("$($page.Content)", 'href="(3\.\d+\.\d+)/"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Property { [version]$_ } -Descending -Unique)
+    foreach ($install in $installs) {
+        [hashtable]$python = $install
+        [string]$series = ($python.Version -split '\.')[0..1] -join '.'
+        $candidates = @($releases | Where-Object { $_ -like "$series.*" } | Select-Object -First 30)
+        [string]$latest = ''
+        foreach ($release in $candidates) {
+            [string]$candidate = "$release"
+            if (-not (Test-VersionNewer -Candidate $candidate -Current $python.Version)) { break }
+            if ($OnLinux) { $latest = $candidate; break }
+            $asset = switch ($python.Arch) { 'x86' { "python-$candidate.exe" } 'arm64' { "python-$candidate-arm64.exe" } default { "python-$candidate-amd64.exe" } }
+            try {
+                $head = Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$candidate/$asset" -Method Head -UseBasicParsing -TimeoutSec 30
+                if ($head.StatusCode -eq 200) { $latest = $candidate; break }
+            } catch { }
+        }
+        if ($latest) {
+            [PSCustomObject]@{ Id = "Python $series"; Version = $python.Version; Avaliable = $latest; Source = 'python.org'; Provider = 'python' }
+        }
+    }
+}
+
+function Get-PythonGlobalUpdates {
+    # The outdated modules of the Python of the PATH that are installed for the whole machine (pip install without --user): the rows of
+    # Source 'pip-global'. Not when the distribution manages that Python (PEP 668: apt updates its modules), and not the user's own
+    # packages of the account the agent runs as (Get-PythonUpdates has them). Agents 1.43.0+.
+    $python = Get-PythonCommand
+    if (-not $python -or ($OnLinux -and (Test-PythonExternallyManaged $python))) { return }
+    $env:PIP_DISABLE_PIP_VERSION_CHECK = '1'
+    $ownPackages = @{}
+    [string]$ownRaw = "$(& $python -m pip list --user --format=json 2>$null)".Trim()
+    if ($ownRaw.StartsWith('[')) {
+        foreach ($package in @(try { $ownRaw | ConvertFrom-Json } catch { @() })) { $ownPackages["$($package.name)".ToLowerInvariant()] = $true }
+    }
+    [string]$raw = "$(& $python -m pip list --outdated --format=json 2>$null)".Trim()
+    if (-not $raw.StartsWith('[')) { return }
+    foreach ($package in @(try { $raw | ConvertFrom-Json } catch { @() })) {
+        [string]$moduleName = "$($package.name)"
+        if (-not $moduleName -or -not $package.latest_version -or $ownPackages.ContainsKey($moduleName.ToLowerInvariant())) { continue }
+        [PSCustomObject]@{ Id = $moduleName; Version = "$($package.version)"; Avaliable = "$($package.latest_version)"; Source = 'pip-global'; Provider = 'python' }
+    }
+}
+
+function Install-NodeRelease {
+    # Installs a release of Node.js over the one that was installed directly (Windows, all users: the MSI of nodejs.org), within its
+    # major version. The MSI is checked against the SHA-256 of SHASUMS256.txt of the same release and for the signature of
+    # the OpenJS Foundation before it runs. Returns log lines; failures go to $State.Failures. Agents 1.43.0+.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Version,
+        [hashtable]
+        $State = @{ Failures = [System.Collections.ArrayList]@() }
+    )
+
+    if ($Version -notmatch '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}$') {
+        [void]$State.Failures.Add("Node.js: invalid version '$Version'")
+        return
+    }
+    $node = Get-NodeInstall
+    if (-not $node -or $node.Managed -or $OnLinux -or "$($node.Path)" -notlike "*\Program Files*\nodejs\*") {
+        [void]$State.Failures.Add('Node.js is not installed for all users by its installer (nodejs.org MSI)')
+        return
+    }
+    if (($Version -split '\.')[0] -ne ($node.Version -split '\.')[0]) {
+        [void]$State.Failures.Add("Node.js ${Version}: another major version than the installed $($node.Version), it is not installed by an update")
+        return
+    }
+    [string]$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } elseif ("$($node.Path)" -like '*Program Files (x86)*') { 'x86' } else { 'x64' }
+    [string]$asset = "node-v$Version-$arch.msi"
+    $temp = Join-Path ([System.IO.Path]::GetTempPath()) "mdm-node-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $temp -Force | Out-Null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = 'SilentlyContinue'
+        $file = Join-Path $temp $asset
+        Invoke-WebRequest -Uri "https://nodejs.org/dist/v$Version/$asset" -OutFile $file -UseBasicParsing -TimeoutSec 900
+        [string]$expected = ''
+        $sums = "$((Invoke-WebRequest -Uri "https://nodejs.org/dist/v$Version/SHASUMS256.txt" -UseBasicParsing -TimeoutSec 60).Content)"
+        foreach ($line in ($sums -split "`n")) {
+            if ("$line".Trim() -match "^([0-9a-fA-F]{64})\s+$([regex]::Escape($asset))$") { $expected = $Matches[1].ToLowerInvariant() }
+        }
+        [string]$actual = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        if (-not $expected -or $actual -ne $expected) {
+            [void]$State.Failures.Add("Node.js ${Version}: $asset does not match the SHA-256 of nodejs.org$(if (-not $expected) { ' (it is not in SHASUMS256.txt)' })")
+            return
+        }
+        $signature = Get-AuthenticodeSignature -FilePath $file
+        if ($signature.Status -ne 'Valid' -or "$($signature.SignerCertificate.Subject)" -notmatch '(^|, )O=OpenJS Foundation(,|$)') {
+            [void]$State.Failures.Add("Node.js ${Version}: $asset is not signed by the OpenJS Foundation (signature: $($signature.Status), $($signature.SignerCertificate.Subject))")
+            return
+        }
+        "Node.js: $asset downloaded, SHA-256 checked, signed by the OpenJS Foundation"
+
+        $msiCode = Invoke-Msiexec -File $file -Display '/qn'
+        if ($msiCode -notin 0, 3010) {
+            [void]$State.Failures.Add("Node.js ${Version}: msiexec $(if ($msiCode -eq -1) { 'did not finish within 30 minutes and was ended' } else { "exit $msiCode" })")
+            return
+        }
+        $after = Get-NodeInstall
+        if (-not $after -or -not (Test-VersionNewer -Candidate $after.Version -Current $node.Version)) {
+            [void]$State.Failures.Add("Node.js: version $(if ($after) { $after.Version } else { 'unknown' }) after installing the MSI, it was $($node.Version)")
+            return
+        }
+        "Node.js: updated $($node.Version) -> $($after.Version)$(if ($msiCode -eq 3010) { ' (a restart completes it)' })"
+    }
+    catch {
+        [void]$State.Failures.Add("Node.js ${Version}: $($_.Exception.Message)")
+    }
+    finally {
+        Remove-Item -Path $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-PythonRelease {
+    # Installs a release of Python over the one that was installed directly (Windows, all users: the installer of python.org), within its
+    # series. The installer is checked for the signature of the Python Software Foundation before it runs. Returns log lines; failures go
+    # to $State.Failures. Agents 1.43.0+.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Version,
+        [hashtable]
+        $State = @{ Failures = [System.Collections.ArrayList]@() }
+    )
+
+    if ($Version -notmatch '^3\.[0-9]{1,2}\.[0-9]{1,3}$') {
+        [void]$State.Failures.Add("Python: invalid version '$Version'")
+        return
+    }
+    [string]$series = ($Version -split '\.')[0..1] -join '.'
+    $python = @(Get-PythonInstall | Where-Object { "$($_.Version)" -like "$series.*" }) | Select-Object -First 1
+    if ($OnLinux -or -not $python) {
+        [void]$State.Failures.Add("Python $series is not installed for all users by its installer (python.org)")
+        return
+    }
+    [string]$asset = switch ($python.Arch) { 'x86' { "python-$Version.exe" } 'arm64' { "python-$Version-arm64.exe" } default { "python-$Version-amd64.exe" } }
+    $temp = Join-Path ([System.IO.Path]::GetTempPath()) "mdm-python-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $temp -Force | Out-Null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = 'SilentlyContinue'
+        $file = Join-Path $temp $asset
+        Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$Version/$asset" -OutFile $file -UseBasicParsing -TimeoutSec 900
+        $signature = Get-AuthenticodeSignature -FilePath $file
+        if ($signature.Status -ne 'Valid' -or "$($signature.SignerCertificate.Subject)" -notmatch '(^|, )O=Python Software Foundation(,|$)') {
+            [void]$State.Failures.Add("Python ${Version}: $asset is not signed by the Python Software Foundation (signature: $($signature.Status), $($signature.SignerCertificate.Subject))")
+            return
+        }
+        "Python: $asset downloaded, signed by the Python Software Foundation"
+
+        # The installer over an installation of the same series upgrades it in place; InstallAllUsers must be the way it was installed.
+        $process = Start-Process -FilePath $file -ArgumentList @('/quiet', 'InstallAllUsers=1') -PassThru
+        $null = $process.Handle
+        if (-not $process.WaitForExit(30 * 60000)) {
+            & taskkill.exe /PID $process.Id /T /F 2>&1 | Out-Null
+            [void]$State.Failures.Add("Python ${Version}: the installer did not finish within 30 minutes and was ended")
+            return
+        }
+        if ($process.ExitCode -notin 0, 3010) {
+            [void]$State.Failures.Add("Python ${Version}: the installer ended with exit $($process.ExitCode)")
+            return
+        }
+        $after = @(Get-PythonInstall | Where-Object { "$($_.Version)" -like "$series.*" }) | Select-Object -First 1
+        if (-not $after -or -not (Test-VersionNewer -Candidate $after.Version -Current $python.Version)) {
+            [void]$State.Failures.Add("Python: version $(if ($after) { $after.Version } else { 'unknown' }) after the installer, it was $($python.Version)")
+            return
+        }
+        "Python: updated $($python.Version) -> $($after.Version)$(if ($process.ExitCode -eq 3010) { ' (a restart completes it)' })"
+    }
+    catch {
+        [void]$State.Failures.Add("Python ${Version}: $($_.Exception.Message)")
+    }
+    finally {
+        Remove-Item -Path $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-PowerShellManager {
     # Who updates this PowerShell 7 instead of a release from GitHub: 'snap' (read-only, snap
     # refreshes it) or 'store' (Microsoft Store); $null when it is a plain installation.
@@ -3687,14 +4137,31 @@ function Get-ExecutedRuns {
     return , $script:ExecutedRuns
 }
 
+function Get-ExecutedRunKey {
+    # What is remembered of a run: its id, and for the later attempts of the same run (Remediate after a
+    # detection, the manifest has `attempt`) the attempt in the digits above the id. Attempt 0 is the id itself.
+    param (
+        [long]
+        $RunId,
+
+        [long]
+        $Attempt = 0
+    )
+
+    return [long]($Attempt * 1000000000000 + $RunId)
+}
+
 function Add-ExecutedRun {
     param (
         [long]
-        $RunId
+        $RunId,
+
+        [long]
+        $Attempt = 0
     )
 
     $runs = Get-ExecutedRuns
-    $runs.Add($RunId)
+    $runs.Add((Get-ExecutedRunKey -RunId $RunId -Attempt $Attempt))
     while ($runs.Count -gt 500) { $runs.RemoveAt(0) }
     $path = Join-Path $AgentDir 'state.json'
     Write-AgentFile -Path $path -Text (@{ executed_runs = @($runs) } | ConvertTo-Json -Compress) -Protect
@@ -3726,7 +4193,7 @@ function Test-ScriptRun {
     if ("$($manifest.device_id)" -ne "$($script:DeviceId)") { throw "the run is for device $($manifest.device_id)" }
     if ($now -gt [long]$manifest.expires_at) { throw 'the run has expired' }
     if ($now -lt [long]$manifest.issued_at - 300) { throw 'the run is issued in the future' }
-    if ((Get-ExecutedRuns).Contains([long]$manifest.run_id)) { throw 'the run was already executed' }
+    if ((Get-ExecutedRuns).Contains((Get-ExecutedRunKey -RunId ([long]$manifest.run_id) -Attempt ([long]$manifest.attempt)))) { throw 'the run was already executed' }
     $platform = if ($OnLinux) { 'linux' } else { 'windows' }
     if ($manifest.platform -ne 'all' -and $manifest.platform -ne $platform) { throw "the script is for $($manifest.platform)" }
     if ([int]$manifest.timeout -lt 1 -or [int]$manifest.timeout -gt 3600) { throw 'invalid timeout' }
@@ -3889,15 +4356,17 @@ function Request-ScriptRuns {
     foreach ($payload in @($response.runs)) {
         if (-not $payload) { continue }
         $runId = $null
+        [int]$attempt = 0
         try {
             $runId = ($payload.manifest | ConvertFrom-Json).run_id
+            $attempt = [int](($payload.manifest | ConvertFrom-Json).attempt)
             $run = Test-ScriptRun -Payload $payload
             $script:ScriptQueue.Enqueue($run)
         }
         catch {
             Write-AgentLog "Script run $runId rejected: $($_.Exception.Message)" -ErrorRecord $_
             if ($runId) {
-                try { Invoke-MdmApi -Method Post -Path "device/scripts/runs/$runId" -Token $Token -Body @{ status = 'rejected'; error = $_.Exception.Message } | Out-Null } catch { }
+                try { Invoke-MdmApi -Method Post -Path "device/scripts/runs/$runId" -Token $Token -Body @{ status = 'rejected'; attempt = $attempt; error = $_.Exception.Message } | Out-Null } catch { }
             }
         }
     }
@@ -3915,7 +4384,7 @@ function Update-ScriptRun {
     if (-not $current) {
         if ($script:ScriptQueue.Count -eq 0) { return }
         $run = $script:ScriptQueue.Dequeue()
-        Add-ExecutedRun -RunId $run.Manifest.run_id
+        Add-ExecutedRun -RunId $run.Manifest.run_id -Attempt ([long]$run.Manifest.attempt)
         $current = $script:CurrentScript = @{ Run = $run; Step = 'detection'; Output = New-Object System.Text.StringBuilder; Exit = @{}; Error = $null; Proc = $null }
         Write-AgentLog "Script '$($run.Manifest.name)' v$($run.Manifest.version) ($($run.Manifest.fingerprint)) started"
     }
@@ -3980,6 +4449,7 @@ function Update-ScriptRun {
     try {
         Invoke-MdmApi -Method Post -Path "device/scripts/runs/$($manifest.run_id)" -Token $Token -Body @{
         status              = $status
+        attempt             = [int]$manifest.attempt
         fingerprint         = $manifest.fingerprint
         detection_exit      = $current.Exit['detection']
         remediation_exit    = $current.Exit['remediation']
@@ -4471,21 +4941,25 @@ function Get-AgentServiceName {
 }
 
 function Repair-AgentService {
-    # Units written by agents before 1.30.1 start pwsh of one snap revision and fail (203/EXEC) after its refresh.
-    $unit = "/etc/systemd/system/$(Get-AgentServiceName).service"
+    # Units written by agents before 1.30.1 start pwsh of one snap revision and fail (203/EXEC) after its refresh. Units before 1.41.1 had no HOME:
+    # a system service of root has none from systemd, and the snap pwsh 7.7.0 aborted (SIGABRT) at its start without it.
+    [string]$unit = "/etc/systemd/system/$(Get-AgentServiceName).service"
     if (-not (Test-Path -Path $unit)) { return }
-    $content = Get-Content -Path $unit -Raw
-    $repaired = $content -replace '(?m)^(ExecStart=/snap/[^/]+)/x?\d+/', '$1/current/'
+    [string]$content = Get-Content -Path $unit -Raw
+    [string]$repaired = $content -replace '(?m)^(ExecStart=/snap/[^/]+)/x?\d+/', '$1/current/'
+    if ($repaired -notmatch '(?m)^Environment=HOME=') {
+        $repaired = $repaired -replace '(?m)^(WorkingDirectory=.*)$', "`$1`nEnvironment=HOME=/root"
+    }
     if ($repaired -eq $content) { return }
     Set-Content -Path $unit -Value $repaired -NoNewline
     systemctl daemon-reload
-    Write-AgentLog 'The service starts pwsh of the snap through /current/ now, not of one snap revision'
+    Write-AgentLog 'The service unit was repaired (pwsh of the snap through /current/, HOME=/root); it takes effect at the next start of the service'
 }
 
 function Register-AgentService {
     # Linux: systemd service running as root, restarted when it exits, low CPU and I/O priority.
     $pwsh = Get-AgentPwshPath
-    $unit = @"
+    [string]$unit = @"
 [Unit]
 Description=HeimGuard agent
 After=network-online.target
@@ -4494,6 +4968,7 @@ Wants=network-online.target
 [Service]
 ExecStart=$pwsh -NoLogo -NoProfile -NonInteractive -File "$AgentDir/app.ps1" $(Get-AgentArguments)
 WorkingDirectory=$AgentDir
+Environment=HOME=/root
 Restart=always
 RestartSec=10
 TimeoutStopSec=15
@@ -4815,7 +5290,7 @@ function Test-JobOverdue {
 
 function Start-InventoryCollection {
     # Windows Update search and winget are expensive, run them rarely in a separate idle-priority process.
-    return Start-AgentJob -Name 'inventory' -Functions 'Get-ChromeInstall', 'Get-ChromeUpdate', 'Get-WingetSoftware', 'Get-WingetUpdates', 'Invoke-WingetInUserSession', 'Get-WindowsUpdate', 'Save-AptUpdateState', 'Get-AptUpdates', 'Get-UserCommand', 'Get-FlatpakUpdates', 'Get-SnapUpdates', 'Get-PythonUpdates', 'Get-PowerShellReleaseUpdate', 'Get-BadPowerShellVersions', 'Get-PowerShellManager', 'ConvertFrom-WingetTable', 'Get-WingetPath', 'Get-PowerShellHosts', 'Invoke-PowerShellModules' -ArgumentList $OnLinux, "$AgentDir/apt-update.json" -ScriptBlock {
+    return Start-AgentJob -Name 'inventory' -Functions 'Get-ChromeInstall', 'Get-ChromeUpdate', 'Get-WingetSoftware', 'Get-WingetUpdates', 'Invoke-WingetInUserSession', 'Get-WindowsUpdate', 'Save-AptUpdateState', 'Get-AptUpdates', 'Get-UserCommand', 'Get-FlatpakUpdates', 'Get-SnapUpdates', 'Get-PythonUpdates', 'Test-PackageOwned', 'ConvertTo-ComparableVersion', 'Test-VersionNewer', 'Get-PythonCommand', 'Get-NodeInstall', 'Get-NodeUpdate', 'Get-NpmUpdates', 'Get-PythonInstall', 'Get-PythonRuntimeUpdate', 'Get-PythonGlobalUpdates', 'Test-PythonExternallyManaged', 'Get-PowerShellReleaseUpdate', 'Get-BadPowerShellVersions', 'Get-PowerShellManager', 'ConvertFrom-WingetTable', 'Get-WingetPath', 'Get-PowerShellHosts', 'Invoke-PowerShellModules', 'Get-DockerImageUpdates', 'Get-DockerRegistryDigest', 'ConvertFrom-DockerReference' -ArgumentList $OnLinux, "$AgentDir/apt-update.json" -ScriptBlock {
         param ($OnLinux, $AptStatePath)
         try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Idle } catch { }
         $data = @{}
@@ -4831,8 +5306,15 @@ function Start-InventoryCollection {
             try { $packages += @(Get-ChromeUpdate -Known $packages) } catch { }
         }
         try { $packages += @(Get-PythonUpdates) } catch { }
+        # Node.js and Python installed directly, and the global modules of both (agents 1.43.0+).
+        try { $packages += @(Get-NodeUpdate -Known $packages) } catch { }
+        try { $packages += @(Get-NpmUpdates) } catch { }
+        try { $packages += @(Get-PythonRuntimeUpdate -Known $packages) } catch { }
+        try { $packages += @(Get-PythonGlobalUpdates) } catch { }
         try { $packages += @(Get-PowerShellReleaseUpdate -OnLinux $OnLinux -Known (@($data['os_updates']) + $packages) -BadVersionsPath (Join-Path (Split-Path -Parent $AptStatePath) 'powershell-bad.json')) } catch { }
         $data['packages_updates'] = $packages
+        # Newer images of the containers (agents 1.46.0+), merged into the containers of the report.
+        try { $data['docker_images'] = @(Get-DockerImageUpdates) } catch { }
         return $data
     }
 }
@@ -4875,7 +5357,7 @@ function Start-SecurityCollection {
         $FileScan = $false
     )
 
-    return Start-AgentJob -Name 'security' -Functions 'ConvertTo-SecurityText', 'Get-DpkgFixedCves', 'Get-AptPolicy', 'Get-OfflineUserSoftware', 'Get-AppxSoftware', 'Get-PortableSoftware', 'Get-PortableSoftwareLinux', 'Get-PortableUnique', 'Get-LinuxFirewall', 'Test-LinuxDeviceEncrypted', 'Get-LinuxUnencryptedMounts', 'Get-AptUpdateState', 'Add-SecuritySoftwareContext', 'Add-SecurityModifiedPackages', 'Get-SecurityOs', 'Get-SecuritySoftware', 'Get-SecurityProcesses', 'Get-SecurityListening', 'Get-SecurityStartup', 'Get-SecurityAdmins', 'Get-SecurityPosture', 'Get-SecurityShortHash', 'Get-Sha256Hex', 'Get-SecurityDockerLogs', 'Get-SecurityWebLogs', 'Get-SecurityLogs', 'Get-SecurityInventory' -ArgumentList $OnLinux, $Since, $PID, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, "$AgentDir/security-cves.json", "$AgentDir/apt-update.json", $FileScan -ScriptBlock {
+    return Start-AgentJob -Name 'security' -Functions 'ConvertTo-SecurityText', 'Get-DpkgFixedCves', 'Get-AptPolicy', 'Get-OfflineUserSoftware', 'Get-AppxSoftware', 'Get-PortableSoftware', 'Get-PortableSoftwareLinux', 'Get-PortableUnique', 'Get-LinuxFirewall', 'Test-LinuxDeviceEncrypted', 'Get-LinuxUnencryptedMounts', 'Get-AptUpdateState', 'Add-SecuritySoftwareContext', 'Add-SecurityModifiedPackages', 'Get-SecurityOs', 'Get-SecuritySoftware', 'Get-DockerSoftware', 'Get-SecurityProcesses', 'Get-SecurityListening', 'Get-SecurityStartup', 'Get-SecurityAdmins', 'Get-SecurityPosture', 'Get-SecurityShortHash', 'Get-Sha256Hex', 'Get-SecurityDockerLogs', 'Get-SecurityWebLogs', 'Get-SecurityLogs', 'Get-SecurityInventory' -ArgumentList $OnLinux, $Since, $PID, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, "$AgentDir/security-cves.json", "$AgentDir/apt-update.json", $FileScan -ScriptBlock {
         param ($OnLinux, $Since, $AgentPid, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, $CachePath, $AptStatePath, $FileScan)
         try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Idle } catch { }
         return Get-SecurityInventory -OnLinux $OnLinux -CachePath $CachePath -Since $Since -AgentPid $AgentPid -InContainer $InContainer -SendLogs $SendLogs -PolicyJson $PolicyJson -CursorsJson $CursorsJson -AptStatePath $AptStatePath -FileScan $FileScan
@@ -5189,6 +5671,14 @@ function Get-Report {
     try { $data['services'] = @(Get-AgentServices) } catch { Write-AgentLog "Services failed: $($_.Exception.Message)" -ErrorRecord $_ }
     try {
         $docker = Get-DockerContainers
+        if ($docker -and $Inventory -and $Inventory.docker_images -and $docker.containers) {
+            # ImageUpdate: true when a newer image is published for the tag of the container; no field when it is not known (agents 1.46.0+).
+            [hashtable]$imageUpdates = @{}
+            foreach ($item in @($Inventory.docker_images)) { $imageUpdates["$($item.Image)"] = [bool]$item.Update }
+            foreach ($container in @($docker.containers)) {
+                if ($imageUpdates.ContainsKey("$($container.Image)")) { $container | Add-Member -NotePropertyName ImageUpdate -NotePropertyValue $imageUpdates["$($container.Image)"] -Force }
+            }
+        }
         if ($docker) { $data['docker'] = $docker }
     }
     catch {
@@ -5298,12 +5788,295 @@ function Set-PingTargets {
     # address each, checked again here (at most 32).
     param ($Targets)
 
+    if ((Get-PingOnlyLevel) -eq 'off') {
+        $script:PingTargets = @()
+        return
+    }
     $script:PingTargets = @(@($Targets) | Where-Object { $_ } | ForEach-Object {
             $address = $null
             if ("$($_.id)" -match '^[0-9]{1,10}$' -and [System.Net.IPAddress]::TryParse("$($_.address)", [ref]$address) -and $address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
-                @{ Id = [long]$_.id; Address = $address }
+                # probe (agents 1.37.0+): HTTP requests the server wants made to this device (Invoke-LanProbe).
+                @{ Id = [long]$_.id; Address = $address; Probe = $(if ($_.PSObject.Properties['probe']) { $_.probe } else { $null }) }
             }
         } | Select-Object -First 32)
+}
+
+function ConvertFrom-ServerSecret {
+    # A secret the server encrypted with the public key of this device (RSA-OAEP, SHA-1): a JSON object of strings, the
+    # password of a device in the network. Only this agent can read it, it is never stored.
+    param ([string]$Secret)
+
+    $bytes = (Get-DeviceKey).Decrypt([Convert]::FromBase64String($Secret), [System.Security.Cryptography.RSAEncryptionPadding]::OaepSHA1)
+    return [System.Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+}
+
+function ConvertTo-BerLength {
+    # BER length of a content (SNMP): short form below 128, otherwise 1 or 2 bytes of length.
+    param ([int]$Length)
+
+    if ($Length -lt 128) { return , [byte[]]@([byte]$Length) }
+    if ($Length -lt 256) { return , [byte[]]@(0x81, [byte]$Length) }
+    return , [byte[]]@(0x82, [byte](($Length -shr 8) -band 255), [byte]($Length -band 255))
+}
+
+function New-BerValue {
+    # One BER element: the tag, the length and the content (the byte arrays of Parts one after another).
+    param ([int]$Tag, [object[]]$Parts)
+
+    [System.Collections.Generic.List[byte]]$content = New-Object 'System.Collections.Generic.List[byte]'
+    foreach ($part in $Parts) { $content.AddRange([byte[]]$part) }
+    [System.Collections.Generic.List[byte]]$all = New-Object 'System.Collections.Generic.List[byte]'
+    $all.Add([byte]$Tag)
+    $all.AddRange([byte[]](ConvertTo-BerLength -Length $content.Count))
+    $all.AddRange($content)
+    return , $all.ToArray()
+}
+
+function ConvertTo-BerInteger {
+    # A non-negative INTEGER (request id, version, repetitions), the shortest form that keeps the sign bit clear.
+    param ([int]$Value)
+
+    [byte[]]$bytes = @([byte](($Value -shr 24) -band 255), [byte](($Value -shr 16) -band 255), [byte](($Value -shr 8) -band 255), [byte]($Value -band 255))
+    [int]$first = 0
+    while ($first -lt 3 -and $bytes[$first] -eq 0 -and ($bytes[$first + 1] -band 0x80) -eq 0) { $first++ }
+    return , (New-BerValue -Tag 0x02 -Parts @(, [byte[]]$bytes[$first..3]))
+}
+
+function ConvertTo-BerOid {
+    # An OBJECT IDENTIFIER from its dotted form (checked by the caller: digits and dots, at least 2 arcs).
+    param ([string]$Oid)
+
+    [long[]]$arcs = @($Oid.Split('.') | ForEach-Object { [long]$_ })
+    [System.Collections.Generic.List[byte]]$out = New-Object 'System.Collections.Generic.List[byte]'
+    $out.Add([byte](40 * $arcs[0] + $arcs[1]))
+    foreach ($arcItem in @($arcs | Select-Object -Skip 2)) {
+        [long]$arc = $arcItem
+        [System.Collections.Generic.List[byte]]$stack = New-Object 'System.Collections.Generic.List[byte]'
+        $stack.Add([byte]($arc -band 0x7F))
+        $arc = $arc -shr 7
+        while ($arc -gt 0) {
+            $stack.Add([byte](($arc -band 0x7F) -bor 0x80))
+            $arc = $arc -shr 7
+        }
+        $stack.Reverse()
+        $out.AddRange($stack)
+    }
+    return , (New-BerValue -Tag 0x06 -Parts @(, $out.ToArray()))
+}
+
+function Read-BerElement {
+    # The element at Offset: its tag and where its content starts and ends.
+    param ([byte[]]$Bytes, [int]$Offset)
+
+    if ($Offset + 2 -gt $Bytes.Length) { throw 'Short SNMP answer' }
+    [int]$tag = $Bytes[$Offset]
+    [int]$length = $Bytes[$Offset + 1]
+    [int]$start = $Offset + 2
+    if ($length -ge 128) {
+        [int]$count = $length -band 0x7F
+        if ($count -lt 1 -or $count -gt 3 -or $start + $count -gt $Bytes.Length) { throw 'Bad SNMP length' }
+        $length = 0
+        for ($i = 0; $i -lt $count; $i++) { $length = ($length -shl 8) -bor [int]$Bytes[$start + $i] }
+        $start += $count
+    }
+    if ($start + $length -gt $Bytes.Length) { throw 'Short SNMP answer' }
+    return @{ Tag = $tag; Start = $start; End = $start + $length }
+}
+
+function ConvertFrom-BerNumber {
+    param ([byte[]]$Bytes, [int]$Start, [int]$End, [bool]$Signed)
+
+    [decimal]$number = 0
+    for ($i = $Start; $i -lt $End; $i++) { $number = $number * 256 + [int]$Bytes[$i] }
+    if ($Signed -and $End -gt $Start -and ($Bytes[$Start] -band 0x80) -ne 0) { $number -= [decimal][Math]::Pow(256, $End - $Start) }
+    return $number
+}
+
+function ConvertFrom-BerOid {
+    param ([byte[]]$Bytes, [int]$Start, [int]$End)
+
+    if ($End -le $Start) { return '' }
+    [System.Collections.Generic.List[string]]$parts = New-Object 'System.Collections.Generic.List[string]'
+    $parts.Add("$([int][Math]::Floor([int]$Bytes[$Start] / 40))")
+    $parts.Add("$([int]$Bytes[$Start] % 40)")
+    [long]$value = 0
+    for ($i = $Start + 1; $i -lt $End; $i++) {
+        $value = ($value -shl 7) -bor ([int]$Bytes[$i] -band 0x7F)
+        if (([int]$Bytes[$i] -band 0x80) -eq 0) {
+            $parts.Add("$value")
+            $value = [long]0
+        }
+    }
+    return $parts -join '.'
+}
+
+function New-SnmpRequest {
+    # An SNMP request for the OID after Oid: version 1 (v2c) a GetBulkRequest of Repetitions values, version 0 (v1, which has no
+    # GetBulk) a GetNextRequest of one.
+    param ([int]$Version, [string]$Community, [int]$RequestId, [string]$Oid, [int]$Repetitions)
+
+    [byte[]]$pair = New-BerValue -Tag 0x30 -Parts @((ConvertTo-BerOid -Oid $Oid), [byte[]](5, 0))
+    [byte[]]$list = New-BerValue -Tag 0x30 -Parts @(, $pair)
+    [int]$tag = if ($Version -eq 1) { 0xA5 } else { 0xA1 }
+    [int]$third = if ($Version -eq 1) { $Repetitions } else { 0 }
+    [byte[]]$pdu = New-BerValue -Tag $tag -Parts @((ConvertTo-BerInteger -Value $RequestId), (ConvertTo-BerInteger -Value 0), (ConvertTo-BerInteger -Value $third), $list)
+    [byte[]]$name = New-BerValue -Tag 0x04 -Parts @(, [System.Text.Encoding]::UTF8.GetBytes($Community))
+    return , (New-BerValue -Tag 0x30 -Parts @((ConvertTo-BerInteger -Value $Version), $name, $pdu))
+}
+
+function ConvertFrom-SnmpResponse {
+    # The answer to a request: its id and the variable bindings as @{ Oid; Value; End } (End: no such object, end of the MIB).
+    # A number is its decimal text, a string "x:" and its bytes in hex (255 at most), anything else is empty. SNMPv1 ends a walk
+    # with the error noSuchName (2): no bindings.
+    param ([byte[]]$Bytes, [int]$Version = 1)
+
+    [hashtable]$message = Read-BerElement -Bytes $Bytes -Offset 0
+    if ($message.Tag -ne 0x30) { throw 'Not an SNMP answer' }
+    # Not $version: a variable is the same whatever its case, and $Version is the typed [int] parameter.
+    [hashtable]$versionElement = Read-BerElement -Bytes $Bytes -Offset $message.Start
+    [hashtable]$community = Read-BerElement -Bytes $Bytes -Offset $versionElement.End
+    [hashtable]$pdu = Read-BerElement -Bytes $Bytes -Offset $community.End
+    if ($pdu.Tag -ne 0xA2) { throw 'Not an SNMP response' }
+    [hashtable]$id = Read-BerElement -Bytes $Bytes -Offset $pdu.Start
+    [hashtable]$status = Read-BerElement -Bytes $Bytes -Offset $id.End
+    [hashtable]$index = Read-BerElement -Bytes $Bytes -Offset $status.End
+    [hashtable]$list = Read-BerElement -Bytes $Bytes -Offset $index.End
+    [int]$errorStatus = (ConvertFrom-BerNumber -Bytes $Bytes -Start $status.Start -End $status.End -Signed $false)
+    if ($errorStatus -eq 2 -and $Version -eq 0) { return @{ Id = [int](ConvertFrom-BerNumber -Bytes $Bytes -Start $id.Start -End $id.End -Signed $false); Items = @() } }
+    if ($errorStatus -ne 0) { throw "SNMP error $errorStatus" }
+    [System.Collections.Generic.List[object]]$items = New-Object 'System.Collections.Generic.List[object]'
+    [int]$offset = $list.Start
+    while ($offset -lt $list.End) {
+        [hashtable]$pair = Read-BerElement -Bytes $Bytes -Offset $offset
+        $offset = $pair.End
+        [hashtable]$oid = Read-BerElement -Bytes $Bytes -Offset $pair.Start
+        [hashtable]$value = Read-BerElement -Bytes $Bytes -Offset $oid.End
+        [string]$text = ''
+        [bool]$end = $false
+        if ($value.Tag -in 0x80, 0x81, 0x82) { $end = $true }
+        elseif ($value.Tag -eq 0x02) { $text = "$(ConvertFrom-BerNumber -Bytes $Bytes -Start $value.Start -End $value.End -Signed $true)" }
+        elseif ($value.Tag -in 0x41, 0x42, 0x43, 0x46) { $text = "$(ConvertFrom-BerNumber -Bytes $Bytes -Start $value.Start -End $value.End -Signed $false)" }
+        elseif ($value.Tag -eq 0x04) { $text = 'x:' + $(if ($value.End -gt $value.Start) { [System.BitConverter]::ToString($Bytes, $value.Start, [Math]::Min(255, $value.End - $value.Start)).Replace('-', '').ToLowerInvariant() } else { '' }) }
+        $items.Add(@{ Oid = (ConvertFrom-BerOid -Bytes $Bytes -Start $oid.Start -End $oid.End); Value = $text; End = $end })
+    }
+    return @{ Id = [int](ConvertFrom-BerNumber -Bytes $Bytes -Start $id.Start -End $id.End -Signed $false); Items = $items }
+}
+
+function Invoke-SnmpWalk {
+    # SNMP v2c (Version 1: GetBulk, 20 values per request) or v1 (Version 0: GetNext): walks each column (an OID the server named)
+    # of a device and returns the numbers and strings as lines "oid value" or "oid x:hex" (the server reads them). Read only, no
+    # SET, at most 24 columns (16 before 1.41.0: the server sends the older agents 16), 2000 lines, the Deadline for all of it. It throws when the device does not answer.
+    param ([System.Net.IPAddress]$Address, [int]$Port, [string]$Community, $Columns, [datetime]$Deadline, [int]$Version = 1)
+
+    [System.Collections.Generic.List[string]]$lines = New-Object 'System.Collections.Generic.List[string]'
+    [System.Net.Sockets.UdpClient]$client = New-Object System.Net.Sockets.UdpClient
+    try {
+        $client.Client.ReceiveTimeout = 2000
+        $client.Connect($Address, $Port)
+        [int]$requestId = Get-Random -Minimum 1000 -Maximum 2000000000
+        foreach ($column in @(@($Columns) | Select-Object -First 24)) {
+            if ("$column" -notmatch '^1(\.[0-9]{1,10}){3,20}$') { throw 'An OID the agent does not read' }
+            [string]$current = "$column"
+            [bool]$finished = $false
+            for ($round = 0; $round -lt $(if ($Version -eq 1) { 40 } else { 800 }) -and -not $finished; $round++) {
+                if ((Get-Date) -gt $Deadline) { throw 'The SNMP walk took too long' }
+                $requestId++
+                [byte[]]$packet = New-SnmpRequest -Version $Version -Community $Community -RequestId $requestId -Oid $current -Repetitions 20
+                [void]$client.Send($packet, $packet.Length)
+                [System.Net.IPEndPoint]$remote = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
+                try { [byte[]]$reply = $client.Receive([ref]$remote) }
+                catch [System.Net.Sockets.SocketException] { throw 'no answer from the device (the community, the version, or SNMP is not allowed from this agent)' }
+                [hashtable]$answer = ConvertFrom-SnmpResponse -Bytes $reply -Version $Version
+                if ($answer.Id -ne $requestId) { continue }
+                if ($answer.Items.Count -eq 0) { break }
+                foreach ($entry in $answer.Items) {
+                    [hashtable]$item = $entry
+                    if ($item.End -or -not $item.Oid.StartsWith("$column.")) { $finished = $true; break }
+                    if ($item.Value -ne '') { $lines.Add("$($item.Oid) $($item.Value)") }
+                    $current = $item.Oid
+                }
+                if ($lines.Count -ge 2000) { break }
+            }
+        }
+    }
+    finally {
+        $client.Dispose()
+    }
+    return $lines -join "`n"
+}
+
+function Invoke-LanProbe {
+    # The agent as an ingress proxy of the server into its network (agents 1.37.0+): the HTTP requests (steps) the server
+    # gave for a ping-only device, made to that device only (its address, from the target list), one after another with
+    # the same cookies; the answer of the last one goes back, the server reads it (a page of a switch). Not a general
+    # proxy: GET and POST over HTTP (port 1-65535, 80 default), a path without "..", no redirects, 4 steps, 5 s each,
+    # 256 KB of the answer. A POST carries a form: a secret (ConvertFrom-ServerSecret) is the fields of it.
+    # A probe with snmp (agents 1.39.0+) is not HTTP: the columns to walk over SNMP v2c or v1 (Invoke-SnmpWalk, port 161, the
+    # version is tried: the one the server names first), the community in its secret; the answer is the lines "oid value" and
+    # the version that answered (0 = v1, 1 = v2c).
+    param ($Target)
+
+    $probe = $Target.Probe
+    $result = @{ id = $Target.Id; status = 0; body = $null; error = $null; version = $null }
+    $client = $null
+    try {
+        if ($probe.PSObject.Properties['snmp'] -and $probe.snmp) {
+            [int]$snmpPort = 161
+            if ($probe.PSObject.Properties['port'] -and "$($probe.port)" -match '^[0-9]{1,5}$' -and [int]$probe.port -ge 1 -and [int]$probe.port -le 65535) { $snmpPort = [int]$probe.port }
+            $secret = ConvertFrom-ServerSecret -Secret "$($probe.snmp.secret)"
+            # The version is found out: the one that worked last (the server says) first, then the other; the answer says which one.
+            [int[]]$versions = if ($probe.snmp.PSObject.Properties['version'] -and "$($probe.snmp.version)" -eq '0') { @(0, 1) } else { @(1, 0) }
+            [datetime]$deadline = (Get-Date).AddSeconds(12)
+            foreach ($tryVersion in $versions) {
+                [int]$version = $tryVersion
+                try {
+                    $result.body = Invoke-SnmpWalk -Address $Target.Address -Port $snmpPort -Community "$($secret.community)" -Columns $probe.snmp.columns -Deadline $deadline -Version $version
+                    $result.status = 200
+                    $result.version = $version
+                    $result.error = $null
+                    break
+                }
+                catch {
+                    $result.error = "$($_.Exception.Message)".Substring(0, [Math]::Min(200, "$($_.Exception.Message)".Length))
+                }
+            }
+            return $result
+        }
+        Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue
+        $handler = New-Object System.Net.Http.HttpClientHandler
+        $handler.AllowAutoRedirect = $false
+        $handler.CookieContainer = New-Object System.Net.CookieContainer
+        $client = New-Object System.Net.Http.HttpClient($handler)
+        $client.Timeout = [TimeSpan]::FromSeconds(5)
+        $port = 80
+        if ($probe.PSObject.Properties['port'] -and "$($probe.port)" -match '^[0-9]{1,5}$' -and [int]$probe.port -ge 1 -and [int]$probe.port -le 65535) { $port = [int]$probe.port }
+        foreach ($step in @(@($probe.steps) | Select-Object -First 4)) {
+            $method = "$($step.method)".ToUpperInvariant()
+            $path = "$($step.path)"
+            if ($method -notin 'GET', 'POST' -or $path -notmatch '^/[A-Za-z0-9._~/%-]*(\?[A-Za-z0-9._~%=&-]*)?$' -or $path.Contains('..')) {
+                throw 'A step the agent does not make'
+            }
+            $request = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::new($method), "http://$($Target.Address):$port$path")
+            if ($method -eq 'POST') {
+                $fields = New-Object 'System.Collections.Generic.Dictionary[string,string]'
+                if ($step.PSObject.Properties['form']) { foreach ($field in $step.form.PSObject.Properties) { $fields[$field.Name] = "$($field.Value)" } }
+                if ($step.PSObject.Properties['secret'] -and $step.secret) { foreach ($field in (ConvertFrom-ServerSecret -Secret "$($step.secret)").PSObject.Properties) { $fields[$field.Name] = "$($field.Value)" } }
+                $request.Content = New-Object System.Net.Http.FormUrlEncodedContent($fields)
+            }
+            $response = $client.SendAsync($request).GetAwaiter().GetResult()
+            $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+            $result.status = [int]$response.StatusCode
+            $result.body = [System.Text.Encoding]::UTF8.GetString($bytes, 0, [Math]::Min($bytes.Length, 262144))
+            $response.Dispose()
+        }
+    }
+    catch {
+        $result.error = "$($_.Exception.Message)".Substring(0, [Math]::Min(200, "$($_.Exception.Message)".Length))
+    }
+    finally {
+        if ($client) { $client.Dispose() }
+    }
+    return $result
 }
 
 function Invoke-Pings {
@@ -5387,8 +6160,16 @@ function Send-PingResults {
             $reply = $pings[$_.Id]
             @{ id = $_.Id; up = [bool]$reply.Up; rtt = $(if ($reply.Up) { $reply.Rtt } else { $null }); at = $at }
         })
+    # The requests the server wants made to the devices that answered (agents 1.37.0+, SNMP 1.39.0+, at most every minute, 4 devices).
+    if ($null -eq $script:ProbeAt) { $script:ProbeAt = @{} }
+    $probes = @($script:PingTargets | Where-Object { $_.Probe -and $pings[$_.Id].Up -and ((Get-UnixTime) - [long]$script:ProbeAt["$($_.Id)"]) -ge 60 } | Select-Object -First 4 | ForEach-Object {
+            $script:ProbeAt["$($_.Id)"] = Get-UnixTime
+            Invoke-LanProbe -Target $_
+        })
+    $body = @{ results = $results }
+    if ($probes.Count -gt 0) { $body['probes'] = $probes }
     try {
-        $response = Invoke-MdmApi -Method Post -Path 'device/pings' -Token $Token -Body @{ results = $results }
+        $response = Invoke-MdmApi -Method Post -Path 'device/pings' -Token $Token -Body $body
         if ($response.PSObject.Properties['ping_targets']) {
             Set-PingTargets -Targets $response.ping_targets
         }
@@ -5582,7 +6363,7 @@ function Test-UpdateParams {
     if ($kind -eq 'module' -and ("$($Params.edition)" -notin 'Windows PowerShell', 'PowerShell 7' -or "$($Params.version)" -notmatch '^[0-9][0-9A-Za-z.\-]{0,49}$')) {
         throw "invalid module edition or version"
     }
-    if ((($kind -in 'windows', 'winget', 'chrome') -and $OnLinux) -or (($kind -in 'apt', 'flatpak', 'snap') -and -not $OnLinux)) {
+    if ((($kind -in 'windows', 'winget', 'chrome', 'node', 'python') -and $OnLinux) -or (($kind -in 'apt', 'flatpak', 'snap') -and -not $OnLinux)) {
         throw "'$kind' updates are not available on this platform"
     }
 
@@ -5694,6 +6475,22 @@ function Get-PortScan {
     param ($Config = (Get-AgentConfig))
 
     return $(if ("$($Config['port_scan'])" -eq 'on') { 'on' } else { 'off' })
+}
+
+function Get-WakeRelayLevel {
+    # wake_relay in config.json: off stops the Wake-on-LAN relay (the portal's wake command is refused),
+    # anything else (the default) is on. Only changed on the device (editing config.json).
+    param ($Config = (Get-AgentConfig))
+
+    return $(if ("$($Config['wake_relay'])" -eq 'off') { 'off' } else { 'on' })
+}
+
+function Get-PingOnlyLevel {
+    # ping_only in config.json: off stops the pings of the ping-only devices (the targets the server gives
+    # are dropped), anything else (the default) is on. Only changed on the device (editing config.json).
+    param ($Config = (Get-AgentConfig))
+
+    return $(if ("$($Config['ping_only'])" -eq 'off') { 'off' } else { 'on' })
 }
 
 function Test-UnicastMac {
@@ -6344,7 +7141,7 @@ function Start-UpdateJob {
     $progressFile = "$AgentDir/update-progress.json"
     Remove-Item -Path $progressFile -Force -ErrorAction SilentlyContinue
     [void](Send-CommandStatus -Id $CommandId -Status running -Progress 0 -Message 'Starting')
-    $script:UpdateJob = Start-AgentJob -Name 'updates' -Functions 'Install-ChromeRelease', 'Invoke-Msiexec', 'Get-ChromeInstall', 'Get-ChromeUpdate', 'Install-WindowsUpdate', 'Invoke-WingetInUserSession', 'Get-WingetUpdates', 'Get-WingetStatus', 'Install-PowerShellRelease', 'Test-PendingFileRename', 'Test-PendingReboot', 'Test-PowerShellRuns', 'Get-BadPowerShellVersions', 'Add-BadPowerShellVersion', 'Get-PowerShellReleaseUpdate', 'Get-PowerShellManager', 'Get-WingetPath', 'Get-WingetSoftware', 'ConvertFrom-WingetTable', 'Get-PowerShellHosts', 'Invoke-PowerShellModules', 'Get-UserCommand', 'Test-PythonExternallyManaged', 'Get-PythonAptPackage', 'Get-PythonUpdates' -ArgumentList $OnLinux, "$AgentDir/updates.log", $progressFile, $Params, $CommandId, "$AgentDir/update-result.json" -ScriptBlock {
+    $script:UpdateJob = Start-AgentJob -Name 'updates' -Functions 'Install-ChromeRelease', 'Invoke-Msiexec', 'Get-ChromeInstall', 'Get-ChromeUpdate', 'Install-WindowsUpdate', 'Invoke-WingetInUserSession', 'Get-WingetUpdates', 'Get-WingetStatus', 'Install-PowerShellRelease', 'Test-PendingFileRename', 'Test-PendingReboot', 'Test-PowerShellRuns', 'Get-BadPowerShellVersions', 'Add-BadPowerShellVersion', 'Get-PowerShellReleaseUpdate', 'Get-PowerShellManager', 'Get-WingetPath', 'Get-WingetSoftware', 'ConvertFrom-WingetTable', 'Get-PowerShellHosts', 'Invoke-PowerShellModules', 'Get-UserCommand', 'Test-PythonExternallyManaged', 'Get-PythonAptPackage', 'Get-PythonUpdates', 'Test-PackageOwned', 'ConvertTo-ComparableVersion', 'Test-VersionNewer', 'Get-PythonCommand', 'Get-NodeInstall', 'Get-NodeUpdate', 'Get-NpmUpdates', 'Get-PythonInstall', 'Get-PythonRuntimeUpdate', 'Get-PythonGlobalUpdates', 'Install-NodeRelease', 'Install-PythonRelease' -ArgumentList $OnLinux, "$AgentDir/updates.log", $progressFile, $Params, $CommandId, "$AgentDir/update-result.json" -ScriptBlock {
         param ($OnLinux, $OutputLog, $ProgressFile, $Params, $CommandId, $ResultFile)
 
         # When an update replaces the PowerShell the agent runs in (apt, a GitHub release, snap,
@@ -6435,6 +7232,28 @@ function Start-UpdateJob {
             }
             "$title$(if ($extra) { ' --break-system-packages' }): exit $code"
             Add-Result "pip install --upgrade $Id" $code $output
+        }
+        function Invoke-NpmUpgrade ([string]$Id) {
+            # A global module of the Node.js of the machine (agents 1.43.0+): the newest release of the module.
+            $npm = Get-Command -Name npm -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1
+            if (-not $npm) { [void]$state.Failures.Add('npm not found'); return }
+            $env:npm_config_update_notifier = 'false'
+            $title = "npm install --global $Id@latest"
+            $output = Invoke-Logged $title { & $npm.Source install --global "$Id@latest" --no-fund --no-audit }
+            "${title}: exit $LASTEXITCODE"
+            Add-Result $title $LASTEXITCODE $output
+        }
+        function Invoke-PipGlobalUpgrade ([string]$Id) {
+            # A module of the Python of the machine (agents 1.43.0+). Not where the distribution manages that Python (PEP 668): its
+            # modules are apt's, and pip would break what the package manager installed.
+            $python = Get-PythonCommand
+            if (-not $python) { [void]$state.Failures.Add('python not found'); return }
+            if ($OnLinux -and (Test-PythonExternallyManaged $python)) { [void]$state.Failures.Add("pip ${Id}: this Python is managed by the distribution (apt updates its modules)"); return }
+            $env:PIP_DISABLE_PIP_VERSION_CHECK = '1'
+            $title = "pip install --upgrade $Id (all users)"
+            $output = Invoke-Logged $title { & $python -m pip install --upgrade $Id }
+            "${title}: exit $LASTEXITCODE"
+            Add-Result "pip install --upgrade $Id" $LASTEXITCODE $output
         }
         # apt progress (APT::Status-Fd=1): "dlstatus:..:percent:text" while downloading (first
         # third of the step), "pmstatus:..:percent:text" while installing.
@@ -6652,6 +7471,22 @@ function Start-UpdateJob {
                     "pipx upgrade ${id}: exit $LASTEXITCODE"
                     Add-Result "pipx upgrade $id" $LASTEXITCODE $output
                 }
+                'npm' {
+                    Set-Progress 10 "npm install --global $id"
+                    Invoke-NpmUpgrade -Id $id
+                }
+                'pipglobal' {
+                    Set-Progress 10 "pip install --upgrade $id"
+                    Invoke-PipGlobalUpgrade -Id $id
+                }
+                'node' {
+                    Set-Progress 10 "Node.js $id"
+                    Install-NodeRelease -Version $id -State $state
+                }
+                'python' {
+                    Set-Progress 10 "Python $id"
+                    Install-PythonRelease -Version $id -State $state
+                }
                 'pwsh' {
                     Set-Progress 10 "PowerShell $id"
                     Install-PowerShellRelease -Version $id -OnLinux $OnLinux -State $state -BadVersionsPath $badVersions
@@ -6799,6 +7634,41 @@ function Start-UpdateJob {
         }
 
         if (-not $Params) {
+            # Node.js and Python that were installed directly (Windows: the installers of nodejs.org and python.org; on Linux they are reported,
+            # not installed) and the global modules of both, after the package managers (agents 1.43.0+).
+            Set-Current 'group:nodert'
+            Enter-Step 84 85 'Node.js'
+            if (-not $OnLinux) {
+                try {
+                    $nodeUpdate = Get-NodeUpdate -Known @()
+                    if ($nodeUpdate) { Set-Current "node::$($nodeUpdate.Avaliable):"; Install-NodeRelease -Version $nodeUpdate.Avaliable -State $state }
+                } catch { "Node.js: $($_.Exception.Message)" }
+            }
+            Set-Current 'group:npm'
+            Enter-Step 85 86 'npm install --global'
+            foreach ($npmRow in @(try { Get-NpmUpdates } catch { })) {
+                [string]$npmId = "$($npmRow.Id)"
+                Set-Current "npm::${npmId}:"
+                Invoke-NpmUpgrade -Id $npmId
+            }
+            Set-Current 'group:pythonrt'
+            Enter-Step 86 87 'Python'
+            if (-not $OnLinux) {
+                try {
+                    foreach ($pythonRow in @(Get-PythonRuntimeUpdate -Known @())) {
+                        [string]$pythonTarget = "$($pythonRow.Avaliable)"
+                        Set-Current "python::${pythonTarget}:"
+                        Install-PythonRelease -Version $pythonTarget -State $state
+                    }
+                } catch { "Python: $($_.Exception.Message)" }
+            }
+            Set-Current 'group:pipglobal'
+            Enter-Step 87 88 'pip install --upgrade'
+            foreach ($pipRow in @(try { Get-PythonGlobalUpdates } catch { })) {
+                [string]$pipId = "$($pipRow.Id)"
+                Set-Current "pipglobal::${pipId}:"
+                Invoke-PipGlobalUpgrade -Id $pipId
+            }
             # A PowerShell 7 release no package manager updated (winget / apt do it themselves).
             Set-Current 'group:powershell'
             Enter-Step 88 90 'PowerShell 7'
@@ -7045,6 +7915,10 @@ function Invoke-DeviceCommand {
             Start-UpdateJob -CommandId $Id -Params $updateParams
         }
         'wake' {
+            if ((Get-WakeRelayLevel) -eq 'off') {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message 'The Wake-on-LAN relay is off on this device (wake_relay in config.json)')
+                return
+            }
             try {
                 $wake = Test-WakeParams -Params $Params
                 $via = @(Send-MagicPacket -Macs $wake.Macs -Broadcasts $wake.Broadcasts) -join ', '
@@ -7069,9 +7943,32 @@ function Invoke-DeviceCommand {
             $up = [bool]$reply.Up
             $via = if ($reply.Via) { " via $($reply.Via)" } else { '' }
             $result = @{ id = $target.Id; up = $up; rtt = $(if ($up) { $reply.Rtt } else { $null }); at = Get-UnixTime }
-            try { Invoke-MdmApi -Method Post -Path 'device/pings' -Token $script:AgentToken -Body @{ results = @($result) } | Out-Null } catch { Write-AgentLog "Ping result not sent: $($_.Exception.Message)" -ErrorRecord $_ }
-            if ($up) {
-                [void](Send-CommandStatus -Id $Id -Status succeeded -Message "$($target.Address) answered in $($reply.Rtt) ms$via")
+            [hashtable]$body = @{ results = @($result) }
+            # What the server wants read from it (SNMP, the web page of a switch; agents 1.40.0+) is read now, without waiting for
+            # the minute between two readings; what came of it goes to the message.
+            [string]$note = ''
+            [bool]$readFailed = $false
+            if ($up -and $target.Probe) {
+                if ($null -eq $script:ProbeAt) { $script:ProbeAt = @{} }
+                $script:ProbeAt["$($target.Id)"] = Get-UnixTime
+                [hashtable]$read = Invoke-LanProbe -Target $target
+                $body['probes'] = @($read)
+                if ($read.error -or $null -eq $read.body) {
+                    $readFailed = $true
+                    $note = "reading it failed: $(if ($read.error) { $read.error } else { 'no answer' })"
+                }
+                elseif ($target.Probe.PSObject.Properties['snmp'] -and $target.Probe.snmp) {
+                    $note = "SNMP $(if ($read.version -eq 0) { 'v1' } else { 'v2c' }) answered"
+                }
+                else {
+                    $note = "its web page answered (HTTP $($read.status))"
+                }
+            }
+            try { Invoke-MdmApi -Method Post -Path 'device/pings' -Token $script:AgentToken -Body $body | Out-Null } catch { Write-AgentLog "Ping result not sent: $($_.Exception.Message)" -ErrorRecord $_ }
+            if ($up -and $readFailed) {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message "$($target.Address) answered in $($reply.Rtt) ms$via, but $note")
+            } elseif ($up) {
+                [void](Send-CommandStatus -Id $Id -Status succeeded -Message "$($target.Address) answered in $($reply.Rtt) ms$via$(if ($note) { "; $note" })")
             } else {
                 [void](Send-CommandStatus -Id $Id -Status failed -Message "$($target.Address) did not answer within 2 s$via")
             }

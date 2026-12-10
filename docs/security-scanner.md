@@ -108,11 +108,16 @@ package owns (dpkg file lists, `rpm -qf` asks the database only), the first four
 `~/bin`, `~/.cargo/bin`, `~/go/bin` (an ELF it has no version for is listed without one) and `~/.cargo/.crates2.json`
 (`Source` `cargo`). Links, `node_modules`, caches and hidden directories are skipped.
 
+**Containers** (agents 1.42.0+, `Get-DockerSoftware`): the running containers are software too, `Source` `docker`: one item per image with a version, `Name` the short
+name of the image (`nginx` of `ghcr.io/acme/nginx:1.27.1-alpine`), `Version` from the tag (`1.27.1`), or, when the tag is no version (`latest`), from the
+`NAME_VERSION` variable the image sets (`NGINX_VERSION` of the official nginx); `Publisher` is the repository. Images pinned by digest and images
+without a version are skipped, nothing is run inside a container (`docker ps`, `docker image inspect`). The packages inside an image (apt in the container) are not read.
+
 The CVE rules see these items like any software (`Name`, `Version`): a version is compared with the ranges of the CVE (`SecurityCves::upstream`), a
 item without a version (an AppImage whose name has none) cannot be judged and is only listed. The remediation of a `portable` finding says to replace
 the files at its `Path`, that of a `cargo` one `cargo install --locked --force`. The agent writes an old `1, 2, 3, 4` resource version as `1.2.3.4` (1.35.1).
 
-**CVE rules (feed rules with `cves`).** A rule of the feed lists its CVEs one by one (`"cves": [{id, severity, ranges, ubuntu}]`)
+**CVE rules (feed rules with `cves`).** A rule of the feed lists its CVEs one by one (`"cves": [{id, severity, cvss?, kev?, ranges, ubuntu}]`)
 and names the packages it is about in `select`; the `when` next to it is what a server that does not know `cves` evaluates.
 For every package each CVE is judged on its own and the finding names only the CVEs that apply:
 
@@ -135,9 +140,15 @@ with the word of a tracker is not in these.
 
 A CVE of the cores of one CPU family (the rules of the trackers mark the Arm ones with `"arch": ["arm64"]`) is judged only on a device of that architecture (`Arch` of the `os` item; `x86_64` is `amd64`, `aarch64` is `arm64`); a device that sends none (agents before 1.30.0) is judged as before.
 
-A CVE nobody can fix yet (*no fix available yet*, *not yet assessed*) counts at most as **medium**: the severity says how urgent it is to act, and
-there is nothing to do but wait or restrict the package (the finding keeps the severity the CVEs really have as `WorstSeverity` and shows it under the message; the kernel included: its advice is to install the fix and reboot when it comes, never to remove
-the running kernel). The headers, tools, perf, bpftool and libc headers built from the kernel source (`linux-headers-*`, `linux-tools-*`, `linux-libc-dev`,
+**Severity of a CVE finding** goes by the CVE, as in Nessus or OpenVAS, not by what can be done about it. The severity of a CVE
+(`SecurityCves::effectiveSeverity`) is the more severe of what the feed says and the band of its CVSS score (`cvss` of the CVE in the feed:
+9.0 critical, 7.0 high, 4.0 medium), and at least *high* for a CVE on the CISA list of the exploited ones (`kev`). The finding has the
+most severe of its CVEs; its status (*no fix available yet*, *not yet assessed*, *update available*, ...) says what to do and does not lower it
+(it was capped at medium or low until this, which hid a 9.8 nobody had fixed yet). The finding shows the highest score (`MaxCvss`) and the exploited CVEs
+(`Exploited`) under the message. A feed without `cvss` / `kev` (an older one) is judged by its `severity` alone. The feed takes the score from the
+Ubuntu tracker (`cvss3`) and from the NVD data it already has for the CVE, so a CVE that Debian marks *medium* and the NVD scores 9.8 is critical.
+The kernel is judged the same: its advice is to install the fix and reboot when it comes, never to remove the running kernel.
+The headers, tools, perf, bpftool and libc headers built from the kernel source (`linux-headers-*`, `linux-tools-*`, `linux-libc-dev`,
 `bpftool`) are not loaded, so the CVEs of the kernel are not a finding of them. The links of a finding of CVEs are the NVD pages of the CVEs it lists
 (at most 10), not the links of the rule, which are the same for every device; a finding of a rule that covers many packages is titled by the source
 package (`qemu: known vulnerabilities`).
@@ -256,9 +267,15 @@ over feed over bundled), and a bundled rule the feed replaced comes back when it
   `in`, `not_in` (a list), `gt`, `gte`, `lt`, `lte`, `version_lt`, `version_lte`, `version_gt`,
   `version_gte` (`1.2.3`, `2:1.2-3ubuntu1`), `dpkg_lt`, `dpkg_lte`, `dpkg_gt`, `dpkg_gte`, `exists`,
   `empty`, `true`, `false`. Texts are compared without case; an unknown value is neither `true` nor `false`.
-- `version_*` compare the leading numbers only (the epoch and everything after the first character that is
-  not a digit or a dot are ignored) and a missing part is 0, so `8.5` is `8.5.0`. A bound such as
-  `7.1.2-31` is therefore read as `7.1.2`; write it as `7.1.2.31`, the way distributions number it.
+- `version_*` compare the versions of a project the way programs write them (`App\Services\VersionService`): the first run of numbers is the
+  release and a missing part is 0 (`8.5` is `8.5.0`); the epoch and what a distribution adds after a dash (`2:1.2-3ubuntu1` is `1.2`,
+  `7.1.2-31` is `7.1.2`: write such a bound as `7.1.2.31`) or a build (`+build5`) are not read. `alpha`, `beta`, `pre`, `rc`, `dev`, `snapshot` and `~`
+  make a version older than its release (`2.0-rc1` < `2.0`, `1.2.3~rc1` < `1.2.3`); letters right behind the numbers and `sp`, `patch`, `hotfix`,
+  `post` with a number make it newer (`1.1.1k` < `1.1.1w`, `1.0.2z` < `1.0.2zk`, `9.8` < `9.8p1`, `2.0` < `2.0-sp1`). A text without a number
+  is neither smaller nor greater. The cases are in `tests/fixtures/version-vectors.json`, the same file as in `detection-policy` (which builds the
+  bounds of the CVE rules with the same algorithm: change both). Before this a bound such as `1.1.1w` or `2.0-rc1` was read as `1.1.1` / `2.0`, so
+  OpenSSL 1.1.1a to 1.1.1w were the same version and the feed left such CVEs out (servers before this read the new bounds that way: a package is
+  missed, not wrongly reported).
 - `dpkg_*` compare Debian / Ubuntu package versions the way dpkg does (`epoch:upstream-revision`, `~` sorts
   first): `8.2512.0-1ubuntu4.2` is after `8.2512.0-1ubuntu4.1`. Use them with a version an Ubuntu or
   Debian security tracker names as the fix, e.g. to skip a package that is at or after it.
@@ -281,11 +298,16 @@ in the Docker image receives it on port 5514 (UDP and TCP, published as 514 in t
 `php artisan mdm:syslog-ingest`, which makes records of the log source `syslog` (`Time`, `Host`, `Facility`, `Severity`, `App`,
 `Pid`, `Message`) and runs them through the same parsers and rules as the logs of the agents (parsers of the source `syslog`
 in the `detection-policy` feed read `App`, e.g. `sshd`, `sudo`).
-A message that no parser reads is not lost: it is stored as an event of the type `syslog` (the program in User, the host name in
-Source, the same message of the same program is one event with a count), so the Events list shows what arrives and a parser can be
-written for it. It needs the portal to take logs (Security page). System admins have an "Add parser" button on such an event (Security → Events and the
-Security tab of the device): it opens the parser editor with a parser that matches that whole message (`RuleForm::parserFor`), to be
-changed to read the part that varies.
+A message that no parser reads is not stored: it is kept in the **cache** for a day (`SyslogUnparsedService`; the program in User, the host name in
+Source, the same message of the same program is one entry with a count, at most 500 messages per device, the day counts from the last time it arrived)
+and shown in the same table as the events (Security → Events and the Security tab of the device) as an event of the type `syslog`, so the table shows
+what arrives and a parser can be written for it. It is gone a day after it was seen last. It needs the portal to take logs (Security page). System
+admins have an **Add parser** button on such an event: it opens the parser editor with a parser that matches that whole message
+(`RuleForm::parserFor`), to be changed to read the part that varies. With the **AI of the server** set up (`MDM_AI_*`, see [Remediation scripts](remediation-scripts.md))
+the editor asks it right after it is shown (`ParserGeneratorService`): it writes a parser that reads the part that varies with named groups and makes an event of
+a known type (`logon`, `failed_logon`, ...) or `syslog_<program>`, and the editor shows it with the result on the message. Only the text of the message, the
+program, the facility and the severity are sent, not the host name. The parser has to be valid and to read the message it was written for, otherwise the editor
+keeps the parser of the whole message and says so; **Write the parser with AI** asks again.
 
 The sender is found by its IP address: it has to be the address of a device (an interface an agent reports, the address of a
 ping device, or the public address of exactly one device). An address that is no device's, or that two devices have (a Docker

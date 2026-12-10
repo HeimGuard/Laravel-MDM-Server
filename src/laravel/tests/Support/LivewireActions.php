@@ -80,6 +80,7 @@ final class LivewireActions
                 'deviceChanged' => $ui,
             ],
             L\Job\DataTable::class => [
+                'dataset' => $admin,            // the payloads of the jobs and the exceptions of the failed ones
                 'runNow' => $admin,
                 'stop' => $admin,
                 'trace' => $admin,
@@ -88,6 +89,9 @@ final class LivewireActions
             L\Job\Form::class => [
                 'getOptions' => $ui,
                 'submit' => $admin,
+            ],
+            L\ManualPorts::class => [
+                'save' => $user,
             ],
             L\Networks\Page::class => [
                 'scan' => $user,
@@ -103,6 +107,11 @@ final class LivewireActions
             ],
             L\Networks\Show::class => [
                 'ignoreAll' => $user,
+            ],
+            L\Networks\SwitchPort::class => [
+                // The devices plugged into a port of a switch: like the ping settings, any signed-in user.
+                'pickRemote' => $ui,
+                'save' => $user,
             ],
             L\Notifications\Page::class => [
                 // The rules and channels of the signed-in user themselves.
@@ -128,6 +137,12 @@ final class LivewireActions
                 'deviceChanged' => $ui,
             ],
             L\PingSettings::class => [
+                'save' => $user,
+            ],
+            L\SnmpSettings::class => [
+                'save' => $user,
+            ],
+            L\TplinkSettings::class => [
                 'save' => $user,
             ],
             L\Script\DataTable::class => [
@@ -185,6 +200,7 @@ final class LivewireActions
                 'remediateWithAi' => $user,     // any signed-in user by design: no roles (writes a script; only a system admin runs it)
             ],
             L\SecurityScan\RuleForm::class => [
+                'generateParser' => $admin,       // the AI of the server writes the parser of a syslog message
                 'save' => $admin,
                 'delete' => $admin,
             ],

@@ -151,8 +151,7 @@ class SecurityCvesTest extends TestCase
         $affecting = SecurityCves::affecting($cves, $item + ['Modified' => true], 'resolute');
         $this->assertSame('modified', $affecting['CVE-2026-41179']['status']);
         $this->assertSame('modified', SecurityCves::status($affecting));
-        $this->assertSame('medium', SecurityCves::severity($affecting));
-        $this->assertSame('critical', SecurityCves::worst($affecting));
+        $this->assertSame('critical', SecurityCves::severity($affecting), 'the status says what to do, the severity is the one of the CVE');
         $text = SecurityCves::remediation([$item + ['Modified' => true]], $affecting);
         $this->assertStringContainsString('dpkg --verify', $text);
         $this->assertStringNotContainsString('apt never updates', $text);
@@ -239,6 +238,19 @@ class SecurityCvesTest extends TestCase
         $this->assertSame('trixie', SecurityCves::release(['Id' => 'debian', 'Version' => '13', 'Codename' => null]));
     }
 
+    public function test_an_outdated_package_with_a_candidate_has_an_update_source_even_when_apt_reports_dpkg_status(): void
+    {
+        // OSMC (Debian 11): bind9-libs ...u5 is no longer in any index (Origin dpkg/status), the repository offers ...u6.
+        $cve = ['id' => 'CVE-1', 'severity' => 'high', 'ranges' => [[null, '9.99', null]], 'debian' => ['bind9' => ['bullseye' => ['released', '1:9.16.50-1~deb11u6']]]];
+        $item = ['Name' => 'bind9-libs', 'Version' => '1:9.16.50-1~deb11u5', 'SourcePackage' => 'bind9', 'Source' => 'dpkg', 'Origin' => 'dpkg/status', 'Candidate' => '1:9.16.50-1~deb11u6'];
+
+        $affecting = SecurityCves::affecting([$cve], $item, 'bullseye', 'osmc');
+        $this->assertSame('update_available', $affecting['CVE-1']['status']);
+        // The candidate is the fix: with the installed one fixed the CVE is gone.
+        $this->assertSame([], SecurityCves::affecting([$cve], ['Version' => '1:9.16.50-1~deb11u6', 'Origin' => 'Debian', 'Candidate' => null] + $item, 'bullseye', 'osmc'));
+        $this->assertSame('bullseye', SecurityCves::release(['Id' => 'osmc', 'Version' => '2026.05-1', 'Codename' => 'bullseye']));
+    }
+
     public function test_a_cve_of_arm_cores_is_found_only_on_an_arm_device(): void
     {
         $cve = ['id' => 'CVE-2025-10263', 'severity' => 'high', 'ranges' => [], 'arch' => ['arm64'], 'ubuntu' => ['linux' => ['resolute' => ['released', '7.0.0-31.31']]]];
@@ -319,11 +331,42 @@ class SecurityCvesTest extends TestCase
             'B' => ['id' => 'B', 'severity' => 'critical', 'status' => 'no_fix', 'fixed' => null],
         ];
         $this->assertSame('no_fix', SecurityCves::status($affecting));
-        $this->assertSame('medium', SecurityCves::severity($affecting), 'a critical CVE nobody can fix yet is at most medium');
-        $this->assertSame('critical', SecurityCves::worst($affecting), 'what the CVEs really have');
+        $this->assertSame('critical', SecurityCves::severity($affecting), 'a critical CVE nobody can fix yet is still critical');
         $affecting['C'] = ['id' => 'C', 'severity' => 'high', 'status' => 'update_available', 'fixed' => '2'];
-        $this->assertSame('high', SecurityCves::severity($affecting), 'one that an update fixes keeps its severity');
+        $this->assertSame('critical', SecurityCves::severity($affecting), 'the most severe CVE counts, fixable or not');
+        unset($affecting['B']);
+        $this->assertSame('high', SecurityCves::severity($affecting), 'the most severe of the rest');
         $this->assertNull(SecurityCves::status([]));
+    }
+
+    public function test_the_severity_of_a_cve_is_its_cvss_band_or_what_the_feed_says_whichever_is_worse(): void
+    {
+        // Debian says medium to what the NVD scores 9.8.
+        $this->assertSame('critical', SecurityCves::effectiveSeverity(['id' => 'A', 'severity' => 'medium', 'cvss' => 9.8]));
+        $this->assertSame('high', SecurityCves::effectiveSeverity(['id' => 'A', 'severity' => 'high', 'cvss' => 5.0]), 'a score never lowers the severity');
+        $this->assertSame('high', SecurityCves::effectiveSeverity(['id' => 'A', 'severity' => 'medium', 'cvss' => 7.0]));
+        $this->assertSame('medium', SecurityCves::effectiveSeverity(['id' => 'A', 'severity' => 'low', 'cvss' => 4.0]));
+        $this->assertSame('medium', SecurityCves::effectiveSeverity(['id' => 'A']), 'no word: medium');
+        $this->assertSame('medium', SecurityCves::effectiveSeverity(['id' => 'A', 'severity' => 'nonsense', 'cvss' => 'x']));
+        $this->assertSame('medium', SecurityCves::effectiveSeverity(['id' => 'A', 'severity' => 'medium', 'cvss' => 42]), 'a score out of 0..10 is ignored');
+        // Exploited in the wild: at least high, whatever the score.
+        $this->assertSame('high', SecurityCves::effectiveSeverity(['id' => 'A', 'severity' => 'low', 'cvss' => 3.1, 'kev' => true]));
+        $this->assertSame('critical', SecurityCves::effectiveSeverity(['id' => 'A', 'severity' => 'critical', 'kev' => true]));
+    }
+
+    public function test_affecting_carries_the_score_and_the_exploited_flag(): void
+    {
+        $cves = [
+            $this->cve('CVE-2026-1', [[null, '2.0', null]], [], 'medium') + ['cvss' => 9.1, 'kev' => true],
+            $this->cve('CVE-2026-2', [[null, '2.0', null]], [], 'low'),
+        ];
+        $affecting = SecurityCves::affecting($cves, ['Name' => 'nginx', 'Version' => '1.25.3', 'Source' => 'docker'], null);
+
+        $this->assertSame(['critical', 9.1, true], [$affecting['CVE-2026-1']['severity'], $affecting['CVE-2026-1']['cvss'], $affecting['CVE-2026-1']['kev']]);
+        $this->assertSame(['low', null, false], [$affecting['CVE-2026-2']['severity'], $affecting['CVE-2026-2']['cvss'], $affecting['CVE-2026-2']['kev']]);
+        $this->assertSame(9.1, SecurityCves::maxCvss($affecting));
+        $this->assertSame(['CVE-2026-1'], SecurityCves::exploited($affecting));
+        $this->assertNull(SecurityCves::maxCvss([]));
     }
 
     public function test_the_kernel_without_a_fix_is_not_advised_to_be_uninstalled(): void
@@ -362,5 +405,21 @@ class SecurityCvesTest extends TestCase
         $this->assertSame('resolute', SecurityCves::release(['Id' => 'ubuntu', 'Version' => '26.04']));
         $this->assertSame('noble', SecurityCves::release(['Codename' => 'Noble', 'Version' => '99']));
         $this->assertNull(SecurityCves::release(null));
+    }
+
+    public function test_a_security_build_of_ubuntu_without_a_word_of_the_tracker_is_not_shown_as_no_fix(): void
+    {
+        // vim 2:8.2.3995-1ubuntu2.36 on jammy: the NVD says "fixed in 8.2.4009", but Ubuntu backports and the feed has no Ubuntu line for this CVE.
+        $cve = ['id' => 'CVE-2022-0128', 'severity' => 'high', 'ranges' => [[null, '8.2.4009', null]], 'debian' => ['vim' => ['bookworm' => ['released', '2:8.2.4659-1']]]];
+        $vim = ['Name' => 'vim', 'Version' => '2:8.2.3995-1ubuntu2.36', 'Source' => 'dpkg', 'Origin' => 'Ubuntu', 'SourcePackage' => 'vim'];
+
+        $this->assertSame('not_triaged', SecurityCves::affecting([$cve], $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
+        // An update the device offers is still "update available".
+        $this->assertSame('update_available', SecurityCves::affecting([$cve], ['Candidate' => '2:9.1.0016-1ubuntu7.1'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
+        // A newer build of the same upstream version is where the distribution puts a backport: the update is the advice, not "nothing to do".
+        $this->assertSame('update_available', SecurityCves::affecting([$cve], ['Candidate' => '2:8.2.3995-1ubuntu2.37'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
+        $this->assertSame('not_triaged', SecurityCves::affecting([$cve], ['Candidate' => '2:8.2.3995-1ubuntu2.36'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status'], 'the same build is no update');
+        // A build without a security revision stays judged by the ranges.
+        $this->assertSame('no_fix', SecurityCves::affecting([$cve], ['Version' => '2:8.2.3995-1'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
     }
 }

@@ -1,0 +1,35 @@
+# Read-only API (`/api/v1`)
+
+For people and tools that read what the portal knows (Home Assistant, scripts, an AI assistant). It is **GET only** and has **no secrets**.
+The signed endpoints of the agents (`/api/device/...`) are another thing, see [agent-api.md](agent-api.md).
+
+- **Token:** a token of a user (*Profile > API*), sent as `Authorization: Bearer <token>`. The token of a device is refused. Without a valid token the
+  answer is `401` JSON (also without an `Accept` header). 120 requests a minute.
+- **Lists** answer `{"data": [...], "meta": {"page", "per_page", "total"}}`; `page`, `per_page` (50, 200 at most). One thing answers `{"data": {...}}`.
+  Times are ISO 8601.
+- **Never returned:** the token, public key and key fingerprints of a device, passwords and SNMP communities (settings of a switch, steps of a probe),
+  the parameters of commands, the text and output of scripts, the enrolment codes, the users and their tokens. Every resource names the fields it
+  returns; the free-form JSON (`report`, the data of inventory rows, events and findings) also loses every key that looks like a secret or a
+  certificate (`App\Services\ApiRedactionService`), at any depth.
+
+| Endpoint | Returns | Filters |
+|---|---|---|
+| `GET /api/v1` | the list of endpoints | |
+| `GET /api/v1/devices` | devices: name, OS, platform, tags, agent version, online, last seen, public IP | `kind` (`agent`, `ping`), `tag`, `search`, `online` (1/0) |
+| `GET /api/v1/devices/{id}` | the same plus `lan` (address, prefix, MAC), `switch`, `live_state` and `report` (what the agent reports: hardware, drives, networks) | |
+| `GET /api/v1/devices/{id}/values` | the current measured values (`cpu`, `memory.used`, `disk.used_pct`, `ping.rtt` ...) | |
+| `GET /api/v1/devices/{id}/values/history` | samples of one value, oldest first | `key` (required), `name`, `since`, `limit` (1000) |
+| `GET /api/v1/devices/{id}/inventory` | services, containers, software, users, ports, updates, posture ... | `kind` |
+| `GET /api/v1/devices/{id}/events`, `GET /api/v1/events` | what happened (sign-ins, offline ...) | `type`, `since` |
+| `GET /api/v1/devices/{id}/findings`, `GET /api/v1/findings` | security findings | `status` (`open`, `resolved`), `severity` |
+| `GET /api/v1/devices/{id}/alerts`, `GET /api/v1/alerts` | alerts | `status` (`open`, `resolved`) |
+| `GET /api/v1/devices/{id}/commands` | commands sent to the device and how they went (no parameters) | `status` |
+| `GET /api/v1/devices/{id}/script-runs` | runs of scripts: status and times (no script, no output) | |
+| `GET /api/v1/sites`, `GET /api/v1/neighbours` | the public addresses of the sites, the hosts seen in the networks | `site`, `network` (neighbours) |
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" https://mdm.example.com/api/v1/devices?online=0
+```
+
+Code: `routes/api.php` (`api.v1.*`), `app/Http/Controllers/Api/V1/ReadController.php`. A new field that may hold a secret is not added to a resource
+without checking it; test: `tests/Feature/ReadApiTest.php`.

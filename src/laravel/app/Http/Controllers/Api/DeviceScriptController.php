@@ -57,7 +57,8 @@ class DeviceScriptController extends Controller
         $device = $request->user();
         $scriptRun = ScriptRun::query()->whereKey($run)->where('device_id', $device->id)->first();
         abort_if($scriptRun === null, 404);
-        if ($scriptRun->status !== 'sent') {
+        // The result of an earlier attempt of a run that was sent again does not belong to this one (agents before 1.44.0 send none: attempt 0).
+        if ($scriptRun->status !== 'sent' || (int) $request->json('attempt', 0) !== $scriptRun->attempt) {
             return response()->json(['error' => 'not_running'], 409);
         }
 

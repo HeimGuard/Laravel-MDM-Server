@@ -16,9 +16,16 @@
    site; one that reaches it over a VPN of its own (a private address none of its other interfaces
    has) is not, and without a reported address its networks are at **Unknown address**. A public
    address devices were seen behind stays on the map when nobody is there anymore, faint, with
-   when it was seen last. `MDM_DETECT_PUBLIC_ADDRESS=false` stops the agents asking too.
+   when it was seen last, for a week (`NetworkSite::MAP_DAYS`): it has no devices and no activity after that, so it is left out of the map (the row stays, the address is shown again as soon as a device is behind it). `MDM_DETECT_PUBLIC_ADDRESS=false` stops the agents asking too.
 3. **Gateways**: the default gateway of the interfaces (agents 1.15.0+, with its MAC from the
    neighbour table). One router of several networks (a LAN and a guest Wi-Fi) is one node.
+   A router that is also a ping-only device of the portal is that node (not a second card among the devices); when its ports are read (SNMP,
+   see **A switch** below) the gateway node has the card with its ports, a click on a port opens the devices to plug into it. A network of one device is not drawn at all: the device hangs from what is above it and its card has the name of the network after its address. An open network has no node of its own
+   (a VPN keeps it): what is above it, the gateway or the public address, stands for it, and its devices are in a dashed frame (the name of the network and the number of its
+   devices on the bottom edge; a click on it closes the network, it is the node of the network again, and a click on the node opens it). The devices
+   plugged into its ports hang under its card in one row centred under it (the first half left of the middle, the others right; the middle is free for
+   the link of the network), a switch with its devices brings them under it, and the cables are bent like the ones of a switch. The other devices of
+   the network are under them, linked to the network as before. A device with a cable has only the cable.
 4. **Networks**: the IPv4 subnets of the interfaces, LAN, Wi-Fi, LAN + Wi-Fi or mobile. A network
    is told apart by the MAC of its gateway (every device in it sees the same router), so one LAN is
    one network whatever address its devices reach the server from, and two homes with
@@ -35,6 +42,21 @@
    with a tag for each other network; its links to those are drawn while you point at the
    device or the network (not all devices of a LAN are in the VPN). Ping-only devices are in the
    network of their address; their agent shows how many it pings.
+
+**A switch** whose ports are read (a ping-only device read over SNMP or from its web page, see
+[Devices](devices.md#switch-without-snmp-ports-agents-1370)) is a card of its own among the devices of its network: its ports are buttons,
+coloured by the speed of the link (green 1000 Mb/s, blue 100 Mb/s, orange 10 Mb/s, dashed without a link; the legend has all four) with a red ring for bad packets, and
+a dropdown on hover shows the link, the bad packets, the packets sent and received and the devices plugged into them. The devices plugged into
+a port hang under the card of the switch in a row of their own (the card in the middle of its column, on the link of the column), each with a
+right-angled link with rounded corners from its port, in the colour of the link (green 1000 Mb/s, blue 100 Mb/s, orange 10 Mb/s, dashed
+without a link); the dashes of the link run from the port to the device, the faster the faster the link (1000, 100, 10 Mb/s; none without a
+link, for an offline device or with reduced motion set). A network with such a switch is open at first. A click on a port opens the devices of the network that have no port yet
+(a multiselect, the ones already on this port ticked): tick the ones plugged into it by a cable. It is set by hand, or by the MAC table of an SNMP switch (see [Devices](devices.md#snmp-agents-1390); what you set by hand is not moved) (a switch like the TP-Link
+Easy Smart ones has no MAC address table to read it from): the device keeps the switch and the port as settings (`lan.switch_device_id`,
+`lan.switch_port`), its card has a tag *port N* and the tooltip *Plugged into Switch, port N*. A deleted switch frees its devices.
+The pointer on a cable does the same as on its port. A network with devices that are offline says how many (its node, or its frame and name, are orange). The map is saved as a picture with the arrow under the zoom buttons: a PNG of its real size, every network open (`html-to-image`). The pointer on a port lights its cable and the devices it leads to (the rest of the map is dimmed) while its dropdown is open. The ports of the switches are in the legend of the map. **Smart alerts** of the device (the switch answers, its ports were read in the last 10
+minutes): *The port it is plugged into has no link* when the device is offline (check the cable and the power) and, when it still answers
+pings, with *Did you move the cable?* and the action **Remove the port** (`unplugPort`).
 
 **This server** is placed in the network the agents reach it from over private addresses. Its
 public address is `MDM_PUBLIC_ADDRESS` when set, else the address another device of that network

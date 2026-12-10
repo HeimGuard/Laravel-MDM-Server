@@ -233,6 +233,11 @@ class SecurityScannerTest extends TestCase
         $this->assertTrue($test('version_lt', '7.1.2.18', '7.1.2.31'));
         // Only the leading numbers count: "7.1.2-31" is "7.1.2", rules write it "7.1.2.31".
         $this->assertFalse($test('version_lt', '7.1.2.18', '7.1.2-31'));
+        // Letters and pre-releases count (see VersionService): OpenSSL 1.1.1k is older than 1.1.1w, 2.0-rc1 than 2.0.
+        $this->assertTrue($test('version_lt', '1.1.1k', '1.1.1w'));
+        $this->assertFalse($test('version_lt', '1.1.1w', '1.1.1w'));
+        $this->assertTrue($test('version_lt', '2.0-rc1', '2.0'));
+        $this->assertTrue($test('version_gt', '9.8p1', '9.8'));
 
         // The order of dpkg: the revision counts, "~" sorts before everything, the epoch first.
         $this->assertTrue($test('dpkg_gte', '8.2512.0-1ubuntu4.2', '8.2512.0-1ubuntu4.1'));
@@ -816,6 +821,8 @@ class SecurityScannerTest extends TestCase
         $admin = User::factory()->create();
         config(['boilerplate.system_admins' => [(string) $admin->id]]);
 
+        // The rescan of a rule that changed is a job: here it runs at once.
+        config(['queue.default' => 'sync']);
         // A rule switched off takes its findings with it.
         $rule = SecurityRule::query()->where('key', 'software.remote-access')->first();
         $this->actingAs($admin);
@@ -866,6 +873,18 @@ class SecurityScannerTest extends TestCase
         $this->actingAs(User::factory()->create());
         Livewire::test(Page::class, ['tab' => 'rules'])->call('toggleRule', $builtIn->id)->assertForbidden();
         Livewire::test(RuleForm::class)->assertForbidden();
+    }
+
+    public function test_scan_again_is_a_job_not_part_of_the_web_request(): void
+    {
+        $admin = User::factory()->create();
+        config(['boilerplate.system_admins' => [(string) $admin->id]]);
+        Queue::fake();
+
+        // Scanning every device in the request outlasted its 30 seconds (Bugsink HEIMGUARD-4).
+        $this->actingAs($admin);
+        Livewire::test(Page::class)->call('rescan')->assertHasNoErrors();
+        Queue::assertPushedOn(SecurityInbox::QUEUE, \App\Jobs\RescanSecurity::class);
     }
 
     public function test_the_pages_show_the_findings(): void

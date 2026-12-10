@@ -3,7 +3,7 @@
 namespace App\Livewire\Job;
 
 use Livewire\Component;
-use SteelAnts\LaravelBoilerplate\Models\FailedJob;
+use App\Services\JobsService;
 use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
 
 #[AllowInModal(ability: 'is-system-admin')]
@@ -13,7 +13,7 @@ class Trace extends Component
 
     public function mount($job_uuid)
     {
-        $this->exception = FailedJob::where('uuid', $this->job_uuid)->first()?->exception ?? '';
+        $this->exception = JobsService::findFailed($job_uuid)['exception'] ?? '';
     }
 
     public function render()

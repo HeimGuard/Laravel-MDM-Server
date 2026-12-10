@@ -14,6 +14,11 @@ to test and what has broken tests before. Read it instead of searching the code 
 - A server feature that needs a newer agent says so: `(agents X.Y.Z+)` in `docs/` and the comment of the
   code, and a `*_VERSION` constant in `app/Models/Device.php` when it gates a command (see
   `CHROME_UPDATE_VERSION`). Agents older than that must keep working (the server ignores what they do not send).
+- **Strong types in the agent**: parameters and local variables are typed (`[int]$count = 0`, `[hashtable]$answer = ...`,
+  `[System.Collections.Generic.List[string]]$lines = ...`), so a wrong value fails at the
+  assignment, not three calls later. The variable of a `foreach` cannot be typed (`foreach ([int]$v in ...)` does not parse: "Missing
+  variable name after foreach", the agent then refuses its own update as "not valid"): type a copy in the first line of the body. PowerShell does not tell the case of a name: a local `$version` is the parameter `[int]$Version`,
+  which was `Cannot convert the "System.Collections.Hashtable" value ... to type "System.Int32"` in 1.40.0. Never name a local like a parameter.
 - A function the agent runs in a background job (`Start-AgentJob -Functions ...`) must be in that list,
   otherwise it does not exist in the job.
 - `pwsh` is not available in the cloud session: say that the agent code was not run.
@@ -53,7 +58,8 @@ to test and what has broken tests before. Read it instead of searching the code 
   - **Something that happened** (a log event, offline, an agent update, a finding of a port scan): `events`.
   - **Something a user did**: `activities` (`Audit`); its execution: `device_commands`, `script_runs`.
   - Alerts and notifications stay in `alert_events`. Raw logs are not stored, only the events made of them; the one exception is syslog, where a message no parser
-    reads is stored as an event of the type `syslog` (so it is visible what arrives and a parser can be written).
+    reads is kept in the **cache** for a day (`SyslogUnparsedService`, shown in the table of the events as an event of the type `syslog`, not in
+    `events`), so it is visible what arrives and a parser can be written.
 - History keeps **changes only** (a value that did not change adds no sample), for all of it one setting
   (`history_days`), no retention per key and no config file for it.
 - **Never discard data.** Where two sources report the same thing (the auth log of the agent and the same messages forwarded
@@ -71,4 +77,6 @@ to test and what has broken tests before. Read it instead of searching the code 
 ## Git
 
 - Develop on the branch the session names, push there, open a pull request only when asked.
+- **A pull request that is open and not a draft is watched** (`subscribe_pr_activity`, never polling): when its CI (the `tests` check and the rest that are required) passes, merge it. A failing check is fixed on the branch (never skipped, never a test
+  disabled to get green); `tests-pgsql` is allowed to fail (`continue-on-error`). Not merged: a draft, a pull request that is not mine, one whose checks are still running or failed.
 - No `Co-Authored-By:` or `Claude-Session:` line (or session link) in commit messages, pull request descriptions or any other message.

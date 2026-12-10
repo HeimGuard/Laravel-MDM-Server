@@ -245,6 +245,7 @@
 
                 @if ($selectedDevice->isPingOnly)
                     @livewire('ping-monitor', ['deviceId' => $selectedDevice->id], key('ping-monitor' . $selectedDevice->id))
+                    @include('partials.device.switch-ports', ['device' => $selectedDevice])
                 @else
                     @livewire('device-metrics', ['selectedDeviceId' => $selectedDevice->id], key('device-metrics' . $selectedDevice->id))
                     {{-- The open ports of the host, the same card as of a ping-only device (the scan runs on another agent). --}}
@@ -392,6 +393,9 @@
                                             <i class="{{ $deferred['icon'] }} me-2" title="{{ $deferred['title'] }}"></i>
                                         @endif
                                         {{ $update['Title'] }}
+                                        @if (($fixed = ($selectedDevice->platform === 'windows' ? $selectedDevice->cvesFixedByWindowsUpdate((string) $update['Title']) : $selectedDevice->cvesFixedByUpdate(strtok((string) $update['Title'], ' ')))) !== null)
+                                            <i class="fas fa-shield-alt text-danger ms-1" title="{{ $fixed !== '' ? __('This update fixes known vulnerabilities: :cves', ['cves' => $fixed]) : __('Fixes a vulnerability') }}" aria-label="{{ __('Fixes a vulnerability') }}"></i>
+                                        @endif
                                     </span>
                                     <span class="flex-shrink-0">
                                         @if ($deferred)
@@ -422,6 +426,9 @@
                                 <li class="list-group-item d-flex align-items-center gap-2" wire:key="app-update-{{ $appIndex }}" x-show="!search || @js($appSearch[$appIndex]).includes(search.toLowerCase())">
                                     <span class="flex-grow-1 min-w-0">
                                         <span class="fw-semibold text-break">{{ $appUpdate['Id'] ?? '' }}</span>
+                                        @if (($fixed = $selectedDevice->cvesFixedByUpdate($appUpdate['Id'] ?? '')) !== null)
+                                            <i class="fas fa-shield-alt text-danger ms-1" title="{{ $fixed !== '' ? __('This update fixes known vulnerabilities: :cves', ['cves' => $fixed]) : __('Fixes a vulnerability') }}" aria-label="{{ __('Fixes a vulnerability') }}"></i>
+                                        @endif
                                         @if (! empty($appUpdate['Source']))
                                             <span class="small text-body-secondary ms-1">{{ $appUpdate['Source'] }}</span>
                                         @endif
@@ -599,7 +606,11 @@
                                                         @if (\App\Support\SecurityParsers::readsImage($logImages, (string) ($container['Image'] ?? '')))
                                                             <i class="fas fa-file-alt text-body-secondary ms-1" title="{{ __('The log of this container is read and parsed for events') }}"></i>
                                                         @endif
-                                                        <div class="small text-body-secondary">{{ $container['Image'] ?? '' }}</div>
+                                                        <div class="small text-body-secondary">{{ $container['Image'] ?? '' }}
+                                                            @if (($container['ImageUpdate'] ?? null) === true)
+                                                                <x-badge color="info" variant="subtle" icon="fas fa-arrow-up" title="{{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}">{{ __('Image update available') }}</x-badge>
+                                                            @endif
+                                                        </div>
                                                     </div>
                                                 </div>
                                             </td>

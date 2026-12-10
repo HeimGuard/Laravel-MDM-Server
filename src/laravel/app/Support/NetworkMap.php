@@ -6,6 +6,7 @@ use App\Models\Device;
 use App\Models\DeviceCommand;
 use App\Models\NetworkNeighbour;
 use App\Models\NetworkSite;
+use App\Services\SwitchService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -281,8 +282,8 @@ class NetworkMap
                 badges: [trans_choice(':count device|:count devices', $count)], extra: ['group' => $site]);
             $this->edge('internet', 'site:'.$site, 'wan', true);
         }
-        // The public addresses devices were behind before, nobody there now: faint, with when.
-        foreach (NetworkSite::query()->whereNotIn('address', $sites)->orderBy('address')->get() as $known) {
+        // The public addresses devices were behind before, nobody there now: faint, with when; not after a week (they have no devices and no activity).
+        foreach (NetworkSite::query()->whereNotIn('address', $sites)->where('last_seen_at', '>=', now()->subDays(NetworkSite::MAP_DAYS))->orderBy('address')->get() as $known) {
             $this->node('site:'.$known->address, 'site', $known->address, __('public · last seen :time', ['time' => $known->last_seen_at->diffForHumans()]),
                 'fas fa-building', 'secondary', state: 'down', badges: [trans_choice(':count device|:count devices', 0)], extra: ['group' => $known->address]);
             $this->edge('internet', 'site:'.$known->address, 'wan', false);
@@ -291,7 +292,11 @@ class NetworkMap
         $byId = $devices->keyBy('id');
         $relays = $pings->whereNotNull('ping_relay_id')->countBy('ping_relay_id');
 
+        // Devices plugged into a switch by hand (switch_id, switch_port), by the switch.
+        $plugged = $devices->filter(fn (Device $device) => $device->switch_id !== null)->groupBy('switch_id');
         // Networks and their gateways (one node per gateway MAC, or IP: a router of several networks).
+        // The gateway nodes that are a device of the portal: device id => node ids.
+        $gatewayNodes = [];
         foreach ($this->networks as $key => $network) {
             $members = collect($network['members']);
             $online = $members->filter(fn ($member, $id) => $member['connected'] && ! $byId[$id]->offline)->count();
@@ -305,11 +310,11 @@ class NetworkMap
             };
             $label = ['vpn' => __('VPN'), 'wifi' => __('Wi-Fi'), 'mixed' => __('LAN + Wi-Fi'), 'cellular' => __('Mobile'), 'lan' => __('LAN')][$kind];
             $this->node($key, 'network', $network['cidr'],
-                $label.' · '.trans_choice(':count device|:count devices', $members->count()),
+                $label.' · '.trans_choice(':count device|:count devices', $members->count()).($online < $members->count() ? ' · '.__(':count offline', ['count' => $members->count() - $online]) : ''),
                 ['vpn' => 'fas fa-shield-alt', 'wifi' => 'fas fa-wifi', 'cellular' => 'fas fa-signal'][$kind] ?? 'fas fa-ethernet',
                 ['vpn' => 'info', 'wifi' => 'purple'][$kind] ?? 'primary',
                 state: $online > 0 ? 'up' : 'down',
-                extra: ['network' => $kind, 'online' => $online, 'devices' => $members->count(), 'group' => $network['site']]);
+                extra: ['network' => $kind, 'online' => $online, 'devices' => $members->count(), 'offline' => $members->count() - $online, 'group' => $network['site']]);
             $this->networks[$key]['kind'] = $kind;
             $this->networks[$key]['online'] = $online;
 
@@ -331,12 +336,19 @@ class NetworkMap
             // A device of the portal with that address is the gateway (a router added as ping-only).
             $known = $byId->first(fn (Device $device) => isset($network['members'][$device->id]) && $network['members'][$device->id]['address'] === $gateway);
             $this->networks[$key]['gatewayName'] = $known?->displayName;
+            $this->networks[$key]['gatewayId'] = $known?->id;
+            // The router is one device: the gateway node stands for it, it is not drawn a second time among the devices.
+            if ($known !== null) {
+                $gatewayNodes[$known->id][$id] = true;
+            }
             if (isset($this->nodes[$id])) {
                 $this->nodes[$id]['sub'] = $this->nodes[$id]['sub'].' · '.$gateway;
             } else {
                 $this->node($id, 'gateway', $known?->displayName ?? __('Gateway'), $gateway, 'fas fa-route', 'success',
                     url: $known ? route('devices', ['selectedDeviceId' => $known->id]) : null, badges: [__('gateway')],
-                    extra: ['title' => $mac ? __('MAC :mac', ['mac' => $mac]) : null, 'group' => $network['site']]);
+                    // A router whose ports are read (SNMP): the gateway has the card with its ports, like a switch among the devices.
+                    extra: ['title' => $mac ? __('MAC :mac', ['mac' => $mac]) : null, 'group' => $network['site'],
+                        'switch' => $known ? SwitchService::mapCard($known, $plugged->get($known->id, collect())) : null]);
                 $this->edge('site:'.$network['site'], $id, 'uplink', true);
             }
             $this->edge($id, $key, 'uplink', $online > 0);
@@ -344,6 +356,9 @@ class NetworkMap
 
         // Devices, linked to each of their networks.
         foreach ($devices as $device) {
+            if (isset($gatewayNodes[$device->id])) {
+                continue;
+            }
             $memberOf = collect($this->networks)->filter(fn ($network) => isset($network['members'][$device->id]));
             if ($memberOf->isEmpty() && ! isset($siteOf[$device->id])) {
                 continue;
@@ -364,11 +379,22 @@ class NetworkMap
                 $device->offline => 'offline',
                 default => 'up',
             };
+            // A switch whose ports are read: a card with its ports, each a button that opens the devices plugged into it.
+            $switch = SwitchService::mapCard($device, $plugged->get($device->id, collect()));
+            // Plugged into a switch: its port on the card.
+            $into = $device->switch_id !== null ? $byId->get($device->switch_id) : null;
+            if ($into !== null && $device->switch_port !== null) {
+                $badges[] = __('port :port', ['port' => SwitchService::labelOf($into, $device->switch_port)]);
+            }
             $this->node('device:'.$device->id, 'device', $device->displayName,
-                $addresses ?: ($device->offline ? __('offline') : null), $device->typeIcon,
+                $addresses ?: ($device->offline ? __('offline') : null), $switch ? 'fas fa-network-wired' : $device->typeIcon,
                 $device->isPingOnly ? 'success' : 'primary', state: $state,
                 url: route('devices', ['selectedDeviceId' => $device->id]), badges: $badges,
-                extra: ['isolated' => $isolated, 'ping' => $device->isPingOnly,
+                extra: ['isolated' => $isolated, 'ping' => $device->isPingOnly, 'switch' => $switch,
+                    'title' => $into !== null && $device->switch_port !== null ? __('Plugged into :switch, port :port', ['switch' => $into->displayName, 'port' => SwitchService::labelOf($into, $device->switch_port)]) : null,
+                    // The card of that switch lays it out under the port (network-map.js).
+                    // (a router that is the gateway: its card is the node of the gateway)
+                    'plug' => $into !== null && $device->switch_port !== null ? ['switch' => array_key_first($gatewayNodes[$into->id] ?? []) ?? 'device:'.$into->id, 'port' => $device->switch_port] : null,
                     // Laid out with the site of its own network (not of a VPN).
                     'group' => $memberOf->pluck('site')->filter()->first() ?? ($siteOf[$device->id] ?? null)]);
             foreach ($memberOf as $key => $network) {
@@ -380,6 +406,61 @@ class NetworkMap
             }
             if ($memberOf->isEmpty()) {
                 $this->edge('site:'.$siteOf[$device->id], 'device:'.$device->id, 'uplink', ! $device->offline);
+            }
+        }
+
+        // A gateway that is a device of the portal: where it is plugged in (the tag and the tooltip of its card).
+        foreach ($gatewayNodes as $deviceId => $nodeIds) {
+            $device = $byId->get($deviceId);
+            $into = $device?->switch_id !== null ? $byId->get($device->switch_id) : null;
+            if ($into === null || $device->switch_port === null) {
+                continue;
+            }
+            foreach (array_keys($nodeIds) as $nodeId) {
+                $label = SwitchService::labelOf($into, $device->switch_port);
+                $plug = __('Plugged into :switch, port :port', ['switch' => $into->displayName, 'port' => $label]);
+                $this->nodes[$nodeId]['badges'][] = __('port :port', ['port' => $label]);
+                $this->nodes[$nodeId]['title'] = ($this->nodes[$nodeId]['title'] ?? null) ? $this->nodes[$nodeId]['title'].' · '.$plug : $plug;
+                // The cable from that port to the card of the gateway (network-map.js).
+                $owner = array_key_first($gatewayNodes[$into->id] ?? []) ?? 'device:'.$into->id;
+                // A router behind a modem that is a plain device (its address is in a network of its own): the modem is a gateway of the router now.
+                if (str_starts_with($owner, 'device:')) {
+                    $owner = $this->promote($into, $this->nodes[$nodeId]['group'] ?? null, $gatewayNodes) ?? $owner;
+                }
+                $this->nodes[$nodeId]['plug'] = ['switch' => $owner, 'port' => $device->switch_port];
+                // The port of the router the cable goes into, when it was said by hand (it wins over the default route).
+                if ($device->switch_remote_port !== null) {
+                    $this->nodes[$nodeId]['wan'] = $device->switch_remote_port;
+                }
+                // Plugged into the port of another gateway of the portal (a modem that is the WAN of this router): the traffic goes out through that one.
+                $this->hangUnder($nodeId, $owner);
+            }
+        }
+
+        // The way out of a router read over SNMP (agents 1.41.0+): its default route says which device is in front of it, found by the address of the next hop or its MAC
+        // address (the ARP table). A router whose next hop is a gateway of the portal hangs under it, with or without a cable set by hand.
+        foreach ($gatewayNodes as $deviceId => $nodeIds) {
+            $device = $byId->get($deviceId);
+            $uplink = $device !== null && (string) $device->switch_type === SwitchService::SNMP ? $device->latestInventory('snmp', 'uplink') : null;
+            if (! is_array($uplink) || empty($uplink['via'])) {
+                continue;
+            }
+            $mac = NetworkNeighbour::normalizeMac($uplink['mac'] ?? null);
+            $front = $byId->first(fn (Device $other) => $other->id !== $deviceId && (isset($gatewayNodes[$other->id]) || isset($this->nodes['device:'.$other->id]))
+                && ($other->ping_address === $uplink['via'] || ($mac !== null && in_array($mac, array_filter([NetworkNeighbour::normalizeMac($other->ping_mac), NetworkNeighbour::normalizeMac($other->wake_mac)]), true))));
+            foreach (array_keys($nodeIds) as $nodeId) {
+                $wan = __('Way out: :interface via :via', ['interface' => $uplink['interface'] ?? __('interface'), 'via' => $uplink['via']]);
+                $this->nodes[$nodeId]['title'] = ($this->nodes[$nodeId]['title'] ?? null) ? $this->nodes[$nodeId]['title'].' · '.$wan : $wan;
+                // The port of its card it leaves by (the number of the interface is the number of the port): marked on the card and where the cable ends.
+                if (isset($uplink['index']) && is_int($uplink['index'])) {
+                    $this->nodes[$nodeId]['wan'] ??= $uplink['index'];
+                }
+                if ($front !== null) {
+                    $parent = array_key_first($gatewayNodes[$front->id] ?? []) ?? $this->promote($front, $this->nodes[$nodeId]['group'] ?? null, $gatewayNodes);
+                    if ($parent !== null) {
+                        $this->hangUnder($nodeId, $parent);
+                    }
+                }
             }
         }
 
@@ -448,6 +529,7 @@ class NetworkMap
                 },
             ])->sortBy(fn ($member) => ip2long($member['address']) ?: PHP_INT_MAX)->values()->all(),
             'gatewayName' => $network['gatewayName'] ?? null,
+            'gatewayId' => $network['gatewayId'] ?? null,
             'relays' => collect($network['members'])->keys()->filter(fn ($id) => ! $byId[$id]->isPingOnly && ! $byId[$id]->offline && $byId[$id]->signsRequests)->map(fn ($id) => $byId[$id]->displayName)->values()->all(),
             'anchor' => self::anchor($key),
             'unknown' => collect($network['unknown'] ?? [])->map(fn (NetworkNeighbour $neighbour) => [
@@ -546,6 +628,66 @@ class NetworkMap
     private function node(string $id, string $kind, string $label, ?string $sub, string $icon, string $tone, string $state = 'up', ?string $url = null, array $badges = [], array $extra = []): void
     {
         $this->nodes[$id] = compact('id', 'kind', 'label', 'sub', 'icon', 'tone', 'state', 'url', 'badges') + $extra;
+    }
+
+    /**
+     * A device that is in front of a gateway (a modem whose address is in a network of its own, the way out of a router) becomes a gateway of that
+     * site: its card (with the ports set by hand or read) is the gateway node under the public address, the router hangs under it (hangUnder). Its
+     * device node goes, and so does its network. Only a device that is alone in its networks (a modem outside the LAN of the router) is one: a switch of a
+     * LAN with other devices is not. Returns the id of the gateway node, null when it cannot be one (no node, no ports). It is in the site of the router behind it.
+     *
+     * @param  array<int, array<string, bool>>  $gatewayNodes
+     */
+    private function promote(Device $device, ?string $site, array &$gatewayNodes): ?string
+    {
+        $deviceNode = 'device:'.$device->id;
+        if ($site === null || ! isset($this->nodes[$deviceNode]) || empty($this->nodes[$deviceNode]['switch'])) {
+            return null;
+        }
+        // Only a device that is alone in its networks (a modem outside the LAN of the router): a switch of a LAN with other devices in it is no gateway of a
+        // router plugged into it (that is the LAN side of the router, the cable only).
+        $inEdges = array_filter($this->edges, fn (array $edge) => $edge['to'] === $deviceNode);
+        foreach ($inEdges as $edge) {
+            if (array_filter($this->edges, fn (array $other) => $other['from'] === $edge['from'] && $other['to'] !== $deviceNode) !== []) {
+                return null;
+            }
+        }
+        $old = $this->nodes[$deviceNode];
+        $id = 'gw:'.$site.'|device:'.$device->id;
+        $this->node($id, 'gateway', $device->displayName, $device->ping_address, 'fas fa-route', 'success', state: $old['state'] ?? 'up', url: $old['url'] ?? null, badges: [__('gateway')],
+            extra: ['title' => $old['title'] ?? null, 'group' => $site, 'switch' => $old['switch'], 'plug' => $old['plug'] ?? null]);
+        $this->edge('site:'.$site, $id, 'uplink', ($old['state'] ?? 'up') === 'up');
+        $gatewayNodes[$device->id][$id] = true;
+        // Its networks had nothing else in them: they go with it (a network of one device is not drawn anyway).
+        foreach ($inEdges as $edge) {
+            foreach (array_filter($this->edges, fn (array $up) => $up['to'] === $edge['from']) as $up) {
+                unset($this->edges[$up['id']]);
+            }
+            unset($this->edges[$edge['id']], $this->nodes[$edge['from']]);
+        }
+        // What was plugged into its ports (and the cable of the card) belongs to the gateway now.
+        foreach ($this->nodes as $key => $node) {
+            if (($node['plug']['switch'] ?? null) === $deviceNode) {
+                $this->nodes[$key]['plug']['switch'] = $id;
+            }
+        }
+        unset($this->nodes[$deviceNode]);
+
+        return $id;
+    }
+
+    /**
+     * A gateway hangs under another gateway of the same site (the traffic goes out through it): its link from the public address goes, the one from that gateway
+     * comes. Not when that one is under it already (no loop) or they are not in the same site.
+     */
+    private function hangUnder(string $nodeId, string $parentId): void
+    {
+        if ($parentId === $nodeId || ! isset($this->nodes[$parentId], $this->nodes[$nodeId]) || $this->nodes[$parentId]['kind'] !== 'gateway'
+            || ($this->nodes[$parentId]['group'] ?? null) !== ($this->nodes[$nodeId]['group'] ?? null) || isset($this->edges[$nodeId.'>'.$parentId])) {
+            return;
+        }
+        unset($this->edges['site:'.$this->nodes[$nodeId]['group'].'>'.$nodeId]);
+        $this->edge($parentId, $nodeId, 'uplink', true);
     }
 
     private function edge(string $from, string $to, string $type, bool $up, ?string $label = null): void

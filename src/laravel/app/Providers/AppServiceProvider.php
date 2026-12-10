@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Support\PortalUrl;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 use URL;
 
 class AppServiceProvider extends ServiceProvider
@@ -21,6 +22,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // The settings form of the package with the onError() hook that its parent form calls (see the class).
+        Livewire::component('boilerplate.setting.form', \App\Livewire\Setting\Form::class);
+
         // Without APP_SYSTEM_ADMINS the first user (created on the setup page) is the system admin.
         if (array_filter(config('boilerplate.system_admins', [])) === []) {
             config(['boilerplate.system_admins' => ['1']]);

@@ -2,19 +2,18 @@
 
 namespace App\Livewire\Job;
 
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Gate;
 use SteelAnts\DataTable\Livewire\DataTableComponent;
-use SteelAnts\DataTable\Traits\UseDatabase;
-use SteelAnts\LaravelBoilerplate\Models\FailedJob;
-use SteelAnts\LaravelBoilerplate\Models\Job;
 use SteelAnts\LaravelBoilerplate\RenderCasts\FormatDateTime;
+use App\Services\JobsService;
 
+/**
+ * Waiting and failed jobs. The rows come from JobsService (the same for every queue driver),
+ * so the table uses the array dataset of DataTableComponent: search, sorting and paging run
+ * over the rows in PHP.
+ */
 class DataTable extends DataTableComponent
 {
-    use UseDatabase;
-
     public bool $failed = false;
 
     public $listeners = [
@@ -22,33 +21,32 @@ class DataTable extends DataTableComponent
         'closeModal' => '$refresh',
     ];
 
-    public function query(): Builder
+    public function dataset(): array
     {
-        if ($this->failed) {
-            return FailedJob::query();
-        }
+        Gate::authorize('is-system-admin');
 
-        return Job::query();
+        return ($this->failed ? JobsService::failed() : JobsService::jobs())->all();
     }
 
-    public function row(Job|FailedJob $row): array
+    public function row(array $row): array
     {
         if ($this->failed) {
             return [
-                'id' => $row->id,
-                'uuid' => $row->payload['uuid'],
-                'name' => $row->payload['displayName'],
-                'queue' => '['.$row->connection.'] '.$row->queue,
-                'failed_at' => $row->failed_at,
+                'id' => $row['id'],
+                'uuid' => $row['uuid'],
+                'name' => $row['name'],
+                'queue' => '[' . $row['connection'] . '] ' . $row['queue'],
+                'failed_at' => $row['failed_at'],
             ];
         }
 
         return [
-            'id' => $row->id,
-            'uuid' => $row->payload['uuid'],
-            'name' => $row->payload['displayName'],
-            'queue' => '['.$row->connection.'] '.$row->queue,
-            'available_at' => $row->available_at,
+            'id' => $row['id'],
+            'uuid' => $row['uuid'],
+            'name' => $row['name'],
+            'queue' => $row['queue'],
+            'status' => $row['status'],
+            'available_at' => $row['available_at'],
         ];
     }
 
@@ -67,8 +65,26 @@ class DataTable extends DataTableComponent
             'uuid' => __('UUID'),
             'queue' => __('Queue'),
             'name' => __('Name'),
+            'status' => __('Status'),
             'available_at' => __('Available At'),
         ];
+    }
+
+    /**
+     * Tells apart a job a worker already picked up from one that is only sitting in the
+     * queue, and from one scheduled for later.
+     */
+    public function renderColumnStatus($value, $row): string
+    {
+        $badges = [
+            'processing' => ['text-bg-primary', __('Processing')],
+            'delayed' => ['text-bg-info', __('Delayed')],
+            'waiting' => ['text-bg-secondary', __('Waiting')],
+        ];
+
+        [$class, $label] = $badges[$value] ?? $badges['waiting'];
+
+        return '<span class="badge ' . $class . '">' . e($label) . '</span>';
     }
 
     public function renderCasts(): array
@@ -122,24 +138,18 @@ class DataTable extends DataTableComponent
         ];
     }
 
-    public function runNow(int $jobId): void
+    public function runNow(string $jobId): void
     {
         Gate::authorize('is-system-admin');
-        $job = Job::find($jobId);
-        if (! $job) {
-            return;
+        if (JobsService::runNow($jobId)) {
+            alert()->success(__('Job executed'))->now();
         }
-
-        $command = unserialize($job->payload['data']['command']);
-        app()->call([$command, 'handle']);
-        $job->delete();
-        alert()->success(__('Job executed'))->now();
     }
 
-    public function stop($job_id)
+    public function stop(string $job_id)
     {
         Gate::authorize('is-system-admin');
-        Job::find($job_id)->delete();
+        JobsService::delete($job_id);
         alert()->success(__('Job deleted'))->now();
     }
 
@@ -152,7 +162,7 @@ class DataTable extends DataTableComponent
     public function retry($job_uuid)
     {
         Gate::authorize('is-system-admin');
-        Artisan::call('queue:retry', ['id' => [$job_uuid]]);
+        JobsService::retry($job_uuid);
         alert()->success(__('Job queued for retry'))->now();
     }
 }

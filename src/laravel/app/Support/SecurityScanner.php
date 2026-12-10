@@ -297,6 +297,7 @@ class SecurityScanner
         $previous = ($scanned['full_at'] ?? 0) > time() - self::FULL_SCAN_AFTER ? ($scanned['rules'] ?? []) : [];
         $next = [];
         $open = null;
+        $offeredState = null;
         $platform = $device->platform;
         foreach (SecurityRule::scanPlan() as $plan) {
             $active = $plan['enabled'] && ($plan['platform'] === 'any' || $plan['platform'] === $platform) && ! self::allowed($plan['rule'], $device);
@@ -310,6 +311,11 @@ class SecurityScanner
                 continue;
             }
             $mark = [$plan['token'].($active ? '' : '!'), $states[$plan['source']] ?? ''];
+            // The CVEs of a package are judged with the updates the device offers: a new list of updates is a new state for these rules.
+            if (isset($plan['rule']->definition['cves'])) {
+                $offeredState ??= md5(json_encode(SecurityRules::offeredVersions(self::offeredUpdates($device))));
+                $mark[1] .= '+'.$offeredState;
+            }
             $before = $previous[$plan['id']] ?? null;
             if ($before !== null && $before[0] === $mark[0] && ($before[1] === $mark[1] || ! $active)) {
                 $next[$plan['id']] = $mark;
@@ -395,7 +401,13 @@ class SecurityScanner
     public static function scanAll(): array
     {
         $counts = ['opened' => 0, 'resolved' => 0];
-        $ids = SecurityInventory::query()->pluck('device_id');
+        // A device that has not reported for the stale days is left alone: its findings are stale (sweep) and a scan would make them current
+        // again (scan() clears stale_at) on data that is weeks old. It is scanned with the new rules by its first report after it wakes up,
+        // because the scan of a report compares the rules of the feed with what the last scan of the device used.
+        $days = self::staleDays();
+        $ids = SecurityInventory::query()
+            ->when($days > 0, fn ($query) => $query->where('collected_at', '>=', now()->subDays($days)))
+            ->pluck('device_id');
         foreach (Device::query()->whereIn('id', $ids)->get() as $device) {
             $result = self::scan($device);
             $counts['opened'] += $result['opened'];
@@ -541,7 +553,14 @@ class SecurityScanner
     {
         $os = SecurityInventory::query()->where('device_id', $device->id)->first()?->items('os')[0] ?? null;
 
-        return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null];
+        return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null,
+            'updates' => SecurityRules::offeredVersions(self::offeredUpdates($device))];
+    }
+
+    /** @return array<int, array> the apt updates the device offers (the `os_update` rows of the report; none for a device that is not on dpkg) */
+    private static function offeredUpdates(Device $device): array
+    {
+        return $device->platform === 'windows' ? [] : array_values(array_filter($device->updates, 'is_array'));
     }
 
     /** Names of a finding of a threshold in its message; the details have them all. */
@@ -553,7 +572,7 @@ class SecurityScanner
      * with "cves"). Each: fingerprint, message, item (the details), and for a rule with "cves" the
      * severity of its CVEs and "legacy", the fingerprints the packages of the group had when each was a finding.
      *
-     * @param  array{release?: ?string, os?: ?string, kernel?: ?string, arch?: ?string}  $context
+     * @param  array{release?: ?string, os?: ?string, kernel?: ?string, arch?: ?string, updates?: array<string, string>}  $context
      * @return array<string, array{fingerprint: string, message: string, item: array, severity?: string, legacy?: array<int, string>}>
      */
     public static function matches(array $definition, array $items, array $context = []): array
@@ -561,6 +580,10 @@ class SecurityScanner
         if (($definition['source'] ?? null) === 'posture') {
             // A failed apt-get update: the repositories that are the problem and what to do about them (AptUpdate).
             $items = array_map(fn ($item) => is_array($item) && ($item['AptUpdateOk'] ?? null) === false ? $item + AptUpdate::fields($item['AptUpdateErrors'] ?? null) : $item, $items);
+        }
+        // What the device offers (the list of updates) is the candidate of a package whose agent sent none.
+        if (($definition['source'] ?? null) === 'software' && ! empty($context['updates'])) {
+            $items = SecurityRules::withOffered($items, $context['updates']);
         }
         $matching = SecurityRules::matching($definition, $items);
         // A rule with "cves" says what it found by itself (the "message" of the feed counts the CVEs for servers that do not judge them one by one).
@@ -639,6 +662,12 @@ class SecurityScanner
             $groups[$fingerprint]['legacy'][] = SecurityRules::fingerprint($definition, $item);
             $groups[$fingerprint]['group'] = $group;
             foreach ($affecting as $id => $cve) {
+                // The status of a CVE is its most urgent one over the packages of the group, which hides that an update fixes it for one of them:
+                // that is kept apart (the finding says "no fix", the row of the update still has to say what it fixes).
+                if ($cve['status'] === 'update_available') {
+                    $groups[$fingerprint]['updatable'][$id] = $cve;
+                    $groups[$fingerprint]['updatePackages'][(string) ($item['Name'] ?? '')] = true;
+                }
                 $known = $groups[$fingerprint]['cves'][$id] ?? null;
                 if ($known === null || array_search($cve['status'], array_keys(SecurityCves::STATUSES)) < array_search($known['status'], array_keys(SecurityCves::STATUSES))) {
                     $groups[$fingerprint]['cves'][$id] = $cve;
@@ -662,12 +691,20 @@ class SecurityScanner
                 $item['CveCount'] = count($cves);
                 $item['Cves'] = self::fit(array_keys($cves), 600);
                 $item['Status'] = SecurityCves::STATUSES[SecurityCves::status($cves)] ?? '';
-                $item['Remediation'] = SecurityCves::remediation($items, $cves);
+                $item['Remediation'] = SecurityCves::remediation($items, $cves, isset($group['updatable']));
+                if (isset($group['updatable'])) {
+                    $updatable = $group['updatable'];
+                    ksort($updatable);
+                    $item['UpdateCves'] = self::fit(array_keys($updatable), 600);
+                    $item['UpdatePackages'] = implode(', ', array_keys($group['updatePackages']));
+                }
                 $item['Severity'] = $match['severity'] = SecurityCves::severity($cves, $definition['severity'] ?? 'medium');
-                $item['WorstSeverity'] = SecurityCves::worst($cves) ?? $item['Severity'];
-                // Only CVEs Ubuntu has not assessed, or of a package whose files were replaced (the version is unknown): at most low.
-                if (in_array(SecurityCves::status($cves), ['not_triaged', 'modified'], true) && (SecurityRules::SEVERITIES[$match['severity']] ?? 9) < SecurityRules::SEVERITIES['low']) {
-                    $item['Severity'] = $match['severity'] = 'low';
+                // What a vulnerability scanner shows beside the severity: the highest CVSS score and the CVEs exploited in the wild (CISA KEV).
+                if (($score = SecurityCves::maxCvss($cves)) !== null) {
+                    $item['MaxCvss'] = $score;
+                }
+                if (($exploited = SecurityCves::exploited($cves)) !== []) {
+                    $item['Exploited'] = self::fit($exploited, 300);
                 }
             }
             $found[$fingerprint] = $match + ['message' => SecurityRules::render($template, $item), 'item' => $item];

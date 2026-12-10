@@ -11,13 +11,14 @@ changes are in [`CLAUDE.md`](../CLAUDE.md), the data model in [data-model.md](da
 | Background jobs of the agent | `Start-AgentJob -Name inventory / health / security / scan / portscan / updates -Functions ...`: a function a job calls must be in its `-Functions` list (`tests/Unit/AgentJobFunctionsTest.php` reads `app.ps1` and fails when one is missing; not in a list: `Write-AgentLog`, `Write-AgentFile`, anything that uses `$script:` state of the agent). A collection that runs for hours raises an alert (`Test-JobOverdue`) |
 | State files of the agent | `Write-AgentFile` (temporary file moved over the file; `-Protect` for keys and tokens): config.json, the caches, backlogs and state files are never half written. Jobs write their own result files with plain `Set-Content` |
 | Agent API contract (what is sent, stored and shown, per endpoint and command) | [agent-api.md](agent-api.md) |
-| Agent API (signed requests) | routes in `src/laravel/routes/api.php`, handlers in `app/Http/Controllers/Api/` (`DeviceController`: report, register, key, realtime, heartbeat; `DeviceCommandController`; `DeviceScriptController`; `DeviceSecurityController`; `DeviceTelemetryController`): `/device` (report), `/device/heartbeat`, `/device/commands/take`, `/device/commands/{id}` (progress, result), `/device/security`, `/device/scripts` |
+| Agent API (signed requests) | routes in `src/laravel/routes/agent.php` (the URLs stay `/api/device/...`), handlers in `app/Http/Controllers/Api/` (`DeviceController`: report, register, key, realtime, heartbeat; `DeviceCommandController`; `DeviceScriptController`; `DeviceSecurityController`; `DeviceTelemetryController`): `/device` (report), `/device/heartbeat`, `/device/commands/take`, `/device/commands/{id}` (progress, result), `/device/security`, `/device/scripts` |
+| Read-only API for people and tools (`/api/v1`, user token, no secrets) | [api.md](api.md), `routes/api.php`, `app/Http/Controllers/Api/V1/ReadController.php`, `App\Services\ApiRedactionService` |
 | Device model | `app/Models/Device.php`: platform, type, updates (`updates`, `apps_packages_updates`, `moduleUpdates`), `*_VERSION` constants that gate commands |
 | Commands for the agent | `app/Models/DeviceCommand.php`: `STATUSES` (`queued` → `sent` → `running` → `succeeded` / `failed` / `expired` ...), `ACTIVE`, `TIMEOUTS`, `targetOf()` (`installUpdate` target `kind:edition:id:user`, e.g. `winget::Git.Git:`), `statusLabel`, `label` |
 | Update rows | `Device::updateTarget()` (the `installUpdate` params of a row), `updateGroupKey()` (`apt`, `windows`, `winget`, `snap`, `powershell` ...), `updateRowState()` (a row while `doUpdates` runs: `queued` / `running` / `done`) |
 | Device page | `app/Livewire/DeviceDetail.php` + `resources/views/livewire/device-detail.blade.php` (tabs, updates list); one row's button and its state: `resources/views/partials/device/update-button.blade.php`; a command's progress bar: `partials/device/command-progress.blade.php` |
 | Commands menu, alerts | `app/Livewire/DeviceCommands.php`, `DeviceAlerts.php`, `App\Support\SmartAlerts` |
-| Security scanner | `App\Support\SecurityScanner`, `SecurityRules` (sources and fields of the inventory), `SecurityCves`, `SecurityFeed`; findings `App\Models\SecurityFinding`, inventory `SecurityInventory` (`items('os')`, `items('posture')`) |
+| Security scanner | `App\Support\SecurityScanner`, `SecurityRules` (sources and fields of the inventory), `SecurityCves`, `SecurityFeed`; order of versions `App\Services\VersionService` (`DpkgVersion` for packages; vectors shared with `detection-policy`); findings `App\Models\SecurityFinding`, inventory `SecurityInventory` (`items('os')`, `items('posture')`) |
 | Findings UI | `app/Livewire/DeviceSecurity.php`, `SecurityScan/Page.php`, shared `Concerns/RemediatesFindings.php` (Remediate / Explain with AI); one finding: `resources/views/livewire/security-scan/partials/finding.blade.php` |
 | AI | `App\Services\AiService` (provider, `available()`, `ask()`), `ScriptGeneratorService` (remediation scripts), `FindingExplanationService` (`explain()`, `describe()`: what is sent about a finding, `SAFE_FIELDS`); settings in [remediation-scripts.md](remediation-scripts.md) |
 | First user | `AuthController::login` redirects to `/setup` while the `users` table is empty (checked on every request) |
@@ -69,6 +70,8 @@ Rules for the look:
 
 ## Tests
 
+- Demo data for the pages: `php artisan db:seed` (`DeviceSeeder`: agents and ping-only hosts; `NetworkMapSeeder`: the router Turris as the gateway with
+  its SNMP ports, three switches, the devices plugged into their ports). Run again, they replace their own devices (`seed-` tokens).
 - `cd src/laravel && php artisan test` (PHPUnit, SQLite in memory); CI (`.github/workflows/docker.yml`, PHP 8.4)
   runs them on every push and pull request and builds the image only when they pass.
 - **`php artisan test` ignores `--exclude-group` / `--group`**: to filter by group call `vendor/bin/phpunit` directly.
@@ -90,6 +93,12 @@ Rules for the look:
     `LivewireAdminActionsForbiddenTest` calls the admin actions as a normal user (403).
   - `RoutesRequireAuthTest`: every route has `auth`, `device.signature`, `guest` or `is-system-admin`, or is in the allowlist
     of public routes in the test with the reason; every route named `system.*` has `is-system-admin`.
+- **The agent is checked before it is merged** like the agents check it before they take an update (`Update-Agent`: the PowerShell
+  parser must find no error, else "the downloaded agent is not valid" and every device stays on its old version):
+  `AgentUpdateValidTest` parses `app.ps1` with `pwsh` (skipped without it; the runners of GitHub have it) and, without PowerShell, checks the
+  structure (`PowerShellCheck::lex`), `function Start-Agent`, the version line and that no `foreach` variable is typed (it does not parse).
+  `AgentSnmpCodecTest` runs the SNMP functions of `app.ps1` with `pwsh` against bytes made by another encoder (the requests, the answers
+  of v1 and v2c). The rest of the agent is still never run by the tests.
 - The PowerShell check of the scripts (`App\Support\PowerShellCheck`) uses `pwsh` when there is one (`mdm.pwsh`),
   otherwise a lighter check in PHP; the agent itself is never run by the tests.
 - The cloud sessions of Claude have PHP 8.3 and no access to `git.steelants.cz` (SteelAnts packages), so
