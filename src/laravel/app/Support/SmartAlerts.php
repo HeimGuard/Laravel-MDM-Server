@@ -81,6 +81,24 @@ class SmartAlerts
             ];
         }
 
+        // The settings of the agent (config.json, agents 1.47.0+) are not approved yet, or changed since their approval. Until
+        // they are approved the agent uses the values of a legacy file, or the defaults of its toggles after a change. The
+        // approval names the hash the agent reported, so a change after this alert is refused.
+        if (! $device->isPingOnly && in_array($device->configState, ['legacy', 'unsigned'], true) && $device->configHash !== null) {
+            $alerts[] = [
+                'key' => 'config',
+                'severity' => 'warning',
+                'icon' => 'fas fa-signature',
+                'title' => __('Agent settings need approval'),
+                'message' => $device->configState === 'unsigned'
+                    ? __('The settings of this agent changed since they were last approved. Until you approve them, the agent uses the defaults of its toggles.')
+                    : __('The settings of this agent were never approved. Check them on the Agent tab and approve them once.'),
+                'action' => ['command' => 'signConfig', 'params' => ['hash' => $device->configHash], 'label' => __('Approve the settings'), 'icon' => 'fas fa-check',
+                    'confirm' => __('Approve the settings of :device as they are now?', ['device' => $device->displayName])],
+                'revision' => $device->configHash,
+            ];
+        }
+
         // A ping-only device with no MAC, but network discovery sees one at its address: offer to
         // adopt it, so the device is known (not shown as unknown) and follows its MAC over DHCP.
         if ($device->isPingOnly && empty($device->ping_mac) && ($mac = Device::discoveredMacFor($device->ping_address))) {

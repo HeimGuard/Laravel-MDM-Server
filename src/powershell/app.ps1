@@ -44,6 +44,10 @@
     security_logs, the server cannot change it): off (default) or on. The security inventory
     (software, ports, settings) is sent either way.
 
+.PARAMETER DockerActions
+    With -Install: whether the portal may pull a newer image of a container of this device (stored in config.json as
+    docker_actions, the server cannot change it): off (default) or on. Only an approved config counts (see Get-AgentConfig).
+
 .PARAMETER FileScan
     With -Install: whether the agent looks for programs that are not installed (portable ones: an
     executable in a folder with no entry in Programs and Features) and reports them with their
@@ -103,6 +107,9 @@ param (
     $PortScan,
     [ValidateSet('off', 'on')]
     [string]
+    $DockerActions,
+    [ValidateSet('off', 'on')]
+    [string]
     $FileScan
 )
 
@@ -147,8 +154,8 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.46.0'
-$AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts')
+$AgentVersion = '1.47.0'
+$AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
     windows = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
@@ -3888,14 +3895,123 @@ function ConvertTo-Hashtable {
     return $Object
 }
 
-function Get-AgentConfig {
-    # Local settings the server cannot change: the pinned server key, the device id and whether
-    # remediation scripts may run.
-    $path = Join-Path $AgentDir 'config.json'
-    $config = @{}
-    if (Test-Path -Path $path) {
-        $config = ConvertTo-Hashtable -Object (Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json)
+# The settings of config.json that the server cannot change and that only an approved config may set. Without an
+# approval (state unsigned) they fall back to their defaults.
+$script:ConfigToggleKeys = @('scripts_enabled', 'network_discovery', 'security_logs', 'file_scan', 'port_scan', 'wake_relay', 'ping_only', 'docker_actions')
+$script:ConfigState = 'legacy'
+$script:ConfigHash = ''
+
+function ConvertTo-CanonicalJson {
+    # The JSON of a value with its keys sorted at every level: the same settings always give the same text, which is
+    # what the hash and the signature cover (ConvertTo-Json keeps no key order).
+    param ($Value)
+
+    if ($Value -is [System.Collections.IDictionary]) {
+        $pairs = @(foreach ($key in @($Value.Keys | Sort-Object)) {
+                (ConvertTo-Json -InputObject "$key" -Compress) + ':' + (ConvertTo-CanonicalJson -Value $Value[$key])
+            })
+        return '{' + ($pairs -join ',') + '}'
     }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        $items = @(foreach ($item in @($Value)) { ConvertTo-CanonicalJson -Value $item })
+        return '[' + ($items -join ',') + ']'
+    }
+    return (ConvertTo-Json -InputObject $Value -Compress)
+}
+
+function Get-ConfigText {
+    # The canonical text of a config without its signature: what the hash and the signature are made of.
+    param (
+        [Parameter(Mandatory = $true)]
+        [hashtable]
+        $Config
+    )
+
+    $unsigned = @{}
+    foreach ($key in $Config.Keys) {
+        if ($key -ne 'signature') { $unsigned[$key] = $Config[$key] }
+    }
+    return ConvertTo-CanonicalJson -Value $unsigned
+}
+
+function Get-ConfigHash {
+    # SHA-256 (hex) of the config without its signature. The portal shows it and the approval (signConfig) names it.
+    param (
+        [Parameter(Mandatory = $true)]
+        [hashtable]
+        $Config
+    )
+
+    $hasher = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return ([System.BitConverter]::ToString($hasher.ComputeHash([System.Text.Encoding]::UTF8.GetBytes((Get-ConfigText -Config $Config))))).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $hasher.Dispose()
+    }
+}
+
+function Get-ConfigSignature {
+    # Base64 HMAC-SHA256 of the config text with the config.key.
+    param (
+        [Parameter(Mandatory = $true)]
+        [hashtable]
+        $Config,
+        [Parameter(Mandatory = $true)]
+        [byte[]]
+        $Key
+    )
+
+    $hmac = [System.Security.Cryptography.HMACSHA256]::new($Key)
+    try {
+        return [Convert]::ToBase64String($hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes((Get-ConfigText -Config $Config))))
+    }
+    finally {
+        $hmac.Dispose()
+    }
+}
+
+function Get-ConfigKey {
+    # The key that signs config.json (config.key): 32 random bytes, protected like the other secrets of the agent. Null
+    # until the first approval or enrolment creates it.
+    $path = Join-Path $AgentDir 'config.key'
+    if (-not (Test-Path -LiteralPath $path)) {
+        return $null
+    }
+    return [Convert]::FromBase64String((Get-Content -LiteralPath $path -Raw).Trim())
+}
+
+function Read-AgentConfigFile {
+    # config.json as it is in the file (with its signature, without any default): what an approval signs.
+    $path = Join-Path $AgentDir 'config.json'
+    if (-not (Test-Path -Path $path)) {
+        return @{}
+    }
+    return ConvertTo-Hashtable -Object (Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json)
+}
+
+function Get-AgentConfig {
+    # Local settings the server cannot change: the pinned server key, the device id and the toggles of config.json.
+    # The state of the file (script:ConfigState) decides which values count:
+    #   legacy   no config.key and no signature (an agent before 1.47.0, or a device not enrolled yet): the values are used;
+    #   signed   config.key signs the file: the values are used;
+    #   unsigned the file changed since its last approval (or its signature is wrong): the toggles are the defaults and the
+    #            pinned server key is not trusted (Initialize-ServerKey pins it again).
+    $config = Read-AgentConfigFile
+    $key = Get-ConfigKey
+    $signature = "$($config['signature'])"
+    $script:ConfigHash = Get-ConfigHash -Config $config
+    if (-not $key -and -not $signature) {
+        $script:ConfigState = 'legacy'
+    }
+    elseif ($key -and $signature -and $signature -ceq (Get-ConfigSignature -Config $config -Key $key)) {
+        $script:ConfigState = 'signed'
+    }
+    else {
+        $script:ConfigState = 'unsigned'
+        foreach ($toggle in $script:ConfigToggleKeys) { $config.Remove($toggle) }
+    }
+    $config.Remove('signature')
     if ($null -eq $config['scripts_enabled']) {
         $config['scripts_enabled'] = $true
     }
@@ -3903,6 +4019,8 @@ function Get-AgentConfig {
 }
 
 function Save-AgentConfig {
+    # Writes config.json WITHOUT a signature: a change waits for the approval in the portal (signConfig), except the
+    # enrolment of a new device, which Sign-AgentConfig signs right away.
     param (
         [Parameter(Mandatory = $true)]
         [hashtable]
@@ -3910,7 +4028,35 @@ function Save-AgentConfig {
     )
 
     $path = Join-Path $AgentDir 'config.json'
-    Write-AgentFile -Path $path -Text ($Config | ConvertTo-Json -Depth 4) -Protect
+    $unsigned = @{}
+    foreach ($key in $Config.Keys) {
+        if ($key -ne 'signature') { $unsigned[$key] = $Config[$key] }
+    }
+    Write-AgentFile -Path $path -Text ($unsigned | ConvertTo-Json -Depth 4) -Protect
+}
+
+function Sign-AgentConfig {
+    # Signs the config of the file with config.key (created on the first signing). Only for the enrolment of a new device
+    # and for a signConfig the server approved: the values are then the ones the portal showed.
+    param (
+        [Parameter(Mandatory = $true)]
+        [hashtable]
+        $Config
+    )
+
+    $key = Get-ConfigKey
+    if (-not $key) {
+        $key = New-Object byte[] 32
+        [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($key)
+        Write-AgentFile -Path (Join-Path $AgentDir 'config.key') -Text ([Convert]::ToBase64String($key)) -Protect -NoNewline
+    }
+    $signed = @{}
+    foreach ($entry in $Config.Keys) {
+        if ($entry -ne 'signature') { $signed[$entry] = $Config[$entry] }
+    }
+    $signed['signature'] = Get-ConfigSignature -Config $signed -Key $key
+    Write-AgentFile -Path (Join-Path $AgentDir 'config.json') -Text ($signed | ConvertTo-Json -Depth 4) -Protect
+    $script:ConfigState = 'signed'
 }
 
 function Set-ServerKey {
@@ -3942,7 +4088,8 @@ function Initialize-ServerKey {
         $config.Remove('server_key')
     }
 
-    $key = $config['server_key']
+    # An unapproved config (state unsigned) is not trusted to pin the key: the embedded or announced one is pinned again.
+    $key = if ($script:ConfigState -ne 'unsigned') { $config['server_key'] } else { $null }
     if (-not $key) {
         $key = $embedded
         if (-not $key) {
@@ -4700,6 +4847,8 @@ function Register-MDMDevice {
     $config['device_id'] = [int]$response.device_id
     $config['key_registered'] = $true
     Save-AgentConfig -Config $config
+    # The enrolment is the admin's approval of the first configuration (the enrolment code proves the admin is there).
+    Sign-AgentConfig -Config (Read-AgentConfigFile)
     $script:DeviceId = $config['device_id']
     $script:KeyRegistered = $true
 
@@ -4839,6 +4988,8 @@ function Get-AgentToken {
     if ($config.ContainsKey('enrolment_code')) {
         $config.Remove('enrolment_code')
         Save-AgentConfig -Config $config
+        # Removing the code keeps the signature of the enrolment (signed by Register-MDMDevice); an unsigned config stays so.
+        if ($script:ConfigState -eq 'signed') { Sign-AgentConfig -Config (Read-AgentConfigFile) }
     }
     Write-AgentLog "Device enrolled (device $($script:DeviceId))"
     return $token
@@ -5653,6 +5804,10 @@ function Get-Report {
             port_scan         = $portScan
             security_logs     = (Get-SecurityLogsLevel -Config $config)
             file_scan         = (Get-FileScanLevel -Config $config)
+            docker_actions    = (Get-DockerActionsLevel -Config $config)
+            # The approval of config.json (agents 1.47.0+): legacy, signed or unsigned, and the hash the portal approves.
+            config_state      = $script:ConfigState
+            config_hash       = (Get-ConfigHash -Config (Read-AgentConfigFile))
         }) -Force
     try { Add-PublicAddresses -Networks $data.machine.Networks } catch { Write-AgentLog "Public addresses failed: $($_.Exception.Message)" }
     if ($discovery -ne 'off') {
@@ -6491,6 +6646,83 @@ function Get-PingOnlyLevel {
     param ($Config = (Get-AgentConfig))
 
     return $(if ("$($Config['ping_only'])" -eq 'off') { 'off' } else { 'on' })
+}
+
+function Get-DockerActionsLevel {
+    # docker_actions in config.json: on lets the portal pull a newer image of a container of this device
+    # (pullContainerImage). Off (the default) refuses it. Only a config the portal approved (or a legacy one) counts.
+    param ($Config = (Get-AgentConfig))
+
+    if (@('legacy', 'signed') -notcontains $script:ConfigState) { return 'off' }
+    return $(if ("$($Config['docker_actions'])" -eq 'on') { 'on' } else { 'off' })
+}
+
+function Test-DockerImageOnHost {
+    # True when the image is the one of a container of this device (docker ps, any state). The reference is checked
+    # again here, the portal sends only what it reads from the containers.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Image
+    )
+
+    # The same pattern as DeviceCommand::IMAGE_PATTERN (no digests).
+    if ($Image -notmatch '^[a-z0-9][a-z0-9._/:-]{0,254}$') { return $false }
+    if (-not (Get-Command -Name docker -CommandType Application -ErrorAction SilentlyContinue)) { return $false }
+    return @(docker ps --all --format '{{.Image}}' 2>$null | ForEach-Object { "$_".Trim() }) -contains $Image
+}
+
+function Invoke-DockerPull {
+    # Runs in a job (Start-DockerPull): docker pull of one image. Throws with docker's last line when it fails.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Image
+    )
+
+    $output = @(docker pull $Image 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw "docker pull $Image failed: $(($output | Select-Object -Last 1))"
+    }
+    return ($output | Select-Object -Last 1)
+}
+
+function Start-DockerPull {
+    # One pull at a time; the result is sent by Sync-DockerPull when the job is done.
+    param (
+        [Parameter(Mandatory = $true)]
+        $CommandId,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Image
+    )
+
+    $script:DockerPull = @{ Id = $CommandId; Image = $Image }
+    $script:DockerPullJob = Start-AgentJob -Name 'docker' -Functions 'Invoke-DockerPull' -ArgumentList $Image -ScriptBlock {
+        param ($Image)
+        Invoke-DockerPull -Image $Image
+    }
+}
+
+function Sync-DockerPull {
+    # Reports the end of the pull (succeeded or failed) to the command; a new report then shows the new image state.
+    if (-not $script:DockerPullJob -or $script:DockerPullJob.State -eq 'Running') { return }
+
+    $pull = $script:DockerPull
+    $state = $script:DockerPullJob.State
+    $reason = $script:DockerPullJob.ChildJobs[0].JobStateInfo.Reason
+    Receive-Job -Job $script:DockerPullJob -ErrorAction SilentlyContinue | Out-Null
+    Remove-Job -Job $script:DockerPullJob -Force
+    $script:DockerPullJob = $null
+    $script:DockerPull = $null
+    if ($state -eq 'Completed') {
+        Write-AgentLog "Pulled $($pull.Image)"
+        [void](Send-CommandStatus -Id $pull.Id -Status succeeded -Message "Pulled $($pull.Image), recreate the container to run it")
+    }
+    else {
+        Write-AgentLog "Pull of $($pull.Image) failed: $reason"
+        [void](Send-CommandStatus -Id $pull.Id -Status failed -Message "Pull failed: $reason")
+    }
 }
 
 function Test-UnicastMac {
@@ -7931,6 +8163,48 @@ function Invoke-DeviceCommand {
                 [void](Send-CommandStatus -Id $Id -Status failed -Message "Wake-on-LAN failed: $($_.Exception.Message)")
             }
         }
+        'signConfig' {
+            # The portal's approval of the config as it is in the file: the server signs the device, the hash the device
+            # reported, the time and a nonce. Valid for a day; a change since the hash was reported does not match.
+            $approved = $false
+            try {
+                $issued = [int64]$Params.issued_at
+                $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $issued
+                $message = "$script:DeviceId`n$($Params.hash)`n$issued`n$($Params.nonce)"
+                $approved = (Get-ConfigHash -Config (Read-AgentConfigFile)) -ceq "$($Params.hash)" -and $age -ge -300 -and $age -le 86400 -and
+                    (Test-ServerSignature -Context 'MDM1-CONFIG' -Message $message -Signature "$($Params.signature)")
+            }
+            catch {
+                Write-AgentLog "Approval refused: $($_.Exception.Message)" -ErrorRecord $_
+            }
+            if (-not $approved) {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message 'The approval does not match the configuration of this device')
+                return
+            }
+            Sign-AgentConfig -Config (Read-AgentConfigFile)
+            Write-AgentLog 'Configuration approved in the portal and signed'
+            $script:ReportSoon = $true
+            [void](Send-CommandStatus -Id $Id -Status succeeded -Message 'Configuration signed')
+        }
+        'pullContainerImage' {
+            # Only when the approved config allows it (docker_actions on), one pull at a time, only the image of a container
+            # of this device. The owner recreates the container afterwards.
+            if ((Get-DockerActionsLevel) -ne 'on') {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message 'Docker actions are off on this device (docker_actions in the approved config)')
+                return
+            }
+            if ($script:DockerPullJob) {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message "Already pulling $($script:DockerPull.Image)")
+                return
+            }
+            $image = "$($Params.image)"
+            if (-not (Test-DockerImageOnHost -Image $image)) {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message "Refused by the agent: $image is not the image of a container on this device")
+                return
+            }
+            Start-DockerPull -CommandId $Id -Image $image
+            [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message "Pulling $image")
+        }
         'pingNow' {
             # Sync of a ping-only device: pinged now. Only an address the server gave this agent
             # for it (Set-PingTargets), the parameters carry just its id.
@@ -8688,6 +8962,7 @@ function Start-Agent {
                 $lastReport = [DateTime]::MinValue
             }
             Sync-PortScan
+            Sync-DockerPull
             Sync-UpdateProgress
             if (Complete-UpdateJob) {
                 # Show what is left right away instead of the pre-update list for 6 hours.
@@ -8926,6 +9201,10 @@ if ($Install) {
         $config['port_scan'] = $PortScan
         Save-AgentConfig -Config $config
     }
+    if ($DockerActions) {
+        $config['docker_actions'] = $DockerActions
+        Save-AgentConfig -Config $config
+    }
     Save-AgentSettings -Config $config
     Write-Host "Server key: $($config['server_key'].fingerprint)" -ForegroundColor Yellow
     Write-Host "Remediation scripts: $(if ($config['scripts_enabled']) { 'enabled' } else { 'disabled' }) (config.json)" -ForegroundColor Yellow
@@ -8933,6 +9212,7 @@ if ($Install) {
     Write-Host "Port scanning: $(Get-PortScan -Config $config) (config.json)" -ForegroundColor Yellow
     Write-Host "Security logs: $(Get-SecurityLogsLevel -Config $config) (config.json)" -ForegroundColor Yellow
     Write-Host "File scan: $(Get-FileScanLevel -Config $config) (config.json)" -ForegroundColor Yellow
+    Write-Host "Docker actions: $(Get-DockerActionsLevel -Config $config) (config.json; a later change waits for the approval in the portal)" -ForegroundColor Yellow
 
     if ($OnLinux) {
         # The service runs as root like this installer: enrol right away.

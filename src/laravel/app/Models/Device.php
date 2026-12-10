@@ -84,6 +84,11 @@ class Device extends Model
 
     public const FILE_SCAN_LINUX_VERSION = '1.35.0';
 
+    /** The approval of config.json (signConfig) and the Docker actions (pullContainerImage) need this agent. */
+    public const CONFIG_APPROVAL_VERSION = '1.47.0';
+
+    public const DOCKER_ACTIONS_VERSION = '1.47.0';
+
     /** At most this many ping-only devices per agent. */
     public const MAX_PING_TARGETS = 32;
 
@@ -440,6 +445,9 @@ class Device extends Model
             return null;
         }
         $params = DeviceCommand::sanitizeParams($command, $params);
+        if ($command === 'signConfig') {
+            $params = $this->approveConfig($params);
+        }
         $target = DeviceCommand::targetOf($command, $params);
         DeviceCommand::expireStale($this->id);
 
@@ -490,6 +498,16 @@ class Device extends Model
             ]),
             $command === 'scanNetwork' && ! NetworkNeighbour::enabled() => __('Network discovery is turned off in the portal'),
             $command === 'scanPorts' && version_compare((string) $this->agent_version, self::PORT_SCAN_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::PORT_SCAN_VERSION]),
+            $command === 'signConfig' && version_compare((string) $this->agent_version, self::CONFIG_APPROVAL_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::CONFIG_APPROVAL_VERSION]),
+            // The hash the agent reported: the approval is for the settings the portal showed, not for ones changed since.
+            $command === 'signConfig' && $this->configHash === null => __('The agent has not reported its settings yet'),
+            $command === 'signConfig' && $this->configHash !== ($params['hash'] ?? null) => __('The settings changed since they were reported, approve the current ones'),
+            $command === 'pullContainerImage' && version_compare((string) $this->agent_version, self::DOCKER_ACTIONS_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::DOCKER_ACTIONS_VERSION]),
+            // As of its last report: a change in config.json needs the approval first.
+            $command === 'pullContainerImage' && ! $this->dockerActionsOn => __('Docker actions are off on this device (docker_actions in its approved config, as of its last report :time)', [
+                'time' => $this->updated_at?->diffForHumans() ?? '-',
+            ]),
+            $command === 'pullContainerImage' && ! collect($this->containerUpdates())->contains('Image', $params['image'] ?? null) => __('No newer image is reported for this container'),
             // As of its last report: a change in config.json shows with the next one.
             $command === 'scanPorts' && $this->portScan !== 'on' => __('port_scan is ":level" in its config.json (as of its last report :time), port scans need "on"', [
                 'level' => $this->portScan ?? 'off', 'time' => $this->updated_at?->diffForHumans() ?? '-',
@@ -683,6 +701,8 @@ class Device extends Model
             $feature('security_logs', __('Security logs'), __('Sends sign-in and system log records, so the sign-in checks (password guessing, new administrators) work.'), 'security_logs', $this->securityLogs, null, $has(self::SECURITY_VERSION) ? null : self::SECURITY_VERSION),
             $feature('file_scan', __('File scan'), __('Looks for programs that are not installed (portable ones) on the drives and reports them with their versions in the software.'), 'file_scan', $this->fileScan,
                 $this->fileScan ? null : __('off'), $has($this->platform === 'linux' ? self::FILE_SCAN_LINUX_VERSION : self::FILE_SCAN_VERSION) ? null : ($this->platform === 'linux' ? self::FILE_SCAN_LINUX_VERSION : self::FILE_SCAN_VERSION)),
+            $feature('docker_actions', __('Docker actions'), __('Pulls a newer image of a container when the portal asks; the owner then recreates the container.'), 'docker_actions', $this->dockerActionsOn,
+                $this->dockerActionsOn ? __('pull on request') : __('off'), $has(self::DOCKER_ACTIONS_VERSION) ? null : self::DOCKER_ACTIONS_VERSION),
             $feature('disk_health', __('Disk health'), __('S.M.A.R.T. values of the disks, every hour.'), null, $disk !== null && $this->virtualization === null,
                 match (true) {
                     $this->virtualization !== null => __('not on virtual machines'),
@@ -1286,6 +1306,50 @@ class Device extends Model
     public function containerUpdates(): array
     {
         return collect($this->docker['containers'] ?? [])->where('ImageUpdate', true)->values()->all();
+    }
+
+    /**
+     * The state of config.json as the agent reported it (agents 1.47.0+): legacy (never approved), signed (approved, unchanged)
+     * or unsigned (changed since its approval). Null for agents that do not report it.
+     */
+    public function getConfigStateAttribute(): ?string
+    {
+        $state = $this->data->machine->Features->config_state ?? null;
+
+        return in_array($state, ['legacy', 'signed', 'unsigned'], true) ? $state : null;
+    }
+
+    /** The SHA-256 of the settings the agent reported: the approval (signConfig) names it. */
+    public function getConfigHashAttribute(): ?string
+    {
+        $hash = $this->data->machine->Features->config_hash ?? null;
+
+        return is_string($hash) && preg_match('/^[0-9a-f]{64}$/', $hash) ? $hash : null;
+    }
+
+    /**
+     * Whether the portal may pull the images of this device: docker_actions "on" in a config that is trusted (legacy or signed).
+     * Off as of the last report otherwise.
+     */
+    public function getDockerActionsOnAttribute(): bool
+    {
+        return ($this->data->machine->Features->docker_actions ?? null) === 'on' && in_array($this->configState, ['legacy', 'signed'], true);
+    }
+
+    /**
+     * The server's approval of the settings the agent reported (signConfig): the device, the hash, the time and a nonce, signed with
+     * the server key the agent pins. The agent refuses it when the settings changed since the hash, or when it is older than a day.
+     *
+     * @param  array{hash: string}  $params
+     * @return array<string, mixed>
+     */
+    private function approveConfig(array $params): array
+    {
+        $issued = now()->timestamp;
+        $nonce = bin2hex(random_bytes(8));
+        $message = $this->id."\n".$params['hash']."\n".$issued."\n".$nonce;
+
+        return $params + ['issued_at' => $issued, 'nonce' => $nonce, 'signature' => \App\Support\Signing::sign('MDM1-CONFIG', $message)];
     }
 
     /**
