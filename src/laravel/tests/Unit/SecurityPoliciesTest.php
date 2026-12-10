@@ -223,6 +223,12 @@ class SecurityPoliciesTest extends TestCase
         $this->assertNotEmpty(SecurityScanner::matches($this->rule('software.no-update-source-service'), [$service]));
         $this->assertSame([], SecurityScanner::matches($this->rule('software.no-update-source-service'), [$quiet]));
         $this->assertSame([], SecurityScanner::matches($this->rule('software.no-update-source'), [['Name' => 'teamviewer'] + $quiet]), 'remote access tools have their own rules');
+        // Its installed build left the index because apt offers a newer one (qemu-guest-agent 3.3 -> 3.4, apt reports dpkg/status): there is a repository.
+        $offered = ['Origin' => 'dpkg/status', 'Candidate' => '1.1', 'UpdateAvailable' => true];
+        $this->assertSame([], SecurityScanner::matches($this->rule('software.no-update-source'), [$quiet + $offered]));
+        $this->assertSame([], SecurityScanner::matches($this->rule('software.no-update-source-service'), [$service + $offered]));
+        $this->assertNotEmpty(SecurityScanner::matches($this->rule('software.no-update-source'), [$quiet + ['UpdateAvailable' => false]]));
+        $this->assertNotEmpty(SecurityScanner::matches($this->rule('software.no-update-source'), [$quiet + ['UpdateAvailable' => null]]), 'an agent that does not send UpdateAvailable');
         $this->assertSame('low', $this->rule('software.no-update-source')['severity']);
 
         // One finding for all of them: a Docker repository that an upgrade switched off leaves a dozen packages at once.
