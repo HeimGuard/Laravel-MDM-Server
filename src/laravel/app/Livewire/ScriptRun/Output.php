@@ -9,7 +9,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Component;
 use RuntimeException;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /** The output (and error) of one script run, in a modal from the runs tables; a failed one can be fixed with AI. */
 #[AllowInModal]

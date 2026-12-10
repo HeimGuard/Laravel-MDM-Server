@@ -7,7 +7,7 @@ use App\Services\SwitchService;
 use App\Support\Audit;
 use App\Support\LiveUpdates;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /**
  * The web login of a TP-Link Easy Smart switch (no SNMP; from the device menu, next to the Ping settings): offered only for a ping-only device

@@ -53,7 +53,8 @@ class BackupController extends BaseController
     public function download($file_name = null)
     {
         if (! empty($file_name)) {
-            $path = storage_path('backups/'.$file_name);
+            // basename() keeps the path inside the backups directory (v3 prefab).
+            $path = storage_path('backups/'.basename($file_name));
             if (! File::exists($path)) {
                 abort(404);
             }

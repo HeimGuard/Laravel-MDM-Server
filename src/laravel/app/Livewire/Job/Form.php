@@ -12,7 +12,7 @@ use Livewire\Attributes\Computed;
 use ReflectionClass;
 use SteelAnts\LaravelBoilerplate\Helpers\JobHelper;
 use SteelAnts\LivewireForm\Livewire\FormComponent;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 #[AllowInModal(ability: 'is-system-admin')]
 class Form extends FormComponent

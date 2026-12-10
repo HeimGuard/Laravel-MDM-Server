@@ -6,6 +6,7 @@ use App\Models\ScriptRun;
 use App\Support\LiveUpdates;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
 use SteelAnts\DataTable\Livewire\DataTableComponent;
 use SteelAnts\DataTable\Traits\UseDatabaseEloquent;
 
@@ -23,6 +24,7 @@ class DataTable extends DataTableComponent
 
     public bool $filterable = true;
 
+    #[Locked]
     public array $sortableColumns = ['script_id', 'status', 'version', 'issued_at', 'finished_at'];
 
     public string $sortBy = 'issued_at';

@@ -5,6 +5,7 @@ namespace App\Livewire\Script;
 use App\Models\Script;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
 use SteelAnts\DataTable\Livewire\DataTableComponent;
 use SteelAnts\DataTable\Traits\UseDatabaseEloquent;
 
@@ -19,8 +20,10 @@ class DataTable extends DataTableComponent
 
     public bool $searchable = true;
 
+    #[Locked]
     public array $searchableColumns = ['name', 'description'];
 
+    #[Locked]
     public array $sortableColumns = ['name', 'platform', 'version', 'updated_at'];
 
     /** Newest on top. */

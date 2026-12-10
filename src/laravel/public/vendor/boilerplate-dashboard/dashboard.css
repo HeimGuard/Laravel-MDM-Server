@@ -1,0 +1,6 @@
+/* Own 12-column grid, so the dashboard does not depend on Bootstrap's opt-in $enable-cssgrid. */
+.dash-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 1.5rem; }
+.dash-grid > * { grid-column: span 12; min-width: 0; }
+@media (min-width: 992px) {
+    .dash-grid > * { grid-column: span var(--w, 12); }
+}

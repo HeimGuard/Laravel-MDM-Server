@@ -6,7 +6,7 @@ use App\Models\Device;
 use App\Models\Script;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /** Picks the devices a script runs on; opened again, the devices of the last run are preselected. */
 #[AllowInModal(ability: 'is-system-admin')]

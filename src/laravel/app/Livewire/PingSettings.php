@@ -7,7 +7,7 @@ use App\Support\Audit;
 use App\Support\LiveUpdates;
 use App\Support\PingUsage;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /** The address, prefix and MAC of a ping-only device (from the device menu). */
 #[AllowInModal]

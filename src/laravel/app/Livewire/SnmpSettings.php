@@ -7,7 +7,7 @@ use App\Services\SwitchService;
 use App\Support\Audit;
 use App\Support\LiveUpdates;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /**
  * SNMP of a ping-only device (from the device menu, next to the Ping settings): only the community (version 1 or 2c); the agent of its network

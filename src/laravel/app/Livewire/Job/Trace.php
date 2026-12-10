@@ -4,7 +4,7 @@ namespace App\Livewire\Job;
 
 use Livewire\Component;
 use App\Services\JobsService;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 #[AllowInModal(ability: 'is-system-admin')]
 class Trace extends Component

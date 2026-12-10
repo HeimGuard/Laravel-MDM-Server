@@ -3,6 +3,11 @@
         <x-boilerplate::breadcrumb class="hide-mobile mb-2" :items="[route('system.setting.index') => __('System'), '' => __('Api')]" />
         <div class="page-header">
             <h1 class="hide-mobile">{{ __('Api') }}</h1>
+            <div class="d-flex gap-2">
+                <a class="btn btn-outline-secondary" href="{{ route('system.api.export', 'openapi') }}"><i class="fa-solid fa-download me-1"></i>OpenAPI</a>
+                <a class="btn btn-outline-secondary" href="{{ route('system.api.export', 'insomnia') }}"><i class="fa-solid fa-download me-1"></i>Insomnia</a>
+                <a class="btn btn-outline-secondary" href="{{ route('system.api.export', 'restfox') }}"><i class="fa-solid fa-download me-1"></i>Restfox</a>
+            </div>
         </div>
         <div>
             @foreach ($routes as $id => $route)

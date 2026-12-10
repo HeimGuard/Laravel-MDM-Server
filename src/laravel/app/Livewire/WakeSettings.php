@@ -6,7 +6,7 @@ use App\Models\Device;
 use App\Support\Audit;
 use App\Support\LiveUpdates;
 use Livewire\Component;
-use SteelAnts\Modal\Livewire\Attributes\AllowInModal;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
 
 /**
  * Wake-on-LAN of a device with the agent (from the device menu): the MAC address and the IPv4
