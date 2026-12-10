@@ -699,11 +699,11 @@
     {
         "key": "software.no-update-source",
         "name": "Package without a source of updates",
-        "description": "The package is not from any active repository (it was installed from a .deb file, or its repository is gone), so apt never updates it.",
+        "description": "The package is not from any active repository (it was installed from a .deb file, or its repository is gone), so apt never updates it. A package for which apt offers a newer build (UpdateAvailable) has a repository: the installed build only left its index, so it is not listed.",
         "severity": "low",
         "platform": "linux",
         "source": "software",
-        "when": {"all": [{"field": "Source", "op": "eq", "value": "dpkg"}, {"field": "NoUpdateSource", "op": "true"}, {"field": "Name", "op": "not_matches", "value": "\\b(anydesk|teamviewer|rustdesk|ultraviewer|supremo|splashtop|ammyy|radmin|dwservice|dwagent|screenconnect|connectwise control|logmein|remotepc|aeroadmin|getscreen|zoho assist|atera)\\b"}, {"not": {"all": [{"field": "Running", "op": "true"}, {"field": "Listening", "op": "true"}, {"field": "RunUser", "op": "eq", "value": "root"}]}}]},
+        "when": {"all": [{"field": "Source", "op": "eq", "value": "dpkg"}, {"field": "NoUpdateSource", "op": "true"}, {"not": {"field": "UpdateAvailable", "op": "true"}}, {"field": "Name", "op": "not_matches", "value": "\\b(anydesk|teamviewer|rustdesk|ultraviewer|supremo|splashtop|ammyy|radmin|dwservice|dwagent|screenconnect|connectwise control|logmein|remotepc|aeroadmin|getscreen|zoho assist|atera)\\b"}, {"not": {"all": [{"field": "Running", "op": "true"}, {"field": "Listening", "op": "true"}, {"field": "RunUser", "op": "eq", "value": "root"}]}}]},
         "threshold": 1,
         "message": "Packages without a source of updates ({count}): {items}",
         "remediation": "Add the repository of the vendor (so that apt updates it), install a current version by hand, or uninstall it. After an upgrade to a new release of the distribution the repositories of vendors (Docker, Microsoft, Zabbix) are switched off: look in /etc/apt/sources.list.d (*.distUpgrade, *.save), point them at the new release and run sudo apt update."
@@ -711,11 +711,11 @@
     {
         "key": "software.no-update-source-service",
         "name": "Network service without a source of updates",
-        "description": "A service that listens on the network, runs as root and is not from any active repository: nothing updates it.",
+        "description": "A service that listens on the network, runs as root and is not from any active repository: nothing updates it (not one for which apt offers a newer build).",
         "severity": "medium",
         "platform": "linux",
         "source": "software",
-        "when": {"all": [{"field": "Source", "op": "eq", "value": "dpkg"}, {"field": "NoUpdateSource", "op": "true"}, {"field": "Name", "op": "not_matches", "value": "\\b(anydesk|teamviewer|rustdesk|ultraviewer|supremo|splashtop|ammyy|radmin|dwservice|dwagent|screenconnect|connectwise control|logmein|remotepc|aeroadmin|getscreen|zoho assist|atera)\\b"}, {"field": "Running", "op": "true"}, {"field": "Listening", "op": "true"}, {"field": "RunUser", "op": "eq", "value": "root"}]},
+        "when": {"all": [{"field": "Source", "op": "eq", "value": "dpkg"}, {"field": "NoUpdateSource", "op": "true"}, {"not": {"field": "UpdateAvailable", "op": "true"}}, {"field": "Name", "op": "not_matches", "value": "\\b(anydesk|teamviewer|rustdesk|ultraviewer|supremo|splashtop|ammyy|radmin|dwservice|dwagent|screenconnect|connectwise control|logmein|remotepc|aeroadmin|getscreen|zoho assist|atera)\\b"}, {"field": "Running", "op": "true"}, {"field": "Listening", "op": "true"}, {"field": "RunUser", "op": "eq", "value": "root"}]},
         "message": "{Name} {Version} runs as root, listens on the network and has no source of updates",
         "remediation": "Add the repository of the vendor (so that apt updates it), install a current version by hand, or stop and uninstall it."
     },
