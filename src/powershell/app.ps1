@@ -147,7 +147,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.46.2'
+$AgentVersion = '1.46.3'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -2444,6 +2444,8 @@ function Get-SecurityWebLogs {
         [datetime]$Since,
         $Cursor,
         [int]$MaxRecords = 20000,
+        # About this many bytes of messages per collection (the server takes 16 MB unpacked per request).
+        [int]$LogBytes = 3MB,
         [string[]]$Directories = @('/var/log/nginx', '/var/log/apache2', '/var/log/httpd', '/var/log/lighttpd', '/var/log/caddy', '/var/log/traefik')
     )
 
@@ -2459,6 +2461,8 @@ function Get-SecurityWebLogs {
     $files = @(Get-ChildItem -Path $directories -Filter '*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 12)
     $rows = New-Object System.Collections.Generic.List[object]
     $moved = New-Object System.Collections.Generic.List[string]
+    [int64]$bytes = 0
+    $cut = $false
     foreach ($file in $files) {
         if ($Want.All) { if ($file.Name -match 'error') { continue } }
         elseif (@($Want.Ids) -notcontains $file.Name) { continue }
@@ -2473,15 +2477,21 @@ function Get-SecurityWebLogs {
             $known = $positions[$key]
             if ($known -and $known.Mark -eq $mark -and $known.Offset -le $stream.Length) { $offset = $known.Offset }
             elseif (-not $known) { $offset = [Math]::Max(0, $stream.Length - 4MB) }
-            if ($rows.Count -ge $MaxRecords) { if ($known) { $moved.Add("${key}:$($known.Offset):$($known.Mark)") }; continue }
+            if ($cut) { if ($known) { $moved.Add("${key}:$($known.Offset):$($known.Mark)") }; continue }
             [void]$stream.Seek($offset, 'Begin')
             $buffer = New-Object byte[] ([int][Math]::Min(4MB, $stream.Length - $offset))
             $read = $stream.Read($buffer, 0, $buffer.Length)
             # Only whole lines: the rest is read next time.
             $end = [Array]::LastIndexOf($buffer, [byte]10, [Math]::Max(0, $read - 1))
             $consumed = if ($end -ge 0 -and $read -gt 0) { $end + 1 } else { 0 }
-            foreach ($line in ([System.Text.Encoding]::UTF8.GetString($buffer, 0, $consumed) -split "`n")) {
-                if (-not $line.Trim() -or $rows.Count -ge $MaxRecords) { continue }
+            # The position is the byte where the next collection starts: the lines the budget did not reach are read then.
+            $lines = ([System.Text.Encoding]::UTF8.GetString($buffer, 0, $consumed)) -split "`n"
+            [int64]$position = $offset
+            for ($index = 0; $index -lt $lines.Count - 1; $index++) {
+                $line = $lines[$index]
+                if ($bytes -ge $LogBytes -or $rows.Count -ge $MaxRecords) { $cut = $true; break }
+                $position += [System.Text.Encoding]::UTF8.GetByteCount($line) + 1
+                if (-not $line.Trim()) { continue }
                 # The access log has its time in "[04/Nov/2026:10:23:40 +0000]", the error log in "2026/11/04 10:23:40".
                 $time = $null
                 $parsed = [DateTimeOffset]::MinValue
@@ -2494,9 +2504,11 @@ function Get-SecurityWebLogs {
                 }
                 if (-not $time) { $time = [datetime]::UtcNow }
                 if ($time -lt $Since.ToUniversalTime()) { continue }
-                $rows.Add([object[]]@($time.ToString('o'), $file.Name, (ConvertTo-SecurityText $line.TrimEnd("`r") 2000)))
+                $text = ConvertTo-SecurityText $line.TrimEnd("`r") 2000
+                $rows.Add([object[]]@($time.ToString('o'), $file.Name, $text))
+                $bytes += 100 + $text.Length
             }
-            $moved.Add("${key}:$($offset + $consumed):$mark")
+            $moved.Add("${key}:${position}:$mark")
         }
         finally { $stream.Dispose() }
     }
@@ -2519,7 +2531,9 @@ function Get-SecurityDockerLogs {
         $Want,
         [datetime]$Since,
         $Cursor,
-        [int]$MaxRecords = 20000
+        [int]$MaxRecords = 20000,
+        # About this many bytes of messages per collection (the server takes 16 MB unpacked per request).
+        [int]$LogBytes = 3MB
     )
 
     $none = @{ logs = @(); cursors = @{} }
@@ -2535,8 +2549,10 @@ function Get-SecurityDockerLogs {
     if ($LASTEXITCODE -ne 0) { return $none }
 
     $rows = New-Object System.Collections.Generic.List[object]
+    [int64]$bytes = 0
+    $cut = $false
     foreach ($line in $containers) {
-        if ($rows.Count -ge $MaxRecords) { break }
+        if ($cut) { break }
         $parts = "$line" -split '\|', 3
         if ($parts.Count -ne 3) { continue }
         $id = $parts[0]
@@ -2547,7 +2563,7 @@ function Get-SecurityDockerLogs {
         # One second of margin on both sides, the exact window is cut below.
         $output = @(docker logs --timestamps --since ($from - 1) --until ($until + 1) $id 2>&1)
         foreach ($entry in $output) {
-            if ($rows.Count -ge $MaxRecords) { break }
+            if ($bytes -ge $LogBytes -or $rows.Count -ge $MaxRecords) { $cut = $true; break }
             # "2026-11-04T10:23:40.123456789Z the line" (the stderr of the container comes as an error record).
             if ("$entry" -notmatch '^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z (.*)$') { continue }
             $fraction = if ($Matches[2]) { $Matches[2].PadRight(8, '0').Substring(0, 8) } else { '' }
@@ -2558,6 +2574,7 @@ function Get-SecurityDockerLogs {
             $message = ConvertTo-SecurityText $Matches[3] 2000
             if (-not $message) { continue }
             $rows.Add([object[]]@($time.UtcDateTime.ToString('o'), $name, $image, $message))
+            $bytes += 100 + $message.Length
         }
     }
 
@@ -2565,7 +2582,7 @@ function Get-SecurityDockerLogs {
     if ($rows.Count -gt 0) { $logs = @(@{ source = 'docker.logs'; fields = @('Time', 'Container', 'Image', 'Message'); rows = $rows.ToArray() }) }
     # A window cut by the limit goes on from where its last line was, not from the end of it.
     $position = $until
-    if ($rows.Count -ge $MaxRecords) { $position = [Math]::Max($from, [int64]([DateTimeOffset]::Parse($rows[$rows.Count - 1][0]).ToUnixTimeSeconds())) }
+    if ($cut) { $position = [Math]::Max($from, [int64]([DateTimeOffset]::Parse($rows[$rows.Count - 1][0]).ToUnixTimeSeconds())) }
     return @{ logs = $logs; cursors = @{ 'docker.logs' = "$position" } }
 }
 
@@ -2598,8 +2615,8 @@ function Get-SecurityLogs {
     }
 
     if ($OnLinux) {
-        $docker = Get-SecurityDockerLogs -Want (& $wanted 'docker.logs') -Since $Since -Cursor $Cursors['docker.logs'] -MaxRecords $MaxRecords
-        $web = Get-SecurityWebLogs -Want (& $wanted 'web.log') -Since $Since -Cursor $Cursors['web.log'] -MaxRecords $MaxRecords
+        $docker = Get-SecurityDockerLogs -Want (& $wanted 'docker.logs') -Since $Since -Cursor $Cursors['docker.logs'] -MaxRecords $MaxRecords -LogBytes $LogBytes
+        $web = Get-SecurityWebLogs -Want (& $wanted 'web.log') -Since $Since -Cursor $Cursors['web.log'] -MaxRecords $MaxRecords -LogBytes $LogBytes
         $extra = @{ logs = @(@($docker.logs) + @($web.logs)); cursors = @{} + $docker.cursors + $web.cursors }
         $want = & $wanted 'linux.auth'
         if (-not $want.All -and $want.Ids.Count -eq 0) { return $extra }
@@ -4626,20 +4643,32 @@ function Invoke-MdmApi {
         # Compress a body over 1 KB (Content-Encoding: gzip). The signature covers the compressed
         # bytes, the server checks it before it inflates anything.
         [switch]
-        $Gzip
+        $Gzip,
+        # A body made already (the JSON bytes, gzipped with -RawBodyGzipped): sent as it is, instead of $Body.
+        [byte[]]
+        $RawBody,
+        [switch]
+        $RawBodyGzipped
     )
 
     $client = Get-HttpClient
     $method = $Method.ToUpperInvariant()
-    $bytes = if ($null -ne $Body) { [System.Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 10 -Compress)) } else { [byte[]]@() }
-    $gzipped = $false
-    if ($Gzip -and $bytes.Length -gt 1024) {
-        $memory = New-Object System.IO.MemoryStream
-        $zip = New-Object System.IO.Compression.GZipStream($memory, [System.IO.Compression.CompressionMode]::Compress, $true)
-        try { $zip.Write($bytes, 0, $bytes.Length) } finally { $zip.Dispose() }
-        $bytes = $memory.ToArray()
-        $memory.Dispose()
-        $gzipped = $true
+    [byte[]]$bytes = @()
+    [bool]$gzipped = $false
+    if ($null -ne $RawBody) {
+        $bytes = $RawBody
+        $gzipped = [bool]$RawBodyGzipped
+    }
+    else {
+        $bytes = if ($null -ne $Body) { [System.Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 10 -Compress)) } else { [byte[]]@() }
+        if ($Gzip -and $bytes.Length -gt 1024) {
+            $memory = New-Object System.IO.MemoryStream
+            $zip = New-Object System.IO.Compression.GZipStream($memory, [System.IO.Compression.CompressionMode]::Compress, $true)
+            try { $zip.Write($bytes, 0, $bytes.Length) } finally { $zip.Dispose() }
+            $bytes = $memory.ToArray()
+            $memory.Dispose()
+            $gzipped = $true
+        }
     }
     $bodyHash = Get-Sha256Hex -Bytes $bytes
 
@@ -5379,10 +5408,27 @@ function Start-SecurityCollection {
         $FileScan = $false
     )
 
-    return Start-AgentJob -Name 'security' -Functions 'ConvertTo-SecurityText', 'Get-DpkgFixedCves', 'Get-AptPolicy', 'Get-OfflineUserSoftware', 'Get-AppxSoftware', 'Get-PortableSoftware', 'Get-PortableSoftwareLinux', 'Get-PortableUnique', 'Get-LinuxFirewall', 'Test-LinuxDeviceEncrypted', 'Get-LinuxUnencryptedMounts', 'Get-AptUpdateState', 'Add-SecuritySoftwareContext', 'Add-SecurityModifiedPackages', 'Get-SecurityOs', 'Get-SecuritySoftware', 'Get-DockerSoftware', 'Get-SecurityProcesses', 'Get-SecurityListening', 'Get-SecurityStartup', 'Get-SecurityAdmins', 'Get-SecurityPosture', 'Get-SecurityShortHash', 'Get-Sha256Hex', 'Get-SecurityDockerLogs', 'Get-SecurityWebLogs', 'Get-SecurityLogs', 'Get-SecurityInventory' -ArgumentList $OnLinux, $Since, $PID, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, "$AgentDir/security-cves.json", "$AgentDir/apt-update.json", $FileScan -ScriptBlock {
-        param ($OnLinux, $Since, $AgentPid, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, $CachePath, $AptStatePath, $FileScan)
+    return Start-AgentJob -Name 'security' -Functions 'ConvertTo-SecurityText', 'Get-DpkgFixedCves', 'Get-AptPolicy', 'Get-OfflineUserSoftware', 'Get-AppxSoftware', 'Get-PortableSoftware', 'Get-PortableSoftwareLinux', 'Get-PortableUnique', 'Get-LinuxFirewall', 'Test-LinuxDeviceEncrypted', 'Get-LinuxUnencryptedMounts', 'Get-AptUpdateState', 'Add-SecuritySoftwareContext', 'Add-SecurityModifiedPackages', 'Get-SecurityOs', 'Get-SecuritySoftware', 'Get-DockerSoftware', 'Get-SecurityProcesses', 'Get-SecurityListening', 'Get-SecurityStartup', 'Get-SecurityAdmins', 'Get-SecurityPosture', 'Get-SecurityShortHash', 'Get-Sha256Hex', 'Get-SecurityDockerLogs', 'Get-SecurityWebLogs', 'Get-SecurityLogs', 'Get-SecurityInventory' -ArgumentList $OnLinux, $Since, $PID, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, "$AgentDir/security-cves.json", "$AgentDir/apt-update.json", $FileScan, "$AgentDir/security-logs.json" -ScriptBlock {
+        param ($OnLinux, $Since, $AgentPid, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, $CachePath, $AptStatePath, $FileScan, $LogsPath)
         try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Idle } catch { }
-        return Get-SecurityInventory -OnLinux $OnLinux -CachePath $CachePath -Since $Since -AgentPid $AgentPid -InContainer $InContainer -SendLogs $SendLogs -PolicyJson $PolicyJson -CursorsJson $CursorsJson -AptStatePath $AptStatePath -FileScan $FileScan
+        $data = Get-SecurityInventory -OnLinux $OnLinux -CachePath $CachePath -Since $Since -AgentPid $AgentPid -InContainer $InContainer -SendLogs $SendLogs -PolicyJson $PolicyJson -CursorsJson $CursorsJson -AptStatePath $AptStatePath -FileScan $FileScan
+        # The logs are written to their file one by one: the agent receives this job's output as objects, so the logs
+        # are not returned through it (a busy server is tens of MB of them).
+        $records = 0
+        $writer = [System.IO.StreamWriter]::new($LogsPath, $false, [System.Text.UTF8Encoding]::new($false))
+        try {
+            $writer.Write('[')
+            $first = $true
+            foreach ($log in @($data.logs)) {
+                if (-not $first) { $writer.Write(',') }
+                $first = $false
+                $writer.Write((ConvertTo-Json -InputObject $log -Depth 10 -Compress))
+                $records += @($log.rows).Count
+            }
+            $writer.Write(']')
+        }
+        finally { $writer.Dispose() }
+        return @{ inventory = $data.inventory; cursors = $data.cursors; logs_path = $LogsPath; records = $records }
     }
 }
 
@@ -5558,6 +5604,40 @@ function Get-SecurityDeltas {
     return @{ Sources = $sources.ToArray(); Pending = $pending }
 }
 
+function New-SecurityRequestBody {
+    # The body of device/security as gzipped bytes, the same JSON as the hashtable it replaces. The logs are copied
+    # from the file the collection job wrote, so they are never held here as objects or as one string.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]
+        $CollectionId,
+        $Sources,
+        $Cursors,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $LogsPath
+    )
+
+    $encoding = [System.Text.UTF8Encoding]::new($false)
+    $memory = New-Object System.IO.MemoryStream
+    try {
+        $zip = New-Object System.IO.Compression.GZipStream($memory, [System.IO.Compression.CompressionMode]::Compress, $true)
+        try {
+            $head = $encoding.GetBytes('{"collection_id":' + (ConvertTo-Json -InputObject $CollectionId -Compress) +
+                ',"sources":' + (ConvertTo-Json -InputObject @($Sources) -Depth 10 -Compress) +
+                ',"cursors":' + (ConvertTo-Json -InputObject $Cursors -Depth 10 -Compress) + ',"logs":')
+            $zip.Write($head, 0, $head.Length)
+            $file = [System.IO.File]::OpenRead($LogsPath)
+            try { $file.CopyTo($zip) } finally { $file.Dispose() }
+            $tail = $encoding.GetBytes('}')
+            $zip.Write($tail, 0, $tail.Length)
+        }
+        finally { $zip.Dispose() }
+        return , $memory.ToArray()
+    }
+    finally { $memory.Dispose() }
+}
+
 function Send-SecurityInventory {
     # The security collection to the server (its scanner runs the rules): the inventory as deltas
     # against what the server acknowledged, the raw log records. A delta the server does not follow
@@ -5579,9 +5659,9 @@ function Send-SecurityInventory {
     $sentBytes = 0
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         $deltas = Get-SecurityDeltas -Inventory $Data.inventory -Acknowledged $acknowledged -Whole $whole
-        $body = @{ collection_id = [guid]::NewGuid().ToString(); sources = $deltas.Sources; logs = @($Data.logs); cursors = $Data.cursors }
+        $body = New-SecurityRequestBody -CollectionId ([guid]::NewGuid().ToString()) -Sources $deltas.Sources -Cursors $Data.cursors -LogsPath $Data.logs_path
         try {
-            $response = Invoke-MdmApi -Method Post -Path 'device/security' -Body $body -Token $Token -Gzip
+            $response = Invoke-MdmApi -Method Post -Path 'device/security' -Token $Token -RawBody $body -RawBodyGzipped
             break
         }
         catch {
@@ -5612,10 +5692,12 @@ function Send-SecurityInventory {
     }
     Write-AgentFile -Path "$AgentDir/security.json" -Text (@{ since = $StartedAt.ToString('o'); sent_at = (Get-Date).ToString('o') } | ConvertTo-Json -Compress)
 
+    # Acknowledged: the logs file is not needed again (a failed send keeps it for the next attempt).
+    Remove-Item -Path $Data.logs_path -Force -ErrorAction SilentlyContinue
+
     $changed = 0
     foreach ($delta in $deltas.Sources) { $changed += @($delta.upsert).Count + @($delta.remove).Count }
-    $records = 0
-    foreach ($log in @($Data.logs)) { $records += @($log.records).Count }
+    $records = [int]$Data.records
     Write-AgentLog ('Security collection sent: {0} changed item(s) of {1} source(s), {2} log record(s)' -f $changed, @($deltas.Sources).Count, $records)
 
     return $true
