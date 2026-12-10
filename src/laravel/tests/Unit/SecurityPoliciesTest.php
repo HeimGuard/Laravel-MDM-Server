@@ -346,6 +346,7 @@ class SecurityPoliciesTest extends TestCase
             $this->assertSame([], SecurityRules::errors($rule), $rule['key']);
         }
     }
+
     public function test_an_update_in_the_list_of_updates_is_the_candidate_of_a_package_the_agent_sent_none_for(): void
     {
         // Chrome of an old agent: no Candidate in the software, but the report lists "google-chrome-stable 158..." as an apt update.
@@ -378,7 +379,7 @@ class SecurityPoliciesTest extends TestCase
         $this->assertCount(1, SecurityRules::matching($rule, [['Candidate' => null, 'UpdateAvailable' => false] + $item]), 'a vendor .deb without a candidate still has none');
     }
 
-    public function test_a_package_that_is_no_longer_installed_has_no_finding(): void
+    public function test_a_package_missing_from_the_inventory_has_no_finding_when_the_rule_needs_an_update(): void
     {
         // vim of server-git: the finding was open although the inventory has no vim; a scan of an inventory without it finds nothing (and resolves it).
         $rule = $this->cveRule($this->cves(3, ['vim' => ['jammy' => ['needed', '']]]), '^(vim|xxd)');
