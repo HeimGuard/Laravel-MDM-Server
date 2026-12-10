@@ -61,7 +61,8 @@ class DeviceSecurity extends Component
     {
         $device = Device::findOrFail($this->deviceId);
         $inventory = SecurityInventory::query()->where('device_id', $device->id)->first();
-        $open = $device->securityFindings()->with(['rule', 'acknowledger'])->open()->bySeverity()->get();
+        // A stale finding (the device has not reported for security_stale_days) is not shown here either: it leaves the list of what needs attention.
+        $open = $device->securityFindings()->with(['rule', 'acknowledger'])->open()->whereNull('stale_at')->bySeverity()->get();
 
         // What the last port scan from another host saw on this device's address (the overview card shows the same).
         $address = $device->portScanAddress();
