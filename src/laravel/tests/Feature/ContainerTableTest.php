@@ -134,6 +134,23 @@ class ContainerTableTest extends TestCase
 
         $html = Livewire::test(DeviceDetail::class, ['selectedDeviceId' => $device->id])->set('tab', 'docker')->html();
 
-        $this->assertSame(1, substr_count($html, __('Image update available')));
+        // An icon, not a label: the mark is the aria-label of the arrow (the tooltip repeats the text too).
+        $this->assertSame(1, substr_count($html, 'aria-label="'.__('Image update available').'"'));
+        $this->assertStringNotContainsString('badge', substr($html, strpos($html, 'nginx:1.27') ?: 0, 600));
+    }
+
+    public function test_a_newer_image_is_listed_in_the_updates_tab_as_docker(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->device([
+            ['Name' => 'web', 'Image' => 'nginx:1.27', 'State' => 'running', 'ImageUpdate' => true],
+            ['Name' => 'db', 'Image' => 'mysql:8', 'State' => 'running', 'ImageUpdate' => false],
+        ]);
+
+        $html = Livewire::test(DeviceDetail::class, ['selectedDeviceId' => $device->id])->set('tab', 'updates')->html();
+
+        $this->assertStringContainsString('container-update-0', $html);
+        $this->assertStringContainsString('nginx:1.27', $html);
+        $this->assertStringNotContainsString('mysql:8', $html);
     }
 }
