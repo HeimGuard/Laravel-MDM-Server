@@ -91,7 +91,7 @@ Where the data comes from:
 | Updates | Windows Update, winget (any system language) | `apt list --upgradable` (phased / held back marked), flatpak (system and users), snap |
 | PowerShell | outdated PowerShell Gallery modules in Windows PowerShell and PowerShell 7 (users' own ones are listed, not updated: SYSTEM cannot act as the user), a newer PowerShell 7 release | the same in PowerShell 7; users' own modules are updated as that user |
 | Services | running and stopped automatic services (`Get-Service`) | running and failed units (`systemctl`) |
-| Docker (when installed) | containers and their state (`docker ps --all`) | the same |
+| Docker (when installed) | containers and their state (`docker ps --all`); every 6 hours whether the registry has a newer image for the tag (`ImageUpdate`, agents 1.46.0+, a `HEAD` of the manifest, nothing is pulled) | the same |
 | Virtualization | manufacturer and model (Hyper-V, VMware, KVM / QEMU, VirtualBox, Xen …) | `systemd-detect-virt`, DMI (VMs and containers) |
 | Power | battery level and mains power (`GetSystemPowerStatus`) | `/sys/class/power_supply` |
 | Disk health | `Get-PhysicalDisk`, `Get-StorageReliabilityCounter` | `smartctl` ([smartmontools](https://www.smartmontools.org/), `apt install smartmontools`) |

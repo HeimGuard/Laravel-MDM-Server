@@ -606,7 +606,11 @@
                                                         @if (\App\Support\SecurityParsers::readsImage($logImages, (string) ($container['Image'] ?? '')))
                                                             <i class="fas fa-file-alt text-body-secondary ms-1" title="{{ __('The log of this container is read and parsed for events') }}"></i>
                                                         @endif
-                                                        <div class="small text-body-secondary">{{ $container['Image'] ?? '' }}</div>
+                                                        <div class="small text-body-secondary">{{ $container['Image'] ?? '' }}
+                                                            @if (($container['ImageUpdate'] ?? null) === true)
+                                                                <x-badge color="info" variant="subtle" icon="fas fa-arrow-up" title="{{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}">{{ __('Image update available') }}</x-badge>
+                                                            @endif
+                                                        </div>
                                                     </div>
                                                 </div>
                                             </td>
