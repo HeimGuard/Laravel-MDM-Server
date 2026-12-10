@@ -7,6 +7,7 @@ use App\Models\DeviceCommand;
 use App\Support\Signing;
 use App\Support\SmartAlerts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\SignsDeviceRequests;
 use Tests\TestCase;
 
 /**
