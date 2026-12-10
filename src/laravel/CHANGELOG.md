@@ -7,6 +7,10 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+### Security
+- Dependency updates closing 30 Dependabot alerts (#193): Laravel 13.46 (validation, Blade, JSON, signed URL and mass-assignment
+  advisories), Symfony 8.2 (host/path routing bypass), Vite 6.4.6 and two transitive npm packages. `quill` has no fixed version yet.
+
 ## [1.36.2] - 2026-11-23
 
 ### Added
