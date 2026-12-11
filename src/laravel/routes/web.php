@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\Route;
 
 /* BOILERPLATE routes */
 // Remove surrounding coments if customization code below is needed !!!
-Route::auth();
+Route::auth(['totp' => true]);
 
 Route::get('/home', [HomeController::class, 'index'])->name('home');
 

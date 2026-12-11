@@ -5,12 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use Illuminate\Http\Request;
 use SteelAnts\LaravelAuth\Traits\Authentication;
+use SteelAnts\LaravelAuth\Traits\HandlesTotpVerification;
 
 class AuthController extends Controller
 {
     use Authentication {
         login as protected showLogin;
     }
+    use HandlesTotpVerification;
 
     protected string $redirectTo = 'devices';
 
