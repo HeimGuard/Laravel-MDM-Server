@@ -26,7 +26,8 @@ class Form extends FormComponent
     #[Computed()]
     public function fields()
     {
-        return ['name', 'email', 'password', 'password_confirmation'];
+        // The form package renders `password_confirmation` itself under every `password` field.
+        return ['name', 'email', 'password'];
     }
 
     public function properties()
@@ -55,7 +56,6 @@ class Form extends FormComponent
     {
         return [
             'password' => 'password',
-            'password_confirmation' => 'password',
         ];
     }
 
@@ -66,7 +66,6 @@ class Form extends FormComponent
             'name' => __('Name'),
             'email' => __('Email'),
             'password' => __('Password'),
-            'password_confirmation' => __('Confirm Password'),
         ];
     }
 
