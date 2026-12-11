@@ -1181,5 +1181,11 @@
     "No online agent": "Žádný agent online",
     "The queue driver can only count the waiting jobs, it cannot list them.": "Fronta umí jen spočítat čekající joby, nevypíše je.",
     "Processing": "Zpracovává se",
-    "Delayed": "Odložený"
+    "Delayed": "Odložený",
+    "Devices chart": "Graf zařízení",
+    "OK against not OK devices, or the operating systems": "OK proti ne OK zařízením nebo operační systémy",
+    "OK": "OK",
+    "Not OK": "Není OK",
+    "Operating systems": "Operační systémy",
+    "OK against not OK": "OK proti ne OK"
 }

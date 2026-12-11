@@ -12,6 +12,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - Icons use Font Awesome 7 (`fa-solid`, `fa-regular`, `fa-brands`).
 
 ### Added
+- Dashboard widget **Devices chart**: a pie chart of the OK against not OK devices (offline, or with an alert of severity warning or worse) or of the share of the operating systems (setting `mode`: `status` or `os`).
 - The API page exports the API routes as OpenAPI, Insomnia or Restfox.
 
 ### Fixed
