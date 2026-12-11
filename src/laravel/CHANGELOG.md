@@ -13,6 +13,8 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ### Added
 - The API page exports the API routes as OpenAPI, Insomnia or Restfox.
+- The device list shows a spinner, next to the syslog and attention icons, while a task of the device runs (sent or running: updates, scripts, restarts); its title is the task. Offline devices and queued tasks show nothing.
+- The remediation script *Allow Docker actions* sets `docker_actions` to "on" in the agent's config.json (agents 1.47.0+); the owner approves the changed config in the portal.
 
 ### Fixed
 - The Security tab of a device no longer lists the findings of a device that has not reported for `security_stale_days`: they are stale, not what needs attention.

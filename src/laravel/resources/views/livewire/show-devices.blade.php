@@ -121,6 +121,10 @@
                                     @if ($item->sendsSyslog)
                                         <i class="fas fa-stream fa-fw text-body-secondary mt-1" title="{{ __('Sends syslog to the server') }}"></i>
                                     @endif
+                                    {{-- Own icon, independent of the syslog and the attention mark: a task the agent runs now (sent or running), the title is the task. --}}
+                                    @if ($row['activity'] !== [] && ! $item->offline)
+                                        <i aria-label="{{ implode(', ', $row['activity']) }}" class="fas fa-spinner fa-spin text-primary mt-1" role="img" title="{{ implode(', ', $row['activity']) }}"></i>
+                                    @endif
                                     @if ($row['attention'] && ! $item->offline)
                                         <i aria-label="{{ collect($row['flags'])->pluck('label')->implode(', ') }}" class="fas fa-exclamation-circle text-warning mt-1" role="img" title="{{ collect($row['flags'])->pluck('label')->implode(', ') }}"></i>
                                     @endif
