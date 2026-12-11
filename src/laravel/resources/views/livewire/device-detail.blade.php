@@ -381,7 +381,10 @@
                         <div class="mb-3" x-show="!search || @js($osSearch).some(text => text.includes(search.toLowerCase()))">
                         <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
                         <h6 class="mb-0">{{ $selectedDevice->platform === 'linux' ? __('Operating system (APT)') : __('Operating system (Windows Update)') }}</h6>
+                        {{-- Only with something to install now: phased, held back and waiting for a restart cannot be. --}}
+                        @if (count($selectedDevice->installableUpdates) > 0)
                         <x-button icon="fas fa-download" tone="primary" compact wire:click="installSection('os')" wire:loading.attr="disabled" :disabled="$selectedDevice->offline || $updatesRunning" title="{{ __('Install all') }}" aria-label="{{ __('Install all') }}">{{ __('Install all') }}</x-button>
+                        @endif
                         </div>
                         <ul class="list-group">
                             @foreach ($selectedDevice->updates as $update)
@@ -478,7 +481,9 @@
                         <div class="mb-3" x-show="!search || @js($containerSearch).some(text => text.includes(search.toLowerCase()))">
                         <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
                         <h6 class="mb-0">{{ __('Docker') }}</h6>
+                        @if ($selectedDevice->dockerActionsOn)
                         <x-button icon="fas fa-download" tone="primary" compact wire:click="installSection('docker')" wire:loading.attr="disabled" :disabled="$selectedDevice->offline || $updatesRunning" title="{{ __('Install all') }}" aria-label="{{ __('Install all') }}">{{ __('Install all') }}</x-button>
+                        @endif
                         </div>
                         <ul class="list-group">
                             @foreach ($containerUpdates as $containerIndex => $container)
@@ -489,9 +494,16 @@
                                         <span class="small text-body-secondary ms-1">{{ $container['Image'] ?? '' }}</span>
                                     </span>
                                     <span class="d-flex align-items-center gap-2 flex-shrink-0">
-                                        <x-status-label icon="fas fa-arrow-up" tone="info" title="{{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}">{{ __('Image update available') }}</x-status-label>
                                         {{-- The same states as a row of the updates: Queued, Installing, Done (its pullContainerImage, also from Install all). --}}
-                                        @php $pull = $selectedDevice->dockerActionsOn ? $selectedDevice->pullCommandOf($container['Image'] ?? '') : null; @endphp
+                                        @php
+                                            $pull = $selectedDevice->dockerActionsOn ? $selectedDevice->pullCommandOf($container['Image'] ?? '') : null;
+                                            $recreate = $pull && ! $pull->active && $pull->status === 'succeeded' ? $selectedDevice->recreateCommandOf($container['Name'] ?? '') : null;
+                                            // The blue text only where no button (Pull, Recreate) is shown: the button says the same.
+                                            $actionButton = $selectedDevice->dockerActionsOn && ! ($pull && $pull->active) && ! ($recreate && $recreate->active);
+                                        @endphp
+                                        @unless ($actionButton)
+                                            <x-status-label icon="fas fa-arrow-up" tone="info" title="{{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}">{{ __('Image update available') }}</x-status-label>
+                                        @endunless
                                         @if ($pull && $pull->active && $pull->status === 'running')
                                             <x-status-label spinner title="{{ $pull->label }} · {{ $pull->displayMessage ?: __('Installing now') }}" tone="primary">{{ __('Installing') }}</x-status-label>
                                         @elseif ($pull && $pull->active)
@@ -499,7 +511,6 @@
                                         @elseif ($pull && $pull->status === 'succeeded')
                                             {{-- Pulled is not running: the container runs the old image until it is recreated (the update stays). --}}
                                             <x-status-label icon="fas fa-redo" title="{{ __('The image is pulled. The container runs the old image until it is recreated.') }}" tone="warning">{{ __('Pulled, recreate pending') }}</x-status-label>
-                                            @php $recreate = $selectedDevice->recreateCommandOf($container['Name'] ?? ''); @endphp
                                             @if ($recreate && $recreate->active)
                                                 <x-status-label spinner title="{{ $recreate->label }} · {{ $recreate->statusLabel }}" tone="primary">{{ __('Recreating') }}</x-status-label>
                                             @elseif ($selectedDevice->dockerActionsOn)
