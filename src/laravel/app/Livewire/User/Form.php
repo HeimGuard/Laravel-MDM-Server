@@ -91,9 +91,11 @@ class Form extends FormComponent
 
         if (! empty($this->user_id)) {
             $user = User::find($this->user_id);
+            $this->authorize('update', $user);
             $user->update($data);
             alert()->success(__('User updated'))->now();
         } else {
+            $this->authorize('create', User::class);
             User::create($data);
             alert()->success(__('User created'))->now();
         }
