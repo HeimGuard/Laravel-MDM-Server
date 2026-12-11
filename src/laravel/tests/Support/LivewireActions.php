@@ -232,6 +232,7 @@ final class LivewireActions
                 'edit' => $ui,                  // opens the modal; its submit is checked
                 'remove' => $admin,
                 'change' => $admin,
+                'resetMfa' => $admin,
             ],
             L\User\Form::class => [
                 'submit' => $admin,

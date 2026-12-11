@@ -67,6 +67,15 @@ class DataTable extends DataTableComponent
             ],
             [
                 'type' => 'livewire',
+                'action' => 'resetMfa',
+                'parameters' => $item['id'],
+                'text' => __('Reset MFA'),
+                'actionClass' => '',
+                'iconClass' => 'fas fa-key',
+                'confirm' => __('Are you sure?'),
+            ],
+            [
+                'type' => 'livewire',
                 'action' => 'remove',
                 'parameters' => $item['id'],
                 'text' => __('Remove'),
@@ -116,6 +125,14 @@ class DataTable extends DataTableComponent
         Gate::authorize('is-system-admin');
         User::find($user_id)->delete();
         alert()->success(__('User removed'))->now();
+    }
+
+    /** Removes the registered authenticator: the user sets it up again at the next sign-in (enforced or not). */
+    public function resetMfa($user_id)
+    {
+        Gate::authorize('is-system-admin');
+        User::findOrFail($user_id)->forceFill(['totp_secret' => null, 'totp_confirmed_at' => null])->save();
+        alert()->success(__('MFA reset; the user sets it up again at the next sign-in'))->now();
     }
 
     public function change($id, $name)
