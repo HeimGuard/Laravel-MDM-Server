@@ -286,7 +286,7 @@ class SecurityCves
     /** @return array{status: string, fixed: ?string}|null */
     private static function upstream(array $cve, array $item): ?array
     {
-        $version = trim((string) ($item['Version'] ?? ''));
+        $version = self::seriesNewest(trim((string) ($item['Version'] ?? '')), $item);
         $order = fn ($a, $b) => SecurityRules::versionOrder($a, $b) ?? 0;
         if ($version === '' || SecurityRules::versionOrder($version, '0') === null || ! self::inRanges($cve['ranges'] ?? [], $version, $order)) {
             return null;
@@ -305,6 +305,21 @@ class SecurityCves
         }
 
         return ['status' => 'update_available', 'fixed' => $fixed];
+    }
+
+    /**
+     * The version of a container image is its tag, and a tag of one or two numbers (mysql:8.0, redis:7-alpine, mariadb:11.1) is a series the
+     * registry moves to its newest patch release, not a build: "8.0" is not "8.0.0" (which every CVE fixed in 8.0.1 ... 8.0.45 would make
+     * a critical finding of an image that may be at 8.0.45). The series is judged as its newest patch, so a CVE counts only when no release
+     * of the series fixes it (the fix is in another series); what the image really runs is not known (agents send the tag only).
+     */
+    private static function seriesNewest(string $version, array $item): string
+    {
+        if (strtolower((string) ($item['Source'] ?? '')) !== 'docker' || ! preg_match('/^v?(\d+(?:\.\d+)?)(?![\d.])/', $version, $m)) {
+            return $version;
+        }
+
+        return $m[1].'.999999';
     }
 
     /**

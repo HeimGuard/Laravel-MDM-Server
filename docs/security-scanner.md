@@ -111,7 +111,7 @@ package owns (dpkg file lists, `rpm -qf` asks the database only), the first four
 **Containers** (agents 1.42.0+, `Get-DockerSoftware`): the running containers are software too, `Source` `docker`: one item per image with a version, `Name` the short
 name of the image (`nginx` of `ghcr.io/acme/nginx:1.27.1-alpine`), `Version` from the tag (`1.27.1`), or, when the tag is no version (`latest`), from the
 `NAME_VERSION` variable the image sets (`NGINX_VERSION` of the official nginx); `Publisher` is the repository. Images pinned by digest and images
-without a version are skipped, nothing is run inside a container (`docker ps`, `docker image inspect`). The packages inside an image (apt in the container) are not read.
+without a version are skipped. A tag of one or two numbers (`mysql:8.0`, `redis:7-alpine`) is a series, not a build: it is judged as the newest patch of the series (a CVE counts only when no release of the series fixes it), a full version (`8.0.45`) as it is. Nothing is run inside a container (`docker ps`, `docker image inspect`). The packages inside an image (apt in the container) are not read.
 
 The CVE rules see these items like any software (`Name`, `Version`): a version is compared with the ranges of the CVE (`SecurityCves::upstream`), a
 item without a version (an AppImage whose name has none) cannot be judged and is only listed. The remediation of a `portable` finding says to replace

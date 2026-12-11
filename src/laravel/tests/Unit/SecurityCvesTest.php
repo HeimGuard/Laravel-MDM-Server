@@ -369,6 +369,26 @@ class SecurityCvesTest extends TestCase
         $this->assertNull(SecurityCves::maxCvss([]));
     }
 
+    public function test_the_tag_of_an_image_that_names_a_series_is_not_its_first_release(): void
+    {
+        $cves = [
+            // Fixed by a patch release of the 8.0 series: mysql:8.0 is moved to it by the registry.
+            $this->cve('CVE-2026-1', [['8.0.0', '8.0.40', null]]),
+            // Not fixed in 8.0 at all: the next series has the fix.
+            $this->cve('CVE-2026-2', [['8.0.0', '8.1', null]]),
+            // The whole of 8.4 is affected up to 8.4.2: a tag of 8.4 is its newest patch, which is past it.
+            $this->cve('CVE-2026-3', [['8.4.0', '8.4.3', null]]),
+        ];
+        $image = fn (string $version) => ['Name' => 'mysql', 'Version' => $version, 'Source' => 'docker'];
+
+        $this->assertSame(['CVE-2026-2'], $this->ids(SecurityCves::affecting($cves, $image('8.0'), null)), 'mysql:8.0 is not 8.0.0');
+        $this->assertSame([], $this->ids(SecurityCves::affecting($cves, $image('8.4'), null)));
+        $this->assertSame([], $this->ids(SecurityCves::affecting($cves, $image('8'), null)), 'a tag of the major version only: the newest 8.x fixes all of them');
+        $this->assertSame(['CVE-2026-1', 'CVE-2026-2'], $this->ids(SecurityCves::affecting($cves, $image('8.0.5'), null)), 'a pinned tag is the version');
+        // Software that is not an image: 8.0 is 8.0.0 (the order of VersionService).
+        $this->assertSame(['CVE-2026-1', 'CVE-2026-2'], $this->ids(SecurityCves::affecting($cves, ['Source' => 'registry'] + $image('8.0'), null)));
+    }
+
     public function test_the_kernel_without_a_fix_is_not_advised_to_be_uninstalled(): void
     {
         $image = ['Name' => 'linux-image-7.0.0-38-generic', 'Version' => '7.0.0-38.38', 'Source' => 'dpkg', 'SourcePackage' => 'linux-signed'];
