@@ -89,7 +89,7 @@ class ReadApiTest extends TestCase
         $this->withHeaders($auth)->getJson('/api/v1/devices/999999')->assertNotFound();
     }
 
-    public function test_open_findings_leave_out_the_stale_and_acknowledged_ones(): void
+    public function test_findings_are_open_by_default_without_the_stale_and_acknowledged_ones(): void
     {
         $device = $this->device();
         $auth = ['Authorization' => 'Bearer '.$this->token()];
@@ -104,7 +104,9 @@ class ReadApiTest extends TestCase
         $make('resolved', ['resolved_at' => now()]);
 
         $messages = fn (string $status) => collect($this->withHeaders($auth)->getJson('/api/v1/findings?status='.$status)->assertOk()->json('data'))->pluck('message')->all();
+        $this->assertSame(['live'], collect($this->withHeaders($auth)->getJson('/api/v1/findings')->assertOk()->json('data'))->pluck('message')->all());
         $this->assertSame(['live'], $messages('open'));
+        $this->assertCount(4, $this->withHeaders($auth)->getJson('/api/v1/findings?status=all')->json('data'));
         $this->assertSame(['stale'], $messages('stale'));
         $this->assertSame(['resolved'], $messages('resolved'));
     }

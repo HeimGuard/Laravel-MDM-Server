@@ -21,7 +21,7 @@ The signed endpoints of the agents (`/api/device/...`) are another thing, see [a
 | `GET /api/v1/devices/{id}/values/history` | samples of one value, oldest first | `key` (required), `name`, `since`, `limit` (1000) |
 | `GET /api/v1/devices/{id}/inventory` | services, containers, software, users, ports, updates, posture ... | `kind` |
 | `GET /api/v1/devices/{id}/events`, `GET /api/v1/events` | what happened (sign-ins, offline ...) | `type`, `since` |
-| `GET /api/v1/devices/{id}/findings`, `GET /api/v1/findings` | security findings (`stale_at`: the device has not reported for `security_stale_days`) | `status` (`open`: needs attention, as on the Security page, without acknowledged and stale; `stale`; `resolved`), `severity` |
+| `GET /api/v1/devices/{id}/findings`, `GET /api/v1/findings` | security findings (`stale_at`: the device has not reported for `security_stale_days`) | `status`: `open` (the default, as on the Security page: not resolved, acknowledged or stale), `acknowledged`, `resolved`, `unresolved`, `stale`, `all`; `severity` |
 | `GET /api/v1/devices/{id}/alerts`, `GET /api/v1/alerts` | alerts | `status` (`open`, `resolved`) |
 | `GET /api/v1/devices/{id}/commands` | commands sent to the device and how they went (no parameters) | `status` |
 | `GET /api/v1/devices/{id}/script-runs` | runs of scripts: status and times (no script, no output) | |
