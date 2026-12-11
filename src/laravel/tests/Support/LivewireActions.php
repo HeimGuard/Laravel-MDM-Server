@@ -70,6 +70,7 @@ final class LivewireActions
                 'saveTags' => $user,
                 'installUpdate' => $user,       // any signed-in user by design: no roles (installs software on the device)
                 'installAll' => $user,          // any signed-in user by design: no roles (installs all updates)
+                'installSection' => $user,      // the same for one source (its header button)
                 'pullImage' => $user,           // any signed-in user by design: no roles (pulls an image, the owner recreates it)
                 'resetDeviceKey' => $admin,
                 'deviceChanged' => $ui,

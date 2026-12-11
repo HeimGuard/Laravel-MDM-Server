@@ -1,0 +1,94 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Device;
+use App\Models\DeviceCommand;
+use App\Models\User;
+use App\Support\SmartAlerts;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\SignsDeviceRequests;
+use Tests\TestCase;
+
+/** A newer image of a container is an update like the others when docker_actions is on: alert, Install all, status. */
+class DockerUpdatesTest extends TestCase
+{
+    use RefreshDatabase, SignsDeviceRequests;
+
+    private const HASH = '6f1ed002ab5595859014ebf0951522d9e6e4e6f58d2ca9d1c1f0f8c5f0b8d2a1';
+
+    private function device(string $dockerActions, array $containers): Device
+    {
+        $machine = ['Hostname' => 'srv', 'AgentVersion' => '1.47.0', 'Platform' => 'linux', 'RestartRequired' => false, 'Drives' => [],
+            'Features' => ['docker_actions' => $dockerActions, 'config_state' => 'signed', 'config_hash' => self::HASH]];
+        $device = new Device;
+        $device->token = hash('sha256', 'docker-updates');
+        $device->data = json_encode(['machine' => $machine, 'docker' => ['containers' => $containers]]);
+        $device->save();
+        $this->registerDeviceKey($device);
+        Device::recordHeartbeat($device->id);
+
+        return $device->fresh();
+    }
+
+    private function container(): array
+    {
+        return ['Name' => 'web', 'Image' => 'nginx:1.25', 'ImageUpdate' => true, 'State' => 'running'];
+    }
+
+    public function test_a_pullable_image_is_an_update_alert_with_install_all(): void
+    {
+        $device = $this->device('on', [$this->container()]);
+
+        $alert = collect(SmartAlerts::for($device))->firstWhere('key', 'updates');
+
+        $this->assertNotNull($alert);
+        $this->assertSame('1 update available', $alert['title']);
+        $this->assertSame('doUpdates', $alert['action']['command']);
+        $this->assertSame(1, count($device->pullableContainerUpdates()));
+    }
+
+    public function test_no_alert_while_docker_actions_is_off(): void
+    {
+        $device = $this->device('off', [$this->container()]);
+
+        $this->assertSame([], $device->pullableContainerUpdates());
+        $this->assertNull(collect(SmartAlerts::for($device))->firstWhere('key', 'updates'));
+    }
+
+    public function test_install_all_pulls_the_image_and_sends_no_doUpdates_for_containers_only(): void
+    {
+        $device = $this->device('on', [$this->container()]);
+
+        $this->assertNull($device->installAll(User::factory()->create()));
+
+        $this->assertSame(0, DeviceCommand::query()->where('command', 'doUpdates')->count());
+        $pull = $device->pullCommandOf('nginx:1.25');
+        $this->assertNotNull($pull);
+        $this->assertSame('pullContainerImage', $pull->command);
+        $this->assertTrue($pull->active);
+    }
+
+    public function test_the_alert_runs_install_all_and_a_second_run_is_refused(): void
+    {
+        $device = $this->device('on', [$this->container()]);
+        $user = User::factory()->create();
+
+        $this->assertNull(SmartAlerts::run($device, 'updates', $user));
+        $this->assertNotNull(SmartAlerts::run($device, 'updates', $user));
+    }
+    public function test_a_source_installs_its_own_updates_and_a_pulled_image_is_not_pulled_again(): void
+    {
+        $device = $this->device('on', [$this->container()]);
+        $user = User::factory()->create();
+
+        $this->assertNull($device->installSection('docker', null, $user));
+        $this->assertSame(1, DeviceCommand::query()->where('command', 'pullContainerImage')->count());
+
+        // Pulled, but the container still runs the old image: the update stays, and no second pull is queued.
+        DeviceCommand::query()->where('command', 'pullContainerImage')->update(['status' => 'succeeded']);
+        $this->assertSame(1, count($device->fresh()->pullableContainerUpdates()));
+        $this->assertNull($device->fresh()->installSection('docker', null, $user));
+        $this->assertSame(1, DeviceCommand::query()->where('command', 'pullContainerImage')->count());
+    }
+}

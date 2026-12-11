@@ -12,6 +12,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - Icons use Font Awesome 7 (`fa-solid`, `fa-regular`, `fa-brands`).
 
 ### Added
+- A newer image of a container is an update like the others when Docker actions are on: the Updates tab counts it, *Install all* pulls it, the update alert lists it, and every source (APT, Winget, PowerShell, Docker …) has its own *Install all*. A pulled image shows *Pulled, recreate pending* until the container runs it.
 - Dashboard widget **Devices chart**: a pie chart of the OK against not OK devices (offline, or with an alert of severity warning or worse) or of the share of the operating systems (setting `mode`: `status` or `os`).
 - The API page exports the API routes as OpenAPI, Insomnia or Restfox.
 - The device list shows a spinner, next to the syslog and attention icons, while a task of the device runs (sent or running: updates, scripts, restarts); its title is the task. Offline devices and queued tasks show nothing.

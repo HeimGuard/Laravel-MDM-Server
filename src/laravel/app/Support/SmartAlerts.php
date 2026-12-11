@@ -202,16 +202,18 @@ class SmartAlerts
         $os = count($device->installableUpdates);
         $apps = count($device->apps_packages_updates);
         $modules = count($device->moduleUpdates);
-        if ($os + $apps + $modules > 0) {
+        $containers = count($device->pullableContainerUpdates());
+        if ($os + $apps + $modules + $containers > 0) {
             $alerts[] = [
                 'key' => 'updates',
                 'severity' => $os > 0 ? 'warning' : 'info',
                 'icon' => 'fas fa-sync',
-                'title' => trans_choice(':count update available|:count updates available', $os + $apps + $modules),
+                'title' => trans_choice(':count update available|:count updates available', $os + $apps + $modules + $containers),
                 'message' => collect([
                     $os ? __(':count operating system', ['count' => $os]) : null,
                     $apps ? __(':count applications', ['count' => $apps]) : null,
                     $modules ? __(':count PowerShell modules', ['count' => $modules]) : null,
+                    $containers ? __(':count containers', ['count' => $containers]) : null,
                 ])->filter()->implode(', '),
                 'action' => ['command' => 'doUpdates', 'label' => __('Install all'), 'icon' => 'fas fa-download', 'confirm' => __('Install all updates on :device?', ['device' => $device->displayName])],
                 'tab' => 'updates',
@@ -511,6 +513,9 @@ class SmartAlerts
         }
         if ($alert['action']['command'] === 'wake') {
             return $device->wake($user) ? null : __('Already on its way.');
+        }
+        if ($alert['action']['command'] === 'doUpdates') {
+            return $device->installAll($user);
         }
 
         return $device->issueCommand($alert['action']['command'], $alert['action']['params'], $user) ? null : __('Already on its way.');
