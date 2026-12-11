@@ -164,7 +164,7 @@ class ReadController extends Controller
         ]);
     }
 
-    /** Security findings; filters `status` (open, resolved), `severity`. */
+    /** Security findings; filters `status` (open: needs attention, like the Security page; stale: the device has not reported; resolved), `severity`. */
     public function deviceFindings(Request $request, Device $device): JsonResponse
     {
         return $this->findings($request, $device);
@@ -173,8 +173,12 @@ class ReadController extends Controller
     public function findings(Request $request, ?Device $device = null): JsonResponse
     {
         $query = SecurityFinding::query()->when($device, fn (Builder $q) => $q->where('device_id', $device->id))->orderByDesc('last_seen_at')->orderByDesc('id');
+        // Open is what needs attention, as on the Security page: not resolved, not acknowledged and not stale (a device that has not
+        // reported for security_stale_days keeps its findings, they are asked with status=stale).
         if ($request->query('status') === 'open') {
-            $query->whereNull('resolved_at');
+            $query->active();
+        } elseif ($request->query('status') === 'stale') {
+            $query->whereNull('resolved_at')->whereNotNull('stale_at');
         } elseif ($request->query('status') === 'resolved') {
             $query->whereNotNull('resolved_at');
         }

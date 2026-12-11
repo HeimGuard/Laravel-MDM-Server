@@ -8,6 +8,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ## [Unreleased]
 
 ### Changed
+- API: `GET /api/v1/findings?status=open` lists what needs attention like the Security page (without stale and acknowledged findings); `status=stale` lists the findings of devices that have not reported for `security_stale_days`.
 - The blue *Image update available* text in the Docker section of the updates is shown only where the *Pull the newer image* / *Recreate* button is not (the button says the same).
 - The *Install all* button of a section of the updates is shown only when the section has something to install now: not for Docker without Docker actions, nor for operating system updates that are all phased, held back or waiting for a restart.
 - The admin UI base is `steelants/laravel-boilerplate` 3.3 (was 2.6): the modal, the backups and the API page come from the package. Starting and restoring a backup run in a modal with its progress.
