@@ -89,6 +89,9 @@ class Device extends Model
 
     public const DOCKER_ACTIONS_VERSION = '1.47.0';
 
+    /** Agents that re-read the software of the open findings by themselves between the hourly collections and send it as a partial delta (SoftwareWatchService). */
+    public const WATCH_VERSION = '1.49.0';
+
     /** recreateContainer (the second step of a container update: the container runs the pulled image). */
     public const RECREATE_VERSION = '1.48.0';
 
@@ -925,6 +928,12 @@ class Device extends Model
     private ?Collection $fixableFindings = null;
 
     /** Agents 1.7.0+ register a key and sign every request; older ones only get the agent update. */
+    /** The agent re-reads the software of the open findings with its reports (agents 1.49.0+). */
+    public function getWatchesSoftwareAttribute(): bool
+    {
+        return $this->agent_version !== null && version_compare($this->agent_version, self::WATCH_VERSION, '>=');
+    }
+
     public function getSignsRequestsAttribute(): bool
     {
         return $this->public_key !== null;

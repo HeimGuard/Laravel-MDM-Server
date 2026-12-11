@@ -44,10 +44,18 @@ class DeviceSecurityController extends Controller
 
         // The log positions the agent may move on to once this collection is taken.
         $cursors = array_filter($payload['cursors'] ?? [], fn ($cursor, $source) => isset(SecurityParsers::LOG_SOURCES[$source]) && (is_string($cursor) || is_int($cursor)) && strlen((string) $cursor) <= 512, ARRAY_FILTER_USE_BOTH);
-        $ack = ['ack' => collect($sources)->pluck('state', 'source')->all(), 'cursors' => $cursors];
+        // A partial delta (the light re-check, agents 1.49.0+) has no state to acknowledge: the agent's state is the one of its last full collection.
+        $ack = ['ack' => collect($sources)->reject(fn (array $delta) => $delta['partial'])->pluck('state', 'source')->all(), 'cursors' => $cursors];
+
         // Sent again after a timeout: acknowledged, not processed twice.
         if (! Cache::add("mdm.security_collection.{$device->id}.{$id}", 1, SecurityInbox::TTL)) {
             return response()->json(['queued' => true, 'duplicate' => true] + $ack, 202);
+        }
+        // Once in a while is what the light re-check is for: an agent that sends it more often is told to wait.
+        if (collect($sources)->contains(fn (array $delta) => $delta['partial']) && ! Cache::add("mdm.security_partial.{$device->id}", 1, 15)) {
+            Cache::forget("mdm.security_collection.{$device->id}.{$id}");
+
+            return response()->json(['error' => 'too often'], 429);
         }
         if ($wrong = SecurityScanner::mismatches($device, $sources)) {
             Cache::forget("mdm.security_collection.{$device->id}.{$id}");
@@ -61,12 +69,13 @@ class DeviceSecurityController extends Controller
 
     /**
      * What the agent has to send of its logs (agents 1.17.0+, when security_logs is on): the values of
-     * the identifier / event id the enabled parsers read, per log, so it filters at the source.
+     * the identifier / event id the enabled parsers read, per log, so it filters at the source. With `watch` (agents 1.49.0+):
+     * the software of the open findings it re-reads between the collections ([source, name] pairs, `watch_version` says when it changed).
      */
     public function policy(Request $request)
     {
         abort_unless($request->user()->signsRequests, 403);
 
-        return response()->json(SecurityScanner::policy());
+        return response()->json(SecurityScanner::policy($request->user()));
     }
 }

@@ -85,6 +85,8 @@ class ProcessSecurityCollection implements ShouldQueue
                 // Nothing was stored. The agent's next collection is refused with the sources to
                 // send whole (SecurityScanner::mismatches); retrying this one would fail again.
                 Log::info($e->getMessage());
+                // What a partial delta stored is not what the agent has: the source is sent whole the next time.
+                SecurityScanner::forgetState($device, $e->source);
                 Cache::forget($this->cacheKey);
                 $this->fail($e);
 
