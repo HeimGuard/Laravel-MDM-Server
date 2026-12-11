@@ -14,6 +14,7 @@ use App\Models\SecurityEvent;
 use App\Models\SecurityFinding;
 use App\Models\ValueDefinition;
 use App\Services\ApiRedactionService;
+use App\Support\SecurityRules;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -164,7 +165,10 @@ class ReadController extends Controller
         ]);
     }
 
-    /** Security findings; filters `status` (open, resolved), `severity`. */
+    /**
+     * Security findings; filters `status` (the filters of the Security page: open, acknowledged, resolved, unresolved, stale; `all`), `severity`.
+     * Without `status` it is `open`, as on the page: what needs attention (not resolved, acknowledged or stale).
+     */
     public function deviceFindings(Request $request, Device $device): JsonResponse
     {
         return $this->findings($request, $device);
@@ -173,13 +177,12 @@ class ReadController extends Controller
     public function findings(Request $request, ?Device $device = null): JsonResponse
     {
         $query = SecurityFinding::query()->when($device, fn (Builder $q) => $q->where('device_id', $device->id))->orderByDesc('last_seen_at')->orderByDesc('id');
-        if ($request->query('status') === 'open') {
-            $query->whereNull('resolved_at');
-        } elseif ($request->query('status') === 'resolved') {
-            $query->whereNotNull('resolved_at');
-        }
-        if ($request->filled('severity')) {
-            $query->where('severity', (string) $request->query('severity'));
+        $status = (string) $request->query('status', 'open');
+        $severity = (string) $request->query('severity', '');
+        if ($status === 'all') {
+            $query->when(isset(SecurityRules::SEVERITIES[$severity]), fn (Builder $q) => $q->where('severity', $severity));
+        } else {
+            $query->filtered($status, $severity);
         }
 
         return $this->page($request, $query, fn (SecurityFinding $finding) => [

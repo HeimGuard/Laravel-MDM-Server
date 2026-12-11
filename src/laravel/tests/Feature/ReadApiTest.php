@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\Device;
+use App\Models\SecurityFinding;
+use App\Models\SecurityRule;
 use App\Models\User;
 use App\Services\ApiRedactionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -85,6 +87,28 @@ class ReadApiTest extends TestCase
             $this->withHeaders($auth)->getJson("/api/v1/$resource")->assertOk()->assertJsonStructure(['data', 'meta']);
         }
         $this->withHeaders($auth)->getJson('/api/v1/devices/999999')->assertNotFound();
+    }
+
+    public function test_findings_are_open_by_default_without_the_stale_and_acknowledged_ones(): void
+    {
+        $device = $this->device();
+        $auth = ['Authorization' => 'Bearer '.$this->token()];
+        $rule = SecurityRule::create(['kind' => 'detection', 'key' => 'custom.read-api', 'name' => 'Read API', 'severity' => 'high', 'source' => 'software', 'platform' => 'any', 'definition' => ['name' => 'Read API'], 'origin' => 'custom', 'enabled' => true]);
+        $make = fn (string $key, array $state) => SecurityFinding::create([
+            'device_id' => $device->id, 'security_rule_id' => $rule->id, 'fingerprint' => $key, 'severity' => 'high', 'message' => $key,
+            'first_seen_at' => now(), 'last_seen_at' => now(),
+        ] + $state);
+        $make('live', []);
+        $make('stale', ['stale_at' => now()]);
+        $make('acknowledged', ['acknowledged_at' => now()]);
+        $make('resolved', ['resolved_at' => now()]);
+
+        $messages = fn (string $status) => collect($this->withHeaders($auth)->getJson('/api/v1/findings?status='.$status)->assertOk()->json('data'))->pluck('message')->all();
+        $this->assertSame(['live'], collect($this->withHeaders($auth)->getJson('/api/v1/findings')->assertOk()->json('data'))->pluck('message')->all());
+        $this->assertSame(['live'], $messages('open'));
+        $this->assertCount(4, $this->withHeaders($auth)->getJson('/api/v1/findings?status=all')->json('data'));
+        $this->assertSame(['stale'], $messages('stale'));
+        $this->assertSame(['resolved'], $messages('resolved'));
     }
 
     public function test_it_only_reads(): void
