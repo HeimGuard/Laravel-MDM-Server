@@ -105,6 +105,24 @@ class DeviceDetail extends Component
         }
     }
 
+    /** Installs the updates of one source of the Updates tab (its own header button). */
+    public function installSection(string $section, ?string $group = null): void
+    {
+        $device = Device::find($this->selectedDeviceId);
+        if ($device && ($reason = $device->installSection($section, $group, auth()->user()))) {
+            $this->addError('update', $reason);
+        }
+    }
+
+    /** Recreates a container on the image it was pulled to (the second step of a container update). */
+    public function recreateContainer(string $container, string $image): void
+    {
+        $device = Device::find($this->selectedDeviceId);
+        if ($device && ! $device->issueCommand('recreateContainer', ['container' => $container, 'image' => $image], auth()->user())) {
+            $this->addError('update', $device->commandRefusal('recreateContainer', ['container' => $container, 'image' => $image]) ?? __('Already on its way.'));
+        }
+    }
+
     /** Pulls the newer image of a container of the device (pullContainerImage). The owner recreates the container afterwards. */
     public function pullImage(string $image): void
     {
@@ -120,8 +138,8 @@ class DeviceDetail extends Component
     public function installAll(): void
     {
         $device = Device::find($this->selectedDeviceId);
-        if ($device && ! $device->issueCommand('doUpdates', [], auth()->user())) {
-            $this->addError('update', $device->commandRefusal('doUpdates') ?? __('Already on its way.'));
+        if ($device && ($reason = $device->installAll(auth()->user()))) {
+            $this->addError('update', $reason);
         }
     }
 

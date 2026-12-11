@@ -89,6 +89,9 @@ class Device extends Model
 
     public const DOCKER_ACTIONS_VERSION = '1.47.0';
 
+    /** recreateContainer (the second step of a container update: the container runs the pulled image). */
+    public const RECREATE_VERSION = '1.48.0';
+
     /** At most this many ping-only devices per agent. */
     public const MAX_PING_TARGETS = 32;
 
@@ -508,6 +511,12 @@ class Device extends Model
                 'time' => $this->updated_at?->diffForHumans() ?? '-',
             ]),
             $command === 'pullContainerImage' && ! collect($this->containerUpdates())->contains('Image', $params['image'] ?? null) => __('No newer image is reported for this container'),
+            $command === 'recreateContainer' && version_compare((string) $this->agent_version, self::RECREATE_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::RECREATE_VERSION]),
+            $command === 'recreateContainer' && ! $this->dockerActionsOn => __('Docker actions are off on this device (docker_actions in its approved config, as of its last report :time)', [
+                'time' => $this->updated_at?->diffForHumans() ?? '-',
+            ]),
+            $command === 'recreateContainer' && $this->pullCommandOf((string) ($params['image'] ?? ''))?->status !== 'succeeded' => __('Pull the newer image first'),
+            $command === 'recreateContainer' && ! collect($this->docker['containers'] ?? [])->contains(fn ($container) => ($container['Name'] ?? null) === ($params['container'] ?? null) && ($container['Image'] ?? null) === ($params['image'] ?? null)) => __('No such container runs this image on the device'),
             // As of its last report: a change in config.json shows with the next one.
             $command === 'scanPorts' && $this->portScan !== 'on' => __('port_scan is ":level" in its config.json (as of its last report :time), port scans need "on"', [
                 'level' => $this->portScan ?? 'off', 'time' => $this->updated_at?->diffForHumans() ?? '-',
@@ -1306,6 +1315,73 @@ class Device extends Model
     public function containerUpdates(): array
     {
         return collect($this->docker['containers'] ?? [])->where('ImageUpdate', true)->values()->all();
+    }
+
+    /** The containers whose newer image the portal can pull now: docker_actions on (see containerUpdates). They are updates like the others. */
+    public function pullableContainerUpdates(): array
+    {
+        return $this->dockerActionsOn ? $this->containerUpdates() : [];
+    }
+
+    /** The last recreateContainer of a container of this device (its status in the Docker list), or null. */
+    public function recreateCommandOf(string $container): ?DeviceCommand
+    {
+        return $this->commands()->where('command', 'recreateContainer')->where('params->container', $container)->latest('id')->first();
+    }
+
+    /** The last pullContainerImage of an image of this device (its status in the Docker list), or null. */
+    public function pullCommandOf(string $image): ?DeviceCommand
+    {
+        return $this->commands()->where('command', 'pullContainerImage')->where('params->image', $image)->latest('id')->first();
+    }
+
+    /**
+     * Installs the updates of one section of the Updates tab, one installUpdate (or pull) each: 'os' (the OS
+     * rows), 'docker' (the pullable images), or an application group of appUpdateGroups() (its PowerShell modules
+     * with 'powershell'). Queued like the rows themselves. Returns the reason nothing started, or null.
+     */
+    public function installSection(string $section, ?string $group = null, ?User $user = null): ?string
+    {
+        $calls = match (true) {
+            $section === 'os' => collect($this->updates)->map(fn ($row) => ['installUpdate', $this->updateTarget('os', (array) $row)]),
+            $section === 'docker' => collect($this->pullableContainerUpdates())->reject(fn ($row) => $this->pullCommandOf((string) ($row['Image'] ?? ''))?->status === 'succeeded')
+                ->map(fn ($row) => ['pullContainerImage', ['image' => (string) ($row['Image'] ?? '')]]),
+            default => collect($this->appUpdateGroups()[$group] ?? [])->map(fn ($row) => ['installUpdate', $this->updateTarget('app', (array) $row)])
+                ->when($group === 'powershell', fn ($calls) => $calls->merge(collect($this->moduleUpdates)->map(fn ($row) => ['installUpdate', $this->updateTarget('module', (array) $row)]))),
+        };
+
+        $sent = 0;
+        $refusal = null;
+        foreach ($calls->filter(fn ($call) => $call[1] !== null && $call[1] !== ['image' => ''])->values() as [$command, $params]) {
+            if ($this->issueCommand($command, $params, $user)) {
+                $sent++;
+            } else {
+                $refusal ??= $this->commandRefusal($command, $params) ?? __('Already on its way.');
+            }
+        }
+
+        return $sent === 0 ? $refusal : null;
+    }
+
+    /**
+     * "Install all": the agent's updates (doUpdates, when there are any) and one pull per pullable container image.
+     * Returns the reason it did not start, or null.
+     */
+    public function installAll(?User $user = null): ?string
+    {
+        $refusal = null;
+        if (count($this->installableUpdates) + count($this->apps_packages_updates) + count($this->moduleUpdates) > 0
+            && ! $this->issueCommand('doUpdates', [], $user)) {
+            $refusal = $this->commandRefusal('doUpdates') ?? __('Already on its way.');
+        }
+        foreach ($this->pullableContainerUpdates() as $container) {
+            $image = (string) ($container['Image'] ?? '');
+            if ($image !== '' && $this->pullCommandOf($image)?->status !== 'succeeded' && ! $this->issueCommand('pullContainerImage', ['image' => $image], $user)) {
+                $refusal ??= $this->commandRefusal('pullContainerImage', ['image' => $image]) ?? __('Already on its way.');
+            }
+        }
+
+        return $refusal;
     }
 
     /**

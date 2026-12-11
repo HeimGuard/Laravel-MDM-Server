@@ -154,8 +154,8 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.47.0'
-$AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage')
+$AgentVersion = '1.48.0'
+$AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
     windows = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
@@ -6829,6 +6829,262 @@ function Sync-DockerPull {
     }
 }
 
+function Test-DockerContainerOnHost {
+    # True when a container of this device is named $Container and runs $Image (docker ps, any state). Checked again here.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Container,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Image
+    )
+
+    if ($Container -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$') { return $false }
+    if (-not (Get-Command -Name docker -CommandType Application -ErrorAction SilentlyContinue)) { return $false }
+    return @(docker ps --all --format '{{.Names}}|{{.Image}}' 2>$null | ForEach-Object { "$_".Trim() }) -contains "$Container|$Image"
+}
+
+function Get-DockerList {
+    # The items of a field of docker inspect: none when the field is null (@($null) would be one empty item).
+    param ($Value)
+
+    return @($Value | Where-Object { $null -ne $_ })
+}
+
+function Get-DockerRecreateRefusal {
+    # Why a container is not recreated here (null when it can be). What the create below does not carry over is refused,
+    # not recreated with a different setting: the container stays as it is.
+    param ($Inspect)
+
+    $hostConfig = $Inspect.HostConfig
+    $network = "$($hostConfig.NetworkMode)"
+    if ($network -eq 'host' -or $network -eq 'none' -or $network -like 'container:*') { return "network mode '$network' is not recreated" }
+    foreach ($mode in @($hostConfig.PidMode, $hostConfig.IpcMode, $hostConfig.UTSMode, $hostConfig.UsernsMode)) {
+        if ("$mode" -eq 'host') { return 'a host namespace is not recreated' }
+    }
+    if ((Get-DockerList $hostConfig.DeviceRequests).Count -gt 0) { return 'device requests (GPUs) are not recreated' }
+    if ((Get-DockerList $hostConfig.VolumesFrom).Count -gt 0) { return 'volumes from another container are not recreated' }
+    if ((Get-DockerList $hostConfig.Links).Count -gt 0) { return 'links are not recreated' }
+    return $null
+}
+
+function Get-DockerCreateArgs {
+    # The arguments of docker create that give the same container on another image (the settings of docker inspect).
+    # Networks other than the first one are connected afterwards by Invoke-DockerRecreate.
+    param (
+        $Inspect,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Name,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Image
+    )
+
+    $config = $Inspect.Config
+    $hostConfig = $Inspect.HostConfig
+    $flags = [System.Collections.Generic.List[string]]::new()
+    $flags.AddRange([string[]]@('--name', $Name))
+    if ($config.Hostname -and -not ([string]$Inspect.Id).StartsWith([string]$config.Hostname)) { $flags.AddRange([string[]]@('--hostname', [string]$config.Hostname)) }
+    foreach ($item in (Get-DockerList $config.Env)) { $flags.AddRange([string[]]@('--env', [string]$item)) }
+    foreach ($property in (Get-DockerList $config.Labels.PSObject.Properties)) { $flags.AddRange([string[]]@('--label', "$($property.Name)=$($property.Value)")) }
+
+    $policy = $hostConfig.RestartPolicy
+    if ($policy -and $policy.Name -and $policy.Name -ne 'no') {
+        $flags.AddRange([string[]]@('--restart', $(if ($policy.MaximumRetryCount -gt 0) { "$($policy.Name):$($policy.MaximumRetryCount)" } else { [string]$policy.Name })))
+    }
+
+    $networks = (Get-DockerList $Inspect.NetworkSettings.Networks.PSObject.Properties.Name)
+    $first = if ($networks.Count -gt 0) { $networks[0] } elseif ($hostConfig.NetworkMode) { [string]$hostConfig.NetworkMode } else { 'default' }
+    if ($first -ne 'default') { $flags.AddRange([string[]]@('--network', $first)) }
+
+    foreach ($property in (Get-DockerList $hostConfig.PortBindings.PSObject.Properties)) {
+        $containerPort = $property.Name
+        foreach ($binding in (Get-DockerList $property.Value)) {
+            $ip = [string]$binding.HostIp
+            $prefix = if ($ip -and $ip -ne '0.0.0.0' -and $ip -ne '::') { "${ip}:" } else { '' }
+            $flags.AddRange([string[]]@('-p', "$prefix$($binding.HostPort):$containerPort"))
+        }
+    }
+    foreach ($bind in (Get-DockerList $hostConfig.Binds)) { $flags.AddRange([string[]]@('--volume', [string]$bind)) }
+    foreach ($property in (Get-DockerList $hostConfig.Tmpfs.PSObject.Properties)) { $flags.AddRange([string[]]@('--tmpfs', "$($property.Name):$($property.Value)")) }
+    foreach ($device in (Get-DockerList $hostConfig.Devices)) {
+        $flags.AddRange([string[]]@('--device', "$($device.PathOnHost):$($device.PathInContainer):$($device.CgroupPermissions)"))
+    }
+    foreach ($dns in (Get-DockerList $hostConfig.Dns)) { $flags.AddRange([string[]]@('--dns', [string]$dns)) }
+    foreach ($entry in (Get-DockerList $hostConfig.ExtraHosts)) { $flags.AddRange([string[]]@('--add-host', [string]$entry)) }
+    foreach ($cap in (Get-DockerList $hostConfig.CapAdd)) { $flags.AddRange([string[]]@('--cap-add', [string]$cap)) }
+    foreach ($cap in (Get-DockerList $hostConfig.CapDrop)) { $flags.AddRange([string[]]@('--cap-drop', [string]$cap)) }
+    foreach ($option in (Get-DockerList $hostConfig.SecurityOpt)) { $flags.AddRange([string[]]@('--security-opt', [string]$option)) }
+    if ($hostConfig.Privileged) { $flags.Add('--privileged') }
+    if ($hostConfig.ReadonlyRootfs) { $flags.Add('--read-only') }
+    if ($hostConfig.Memory -gt 0) { $flags.AddRange([string[]]@('--memory', "$($hostConfig.Memory)b")) }
+    if ($hostConfig.NanoCpus -gt 0) { $flags.AddRange([string[]]@('--cpus', ([double]$hostConfig.NanoCpus / 1e9).ToString([System.Globalization.CultureInfo]::InvariantCulture))) }
+    $logType = "$($hostConfig.LogConfig.Type)"
+    if ($logType) { $flags.AddRange([string[]]@('--log-driver', $logType)) }
+    foreach ($property in (Get-DockerList $hostConfig.LogConfig.Config.PSObject.Properties)) { $flags.AddRange([string[]]@('--log-opt', "$($property.Name)=$($property.Value)")) }
+
+    if ($config.User) { $flags.AddRange([string[]]@('--user', [string]$config.User)) }
+    if ($config.WorkingDir) { $flags.AddRange([string[]]@('--workdir', [string]$config.WorkingDir)) }
+    if ($config.Tty) { $flags.Add('--tty') }
+    if ($config.OpenStdin) { $flags.Add('--interactive') }
+    if ($config.StopSignal) { $flags.AddRange([string[]]@('--stop-signal', [string]$config.StopSignal)) }
+
+    $health = $config.Healthcheck
+    if ($health -and $health.Test) {
+        $test = (Get-DockerList $health.Test)
+        if ($test[0] -eq 'NONE') { $flags.AddRange([string[]]@('--no-healthcheck')) }
+        else {
+            $command = if ($test[0] -eq 'CMD-SHELL') { $test[1] } else { ($test | Select-Object -Skip 1) -join ' ' }
+            $flags.AddRange([string[]]@('--health-cmd', [string]$command))
+            foreach ($pair in @(@('--health-interval', $health.Interval), @('--health-timeout', $health.Timeout), @('--health-start-period', $health.StartPeriod))) {
+                if ($pair[1] -gt 0) { $flags.AddRange([string[]]@($pair[0], "$([math]::Round($pair[1] / 1e9, 3))s")) }
+            }
+            if ($health.Retries -gt 0) { $flags.AddRange([string[]]@('--health-retries', [string]$health.Retries)) }
+        }
+    }
+
+    # The entrypoint is one program; the rest of its list is the first of the command.
+    $entrypoint = (Get-DockerList $config.Entrypoint)
+    $command = (Get-DockerList $config.Cmd)
+    if ($entrypoint.Count -gt 0) {
+        $flags.AddRange([string[]]@('--entrypoint', [string]$entrypoint[0]))
+        $command = @($entrypoint | Select-Object -Skip 1) + $command
+    }
+    $flags.Add($Image)
+    $flags.AddRange([string[]]@($command | ForEach-Object { [string]$_ }))
+
+    return [string[]]$flags.ToArray()
+}
+
+function Restore-DockerContainer {
+    # Puts the old container back under its name (after a failed recreation), started again when it was running.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Name,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Backup,
+        [bool]
+        $WasRunning
+    )
+
+    docker rm --force $Name 2>&1 | Out-Null
+    docker rename $Backup $Name 2>&1 | Out-Null
+    if ($WasRunning) { docker start $Name 2>&1 | Out-Null }
+}
+
+function Invoke-DockerRecreate {
+    # Runs in a job (Start-DockerRecreate): recreates ONE container on the image it was pulled to, the way Watchtower does:
+    # stop it, rename it to a backup, create the new one with the same settings, start it, and check that it runs the new
+    # image. When anything fails the backup is put back under the name and the update failed. The backup is removed only
+    # after the new container runs. A container of a stack is recreated alone (no compose command: the other containers of
+    # the stack stay as they are).
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Container,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Image
+    )
+
+    $found = @(docker inspect $Container 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $found.Count -eq 0) { throw "No container $Container on this device" }
+    $inspect = ($found -join "`n" | ConvertFrom-Json)[0]
+    $refusal = Get-DockerRecreateRefusal -Inspect $inspect
+    if ($refusal) { throw "$Container is not recreated by the agent: $refusal" }
+
+    $name = ([string]$inspect.Name).TrimStart('/')
+    $wasRunning = [bool]$inspect.State.Running
+    $backup = "$name.mdm-old"
+    $createArgs = Get-DockerCreateArgs -Inspect $inspect -Name $name -Image $Image
+    $extraNetworks = @($inspect.NetworkSettings.Networks.PSObject.Properties.Name | Select-Object -Skip 1)
+
+    if ($wasRunning) { docker stop $name 2>&1 | Out-Null }
+    $renamed = docker rename $name $backup 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        if ($wasRunning) { docker start $name 2>&1 | Out-Null }
+        throw "could not set $name aside: $(($renamed | Select-Object -Last 1))"
+    }
+
+    $created = @(docker create @createArgs 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        Restore-DockerContainer -Name $name -Backup $backup -WasRunning $wasRunning
+        throw "docker create failed: $(($created | Select-Object -Last 1))"
+    }
+    foreach ($network in $extraNetworks) {
+        docker network connect $network $name 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Restore-DockerContainer -Name $name -Backup $backup -WasRunning $wasRunning
+            throw "could not connect $name to the network $network"
+        }
+    }
+    if ($wasRunning) {
+        $started = @(docker start $name 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            Restore-DockerContainer -Name $name -Backup $backup -WasRunning $wasRunning
+            throw "the new container did not start: $(($started | Select-Object -Last 1))"
+        }
+    }
+
+    $state = @(docker inspect --format '{{.Image}} {{.State.Running}}' $name 2>$null)
+    $wanted = @(docker image inspect --format '{{.Id}}' $Image 2>$null)
+    $parts = "$($state[0])" -split ' '
+    $runsNew = $wanted.Count -gt 0 -and $parts.Count -ge 2 -and $parts[0] -eq $wanted[0] -and ($parts[1] -eq 'true' -or -not $wasRunning)
+    if (-not $runsNew) {
+        docker rm --force $name 2>&1 | Out-Null
+        Restore-DockerContainer -Name $name -Backup $backup -WasRunning $wasRunning
+        throw "$name does not run $Image after the recreation, the old container is back"
+    }
+
+    docker rm $backup 2>&1 | Out-Null
+    return "$name runs $Image"
+}
+
+function Start-DockerRecreate {
+    # One recreation at a time; the result is sent by Sync-DockerRecreate when the job is done.
+    param (
+        [Parameter(Mandatory = $true)]
+        $CommandId,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Container,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Image
+    )
+
+    $script:DockerRecreate = @{ Id = $CommandId; Container = $Container; Image = $Image }
+    $script:DockerRecreateJob = Start-AgentJob -Name 'docker' -Functions 'Invoke-DockerRecreate', 'Get-DockerRecreateRefusal', 'Get-DockerCreateArgs', 'Get-DockerList', 'Restore-DockerContainer' -ArgumentList $Container, $Image -ScriptBlock {
+        param ($Container, $Image)
+        Invoke-DockerRecreate -Container $Container -Image $Image
+    }
+}
+
+function Sync-DockerRecreate {
+    # Reports the end of the recreation (succeeded when the container runs the image, else failed) to the command.
+    if (-not $script:DockerRecreateJob -or $script:DockerRecreateJob.State -eq 'Running') { return }
+
+    $job = $script:DockerRecreate
+    $state = $script:DockerRecreateJob.State
+    $reason = $script:DockerRecreateJob.ChildJobs[0].JobStateInfo.Reason
+    Receive-Job -Job $script:DockerRecreateJob -ErrorAction SilentlyContinue | Out-Null
+    Remove-Job -Job $script:DockerRecreateJob -Force
+    $script:DockerRecreateJob = $null
+    $script:DockerRecreate = $null
+    if ($state -eq 'Completed') {
+        Write-AgentLog "Recreated $($job.Container) on $($job.Image)"
+        [void](Send-CommandStatus -Id $job.Id -Status succeeded -Message "Recreated $($job.Container), running $($job.Image)")
+    }
+    else {
+        Write-AgentLog "Recreation of $($job.Container) failed: $reason"
+        [void](Send-CommandStatus -Id $job.Id -Status failed -Message "Recreation failed: $reason")
+    }
+}
+
 function Test-UnicastMac {
     param ([string]$Mac)
 
@@ -8309,6 +8565,26 @@ function Invoke-DeviceCommand {
             Start-DockerPull -CommandId $Id -Image $image
             [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message "Pulling $image")
         }
+        'recreateContainer' {
+            # The second step of a container update: the container runs the image it was pulled to. Only with docker_actions on,
+            # one at a time, only a container of this device that runs this image (the portal checks the same).
+            if ((Get-DockerActionsLevel) -ne 'on') {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message 'Docker actions are off on this device (docker_actions in the approved config)')
+                return
+            }
+            if ($script:DockerRecreateJob) {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message "Already recreating $($script:DockerRecreate.Container)")
+                return
+            }
+            $container = "$($Params.container)"
+            $image = "$($Params.image)"
+            if (-not (Test-DockerContainerOnHost -Container $container -Image $image)) {
+                [void](Send-CommandStatus -Id $Id -Status failed -Message "Refused by the agent: $container does not run $image on this device")
+                return
+            }
+            Start-DockerRecreate -CommandId $Id -Container $container -Image $image
+            [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message "Recreating $container")
+        }
         'pingNow' {
             # Sync of a ping-only device: pinged now. Only an address the server gave this agent
             # for it (Set-PingTargets), the parameters carry just its id.
@@ -9103,6 +9379,7 @@ function Start-Agent {
             }
             Sync-PortScan
             Sync-DockerPull
+            Sync-DockerRecreate
             Sync-UpdateProgress
             if (Complete-UpdateJob) {
                 # Show what is left right away instead of the pre-update list for 6 hours.
