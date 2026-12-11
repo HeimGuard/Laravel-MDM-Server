@@ -89,6 +89,9 @@ class Device extends Model
 
     public const DOCKER_ACTIONS_VERSION = '1.47.0';
 
+    /** recreateContainer (the second step of a container update: the container runs the pulled image). */
+    public const RECREATE_VERSION = '1.48.0';
+
     /** At most this many ping-only devices per agent. */
     public const MAX_PING_TARGETS = 32;
 
@@ -508,6 +511,12 @@ class Device extends Model
                 'time' => $this->updated_at?->diffForHumans() ?? '-',
             ]),
             $command === 'pullContainerImage' && ! collect($this->containerUpdates())->contains('Image', $params['image'] ?? null) => __('No newer image is reported for this container'),
+            $command === 'recreateContainer' && version_compare((string) $this->agent_version, self::RECREATE_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::RECREATE_VERSION]),
+            $command === 'recreateContainer' && ! $this->dockerActionsOn => __('Docker actions are off on this device (docker_actions in its approved config, as of its last report :time)', [
+                'time' => $this->updated_at?->diffForHumans() ?? '-',
+            ]),
+            $command === 'recreateContainer' && $this->pullCommandOf((string) ($params['image'] ?? ''))?->status !== 'succeeded' => __('Pull the newer image first'),
+            $command === 'recreateContainer' && ! collect($this->docker['containers'] ?? [])->contains(fn ($container) => ($container['Name'] ?? null) === ($params['container'] ?? null) && ($container['Image'] ?? null) === ($params['image'] ?? null)) => __('No such container runs this image on the device'),
             // As of its last report: a change in config.json shows with the next one.
             $command === 'scanPorts' && $this->portScan !== 'on' => __('port_scan is ":level" in its config.json (as of its last report :time), port scans need "on"', [
                 'level' => $this->portScan ?? 'off', 'time' => $this->updated_at?->diffForHumans() ?? '-',
@@ -1312,6 +1321,12 @@ class Device extends Model
     public function pullableContainerUpdates(): array
     {
         return $this->dockerActionsOn ? $this->containerUpdates() : [];
+    }
+
+    /** The last recreateContainer of a container of this device (its status in the Docker list), or null. */
+    public function recreateCommandOf(string $container): ?DeviceCommand
+    {
+        return $this->commands()->where('command', 'recreateContainer')->where('params->container', $container)->latest('id')->first();
     }
 
     /** The last pullContainerImage of an image of this device (its status in the Docker list), or null. */

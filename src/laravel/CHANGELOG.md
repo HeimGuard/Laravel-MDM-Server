@@ -12,6 +12,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - Icons use Font Awesome 7 (`fa-solid`, `fa-regular`, `fa-brands`).
 
 ### Added
+- Agent 1.48.0: *Recreate* of a container whose image was pulled (`recreateContainer`, `docker_actions` on): the agent recreates that one container on the new image the way Watchtower does (stop, rename the old one, create the new one with the same settings, start, check the image; any failure puts the old container back). Containers that use what is not carried over (host network, GPUs, host namespaces, links) are refused. See `docs/docker-updates.md`.
 - A newer image of a container is an update like the others when Docker actions are on: the Updates tab counts it, *Install all* pulls it, the update alert lists it, and every source (APT, Winget, PowerShell, Docker …) has its own *Install all*. A pulled image shows *Pulled, recreate pending* until the container runs it.
 - Dashboard widget **Devices chart**: a pie chart of the OK against not OK devices (offline, or with an alert of severity warning or worse) or of the share of the operating systems (setting `mode`: `status` or `os`).
 - The API page exports the API routes as OpenAPI, Insomnia or Restfox.

@@ -19,7 +19,7 @@ class DockerUpdatesTest extends TestCase
 
     private function device(string $dockerActions, array $containers): Device
     {
-        $machine = ['Hostname' => 'srv', 'AgentVersion' => '1.47.0', 'Platform' => 'linux', 'RestartRequired' => false, 'Drives' => [],
+        $machine = ['Hostname' => 'srv', 'AgentVersion' => '1.48.0', 'Platform' => 'linux', 'RestartRequired' => false, 'Drives' => [],
             'Features' => ['docker_actions' => $dockerActions, 'config_state' => 'signed', 'config_hash' => self::HASH]];
         $device = new Device;
         $device->token = hash('sha256', 'docker-updates');
@@ -90,5 +90,25 @@ class DockerUpdatesTest extends TestCase
         $this->assertSame(1, count($device->fresh()->pullableContainerUpdates()));
         $this->assertNull($device->fresh()->installSection('docker', null, $user));
         $this->assertSame(1, DeviceCommand::query()->where('command', 'pullContainerImage')->count());
+    }
+    public function test_a_recreate_needs_a_pulled_image_and_a_container_that_runs_it(): void
+    {
+        $device = $this->device('on', [$this->container()]);
+        $params = ['container' => 'web', 'image' => 'nginx:1.25'];
+
+        $this->assertSame('Pull the newer image first', $device->commandRefusal('recreateContainer', $params));
+
+        $device->issueCommand('pullContainerImage', ['image' => 'nginx:1.25'], User::factory()->create());
+        DeviceCommand::query()->where('command', 'pullContainerImage')->update(['status' => 'succeeded']);
+        $this->assertNull($device->fresh()->commandRefusal('recreateContainer', $params));
+
+        $this->assertSame('No such container runs this image on the device', $device->fresh()->commandRefusal('recreateContainer', ['container' => 'db', 'image' => 'nginx:1.25']));
+    }
+
+    public function test_recreate_params_are_checked(): void
+    {
+        $this->assertSame(['container' => 'web_1', 'image' => 'nginx:1.25'], DeviceCommand::sanitizeParams('recreateContainer', ['container' => 'web_1', 'image' => 'nginx:1.25']));
+        $this->assertNull(DeviceCommand::sanitizeParams('recreateContainer', ['container' => 'web; rm -rf /', 'image' => 'nginx:1.25']));
+        $this->assertNull(DeviceCommand::sanitizeParams('recreateContainer', ['container' => '-web', 'image' => 'nginx:1.25']));
     }
 }

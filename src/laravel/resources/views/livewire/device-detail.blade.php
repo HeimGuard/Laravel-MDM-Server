@@ -499,6 +499,14 @@
                                         @elseif ($pull && $pull->status === 'succeeded')
                                             {{-- Pulled is not running: the container runs the old image until it is recreated (the update stays). --}}
                                             <x-status-label icon="fas fa-redo" title="{{ __('The image is pulled. The container runs the old image until it is recreated.') }}" tone="warning">{{ __('Pulled, recreate pending') }}</x-status-label>
+                                            @php $recreate = $selectedDevice->recreateCommandOf($container['Name'] ?? ''); @endphp
+                                            @if ($recreate && $recreate->active)
+                                                <x-status-label spinner title="{{ $recreate->label }} · {{ $recreate->statusLabel }}" tone="primary">{{ __('Recreating') }}</x-status-label>
+                                            @elseif ($selectedDevice->dockerActionsOn)
+                                                {{-- The second step: the container runs the pulled image. The update is done when the next report shows it. --}}
+                                                <x-button icon="fas fa-redo" tone="primary" compact class="text-nowrap" title="{{ __('Recreates the container on the pulled image.') }}" aria-label="{{ __('Recreate') }}"
+                                                    wire:click="recreateContainer({{ \Illuminate\Support\Js::from($container['Name'] ?? '') }}, {{ \Illuminate\Support\Js::from($container['Image'] ?? '') }})" wire:loading.attr="disabled" :disabled="$selectedDevice->offline">{{ __('Recreate') }}</x-button>
+                                            @endif
                                         @elseif ($selectedDevice->dockerActionsOn)
                                             <x-button icon="fas fa-download" tone="primary" compact class="text-nowrap" title="{{ __('Pulls the newer image; then recreate the container to run it.') }}" aria-label="{{ __('Pull the newer image') }}"
                                                 wire:click="pullImage({{ \Illuminate\Support\Js::from($container['Image'] ?? '') }})" wire:loading.attr="disabled" :disabled="$selectedDevice->offline">{{ __('Pull the newer image') }}</x-button>

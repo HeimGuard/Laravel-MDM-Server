@@ -24,10 +24,13 @@ class DeviceCommand extends Model
     /** Finished commands are kept this many days (the device history). */
     public const KEEP_DAYS = 90;
 
-    public const COMMANDS = ['turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage'];
+    public const COMMANDS = ['turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer'];
 
     /** The image references pullContainerImage takes (no digests: a pinned image has no newer build to pull). */
     public const IMAGE_PATTERN = '/^[a-z0-9][a-z0-9._\/:-]{0,254}$/';
+
+    /** The container names recreateContainer takes (docker's names: letters, digits, _ . -). */
+    public const CONTAINER_PATTERN = '/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$/';
 
     /** The approval a signConfig carries: signed by the server, valid for a day (the agent checks the same). */
     public const APPROVAL_FIELDS = ['issued_at', 'nonce', 'signature'];
@@ -67,6 +70,7 @@ class DeviceCommand extends Model
         'signConfig' => 300,
         // A large image takes a while to download.
         'pullContainerImage' => 3600,
+        'recreateContainer' => 1800,
     ];
 
     /** The largest network an agent scans (a /22: 1022 addresses). */
@@ -156,6 +160,14 @@ class DeviceCommand extends Model
             $image = $params['image'] ?? null;
 
             return is_string($image) && preg_match(self::IMAGE_PATTERN, $image) ? ['image' => $image] : null;
+        }
+        if ($command === 'recreateContainer') {
+            // The container (its name, as docker names it) and the image it runs after the recreation: the image of its pull.
+            $container = $params['container'] ?? null;
+            $image = $params['image'] ?? null;
+
+            return is_string($container) && preg_match(self::CONTAINER_PATTERN, $container) && is_string($image) && preg_match(self::IMAGE_PATTERN, $image)
+                ? ['container' => $container, 'image' => $image] : null;
         }
         if ($command === 'pingNow') {
             // A ping-only device the agent pings: it pings the address it was given for it.
@@ -282,6 +294,9 @@ class DeviceCommand extends Model
         if ($command === 'pullContainerImage') {
             return 'image:'.$params['image'];
         }
+        if ($command === 'recreateContainer') {
+            return 'container:'.$params['container'];
+        }
         if ($command === 'pingNow') {
             return 'ping:'.$params['device'];
         }
@@ -389,6 +404,7 @@ class DeviceCommand extends Model
             'scanNetwork' => __('Scan :network', ['network' => $this->params['cidr'] ?? '?']),
             'signConfig' => __('Approve the settings of the agent'),
             'pullContainerImage' => __('Pull :image', ['image' => $this->params['image'] ?? '?']),
+            'recreateContainer' => __('Recreate :container', ['container' => $this->params['container'] ?? '?']),
             'scanPorts' => ! empty($this->params['all'])
                 ? __('Scan all ports of :ip', ['ip' => $this->params['ip'] ?? '?'])
                 : __('Scan ports of :ip', ['ip' => $this->params['ip'] ?? '?']),
