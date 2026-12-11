@@ -138,6 +138,8 @@ $HeartbeatInterval = 30
 $InventoryInterval = 21600
 $HealthInterval = 3600
 $SecurityInterval = 3600
+# The watch probe (agents 1.49.0+): the software of the open findings is read again this often (seconds).
+$WatchInterval = 300
 foreach ($name in 'ReportInterval', 'HeartbeatInterval', 'InventoryInterval', 'HealthInterval', 'SecurityInterval') {
     $value = 0
     if ($LegacyOptions.ContainsKey($name) -and [int]::TryParse("$($LegacyOptions[$name])", [ref]$value) -and $value -gt 0) {
@@ -154,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.48.0'
+$AgentVersion = '1.49.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -1557,6 +1559,75 @@ function Add-SecuritySoftwareContext {
     }
 }
 
+function Get-RegistrySoftware {
+    # Programs and Features of Windows as security items (Source registry and registry (user)); the watch probe (agents 1.49.0+)
+    # reads them with this function too, so an item is the same as in the hourly collection.
+    # Machine-wide (64 and 32 bit) and per user (the loaded profiles, then the profiles of users who are
+    # not signed in: their programs - VS Code, Teams, Slack, a per-user Chrome - are installed for them only), and the Store apps.
+    $paths = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    $paths += @(Get-ChildItem -Path Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' } |
+            ForEach-Object { "Registry::HKEY_USERS\$($_.PSChildName)\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" })
+    @(Get-ItemProperty -Path $paths -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName } |
+        ForEach-Object {
+            [PSCustomObject]@{
+                Name      = ConvertTo-SecurityText $_.DisplayName 300
+                Version   = ConvertTo-SecurityText $_.DisplayVersion 100
+                Publisher = ConvertTo-SecurityText $_.Publisher 200
+                Source    = if ($_.PSPath -match 'HKEY_USERS') { 'registry (user)' } else { 'registry' }
+            }
+        })
+}
+
+function Get-DpkgSoftware {
+    # The installed dpkg packages as security items, all of them or the ones of Names (agents 1.49.0+: the watch probe reads
+    # only the packages of the open findings, with this very function, so an item is the same as in the hourly collection).
+    param (
+        [string[]]$Names = @(),
+        # A file that remembers the CVEs of the changelog of a package version.
+        [string]$CachePath = ''
+    )
+
+    if (-not (Get-Command -Name dpkg-query -CommandType Application -ErrorAction SilentlyContinue)) { return }
+    $cves = @{}
+    if ($CachePath) {
+        try { foreach ($property in (Get-Content -Path $CachePath -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).PSObject.Properties) { $cves[$property.Name] = "$($property.Value)" } } catch { }
+    }
+    $used = @{}
+    $policy = @{}
+    # Names: only these packages (the watch probe, agents 1.49.0+); the same items as the whole list, so the server sees no change.
+    [string[]]$only = @($Names | Where-Object { $_ -match '^[A-Za-z0-9][A-Za-z0-9+.:_-]*$' })
+    try { $policy = Get-AptPolicy -Names @(dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\n' @($only | ForEach-Object { $_ }) 2>$null | ForEach-Object { $p = $_ -split "`t"; if ($p.Count -ge 2 -and $p[0] -like 'i*') { $p[1] } }) } catch { }
+    $dpkg = @(dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\t${Version}\t${Maintainer}\t${source:Package}\n' @($only | ForEach-Object { $_ }) 2>$null | ForEach-Object {
+        $parts = $_ -split "`t"
+        if ($parts.Count -ge 4 -and $parts[0] -like 'i*') {
+            $key = "$($parts[1])|$($parts[2])"
+            if (-not $cves.ContainsKey($key)) { $cves[$key] = "$(Get-DpkgFixedCves $parts[1])" }
+            $used[$key] = $cves[$key]
+            # The source package of a binary one (libssl3t64 is openssl, libglib2.0-0t64 is glib2.0): what a
+            # distribution's security tracker is about. Only when it is not the package's own name.
+            $sourcePackage = if ($parts.Count -ge 5 -and $parts[4] -and $parts[4] -ne $parts[1]) { ConvertTo-SecurityText $parts[4] 200 } else { $null }
+            # The candidate (only when it is another version than the installed one) and where the package comes from (apt-cache policy).
+            $entry = $policy[$parts[1]]
+            $candidate = if ($entry -and $entry.Candidate -and $entry.Candidate -ne $parts[2]) { $entry.Candidate } else { $null }
+            $newer = $false
+            if ($candidate) { dpkg --compare-versions $candidate gt $parts[2] 2>$null; $newer = $LASTEXITCODE -eq 0 }
+            [PSCustomObject]@{
+                Name = $parts[1]; Version = $parts[2]; Publisher = ConvertTo-SecurityText $parts[3] 200; Source = 'dpkg'
+                FixedCves = if ($used[$key]) { $used[$key] } else { $null }; SourcePackage = $sourcePackage
+                Candidate = if ($newer) { $candidate } else { $null }
+                Origin = if ($entry) { $entry.Origin } else { $null }
+                UpdateAvailable = if ($entry) { $newer } else { $null }
+                NoUpdateSource = if ($entry) { $entry.Origin -eq 'dpkg/status' } else { $null }
+                Running = $null; RunUser = $null; Listening = $null
+            }
+        }
+    })
+    # Only the installed versions stay in the cache.
+    if ($CachePath -and $only.Count -eq 0 -and $dpkg.Count -gt 0) { try { $used | ConvertTo-Json -Compress | Set-Content -Path $CachePath -Encoding UTF8 } catch { } }
+    $dpkg
+}
+
 function Get-SecuritySoftware {
     param (
         [bool]$OnLinux,
@@ -1568,41 +1639,7 @@ function Get-SecuritySoftware {
 
     if ($OnLinux) {
         if (Get-Command -Name dpkg-query -CommandType Application -ErrorAction SilentlyContinue) {
-            $cves = @{}
-            if ($CachePath) {
-                try { foreach ($property in (Get-Content -Path $CachePath -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).PSObject.Properties) { $cves[$property.Name] = "$($property.Value)" } } catch { }
-            }
-            $used = @{}
-            $policy = @{}
-            try { $policy = Get-AptPolicy -Names @(dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\n' 2>$null | ForEach-Object { $p = $_ -split "`t"; if ($p.Count -ge 2 -and $p[0] -like 'i*') { $p[1] } }) } catch { }
-            $dpkg = @(dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\t${Version}\t${Maintainer}\t${source:Package}\n' 2>$null | ForEach-Object {
-                $parts = $_ -split "`t"
-                if ($parts.Count -ge 4 -and $parts[0] -like 'i*') {
-                    $key = "$($parts[1])|$($parts[2])"
-                    if (-not $cves.ContainsKey($key)) { $cves[$key] = "$(Get-DpkgFixedCves $parts[1])" }
-                    $used[$key] = $cves[$key]
-                    # The source package of a binary one (libssl3t64 is openssl, libglib2.0-0t64 is glib2.0): what a
-                    # distribution's security tracker is about. Only when it is not the package's own name.
-                    $sourcePackage = if ($parts.Count -ge 5 -and $parts[4] -and $parts[4] -ne $parts[1]) { ConvertTo-SecurityText $parts[4] 200 } else { $null }
-                    # The candidate (only when it is another version than the installed one) and where the package comes from (apt-cache policy).
-                    $entry = $policy[$parts[1]]
-                    $candidate = if ($entry -and $entry.Candidate -and $entry.Candidate -ne $parts[2]) { $entry.Candidate } else { $null }
-                    $newer = $false
-                    if ($candidate) { dpkg --compare-versions $candidate gt $parts[2] 2>$null; $newer = $LASTEXITCODE -eq 0 }
-                    [PSCustomObject]@{
-                        Name = $parts[1]; Version = $parts[2]; Publisher = ConvertTo-SecurityText $parts[3] 200; Source = 'dpkg'
-                        FixedCves = if ($used[$key]) { $used[$key] } else { $null }; SourcePackage = $sourcePackage
-                        Candidate = if ($newer) { $candidate } else { $null }
-                        Origin = if ($entry) { $entry.Origin } else { $null }
-                        UpdateAvailable = if ($entry) { $newer } else { $null }
-                        NoUpdateSource = if ($entry) { $entry.Origin -eq 'dpkg/status' } else { $null }
-                        Running = $null; RunUser = $null; Listening = $null
-                    }
-                }
-            })
-            # Only the installed versions stay in the cache.
-            if ($CachePath -and $dpkg.Count -gt 0) { try { $used | ConvertTo-Json -Compress | Set-Content -Path $CachePath -Encoding UTF8 } catch { } }
-            $dpkg
+            Get-DpkgSoftware -CachePath $CachePath
         } elseif (Get-Command -Name rpm -CommandType Application -ErrorAction SilentlyContinue) {
             rpm -qa --queryformat '%{NAME}\t%{VERSION}-%{RELEASE}\t%{VENDOR}\n' 2>$null | ForEach-Object {
                 $parts = $_ -split "`t"
@@ -1647,21 +1684,7 @@ function Get-SecuritySoftware {
         return
     }
 
-    # Programs and Features: machine-wide (64 and 32 bit) and per user (the loaded profiles, then the profiles of users who are
-    # not signed in: their programs - VS Code, Teams, Slack, a per-user Chrome - are installed for them only), and the Store apps.
-    $paths = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-    $paths += @(Get-ChildItem -Path Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' } |
-            ForEach-Object { "Registry::HKEY_USERS\$($_.PSChildName)\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" })
-    $software = @(Get-ItemProperty -Path $paths -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName } |
-        ForEach-Object {
-            [PSCustomObject]@{
-                Name      = ConvertTo-SecurityText $_.DisplayName 300
-                Version   = ConvertTo-SecurityText $_.DisplayVersion 100
-                Publisher = ConvertTo-SecurityText $_.Publisher 200
-                Source    = if ($_.PSPath -match 'HKEY_USERS') { 'registry (user)' } else { 'registry' }
-            }
-        })
+    [object[]]$software = @(Get-RegistrySoftware)
     try { $software += @(Get-OfflineUserSoftware) } catch { }
     try { $software += @(Get-AppxSoftware) } catch { }
     if ($FileScan) {
@@ -5539,6 +5562,195 @@ function Start-HealthCollection {
     }
 }
 
+function Get-SoftwareItems {
+    # The items of one source of the software (dpkg, rpm, flatpak, registry, registry (user), appx, docker), all of them or the ones
+    # of Names (agents 1.49.0+). The source is a parameter: the watch probe asks for the packages of the open findings, with the
+    # readers of the hourly collection, so an item is the same as there and the server sees no change.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Source,
+        [string[]]$Names = @(),
+        [string]$CachePath = ''
+    )
+
+    [string[]]$wanted = @($Names | Where-Object { $_ })
+    switch ($Source) {
+        'dpkg' { Get-DpkgSoftware -Names $wanted -CachePath $CachePath }
+        'rpm' {
+            if (-not (Get-Command -Name rpm -CommandType Application -ErrorAction SilentlyContinue)) { return }
+            [string[]]$safe = @($wanted | Where-Object { $_ -match '^[A-Za-z0-9][A-Za-z0-9+._-]*$' })
+            if ($safe.Count -eq 0) { return }
+            rpm -q --queryformat '%{NAME}\t%{VERSION}-%{RELEASE}\t%{VENDOR}\n' @($safe | ForEach-Object { $_ }) 2>$null | ForEach-Object {
+                $parts = $_ -split "`t"
+                if ($parts.Count -ge 3) { [PSCustomObject]@{ Name = $parts[0]; Version = $parts[1]; Publisher = ConvertTo-SecurityText $parts[2] 200; Source = 'rpm' } }
+            }
+        }
+        'flatpak' {
+            if (-not (Get-Command -Name flatpak -CommandType Application -ErrorAction SilentlyContinue)) { return }
+            flatpak list --app --system --columns=application,version,origin 2>$null | ForEach-Object {
+                $parts = $_ -split "`t"
+                if ($parts[0] -and $wanted -contains $parts[0]) { [PSCustomObject]@{ Name = $parts[0]; Version = if ($parts.Count -ge 2) { $parts[1] } else { $null }; Publisher = $null; Source = 'flatpak' } }
+            }
+        }
+        { $_ -in 'registry', 'registry (user)' } {
+            $found = @(Get-RegistrySoftware)
+            try { $found += @(Get-OfflineUserSoftware) } catch { }
+            $found | Where-Object { $_.Source -eq $Source -and $wanted -contains $_.Name }
+        }
+        'appx' { Get-AppxSoftware | Where-Object { $wanted -contains $_.Name } }
+        'docker' { Get-DockerSoftware | Where-Object { $wanted -contains $_.Name } }
+    }
+}
+
+function Get-WatchProbe {
+    # The light re-check (agents 1.49.0+, in a background job): the software the server named in the policy (`watch`), read again
+    # by the readers of the hourly collection, and the system. Nothing is compared or sent here (the agent does that): the job
+    # returns what is there now and what was asked, so what is missing is a package that is gone.
+    param (
+        [bool]$OnLinux,
+        # The `watch` of the policy as JSON: [source, name] (portable: [source, name, path]) and ["os", "os"].
+        [string]$WatchJson,
+        [string]$CachePath = '',
+        [int]$AgentPid = 0
+    )
+
+    $watch = @($WatchJson | ConvertFrom-Json)
+    $items = New-Object System.Collections.Generic.List[object]
+    $asked = New-Object System.Collections.Generic.List[object]
+    $missingFiles = New-Object System.Collections.Generic.List[object]
+    $os = $null
+    $bySource = @{}
+    foreach ($pair in $watch) {
+        $entry = @($pair)
+        if ($entry.Count -lt 2) { continue }
+        $kind = "$($entry[0])"
+        if ($kind -eq 'os') { try { $os = Get-SecurityOs -OnLinux $OnLinux | Select-Object -First 1 } catch { }; continue }
+        if ($kind -eq 'portable') {
+            # Only a file that is gone is known without reading it again (a version needs the scan of the hourly collection).
+            if ($entry.Count -ge 3 -and "$($entry[2])" -and -not (Test-Path -LiteralPath "$($entry[2])")) { $missingFiles.Add(@{ Source = 'portable'; Name = "$($entry[1])" }) }
+            continue
+        }
+        if (-not $bySource.ContainsKey($kind)) { $bySource[$kind] = New-Object System.Collections.Generic.List[string] }
+        $bySource[$kind].Add("$($entry[1])")
+    }
+    foreach ($kind in @($bySource.Keys)) {
+        # Snap asks the store (snap refresh --list): not a cheap check, left to the hourly collection.
+        if ($kind -eq 'snap') { continue }
+        $readOk = $true
+        $found = @()
+        try { $found = @(Get-SoftwareItems -Source $kind -Names $bySource[$kind].ToArray() -CachePath $CachePath) } catch { $readOk = $false }
+        # A source that could not be read says nothing: its packages are not reported as gone.
+        if (-not $readOk) { continue }
+        foreach ($item in $found) { if ($item) { $items.Add($item) } }
+        foreach ($name in $bySource[$kind]) { $asked.Add(@{ Source = $kind; Name = $name }) }
+    }
+    # What the hourly collection adds to a package (a remote tool that runs, a package with no source of updates): the same, or the hash differs.
+    try {
+        $remoteTool = '\b(anydesk|teamviewer|rustdesk|ultraviewer|supremo|splashtop|ammyy|radmin|dwservice|dwagent|screenconnect|connectwise control|logmein|remotepc|aeroadmin|getscreen|zoho assist|atera)\b'
+        if (@($items | Where-Object { $_.Name -match $remoteTool -or $_.NoUpdateSource }).Count -gt 0) {
+            $processes = @(Get-SecurityProcesses -OnLinux $OnLinux -AgentPid $AgentPid | Select-Object -First 1000)
+            $listening = @(Get-SecurityListening -OnLinux $OnLinux | Select-Object -First 1000)
+            Add-SecuritySoftwareContext -Software $items -Processes $processes -Listening $listening
+            if ($OnLinux) { Add-SecurityModifiedPackages -Software $items }
+        }
+    } catch { }
+
+    return @{ items = $items.ToArray(); asked = $asked.ToArray(); missing_files = $missingFiles.ToArray(); os = $os }
+}
+
+function Start-WatchProbe {
+    # The watch probe in a background job of idle priority (agents 1.49.0+), see Get-WatchProbe.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$WatchJson,
+        [bool]$InLinux = $OnLinux
+    )
+
+    return Start-AgentJob -Name 'watch' -Functions 'ConvertTo-SecurityText', 'Get-DpkgFixedCves', 'Get-AptPolicy', 'Get-DpkgSoftware', 'Get-RegistrySoftware', 'Get-OfflineUserSoftware', 'Get-AppxSoftware', 'Get-DockerSoftware', 'Get-SoftwareItems', 'Get-SecurityOs', 'Get-SecurityProcesses', 'Get-SecurityListening', 'Add-SecuritySoftwareContext', 'Add-SecurityModifiedPackages', 'Get-WatchProbe' -ArgumentList $InLinux, $WatchJson, "$AgentDir/security-cves.json", $PID -ScriptBlock {
+        param ($OnLinux, $WatchJson, $CachePath, $AgentPid)
+        try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Idle } catch { }
+        return Get-WatchProbe -OnLinux $OnLinux -WatchJson $WatchJson -CachePath $CachePath -AgentPid $AgentPid
+    }
+}
+
+function Send-WatchDelta {
+    # The result of the watch probe to the server as a partial delta (agents 1.49.0+): only what differs from what the server has
+    # (the state of the last hourly collection, then what the probes sent), software and the system apart. A partial delta moves no
+    # state, so the hourly collection stays the truth; the server judges the findings of these packages again within seconds.
+    param (
+        [Parameter(Mandatory = $true)]
+        $Result,
+        [Parameter(Mandatory = $true)]
+        [string]$Token
+    )
+
+    if (-not $script:WatchHashes) { $script:WatchHashes = @{} }
+    $acknowledged = Get-SecurityStateFile
+    # What the server has of an item: the hash a probe sent, else the one of the last hourly collection, '' when it has none.
+    $known = {
+        param ([string]$Source, [string]$Key)
+        if ($script:WatchHashes.ContainsKey("${Source}:$Key")) { return "$($script:WatchHashes["${Source}:$Key"])" }
+        $stored = $acknowledged[$Source]
+        if ($stored -and $stored.items.ContainsKey($Key)) { return "$($stored.items[$Key])" }
+        return ''
+    }
+    $sources = New-Object System.Collections.Generic.List[object]
+    $applied = @{}
+
+    # software
+    $upsert = New-Object System.Collections.Generic.List[object]
+    $remove = New-Object System.Collections.Generic.List[string]
+    $present = @{}
+    foreach ($item in @($Result.items)) {
+        if ($null -eq $item) { continue }
+        $key = Get-SecurityItemKey 'software' $item
+        $hash = Get-SecurityItemHash 'software' $item
+        $present[$key] = $true
+        if ((& $known 'software' $key) -ne $hash) {
+            $upsert.Add(@($key, $hash, $item))
+            $applied["software:$key"] = $hash
+        }
+    }
+    foreach ($entry in @(@($Result.asked) + @($Result.missing_files))) {
+        if ($null -eq $entry) { continue }
+        $key = Get-SecurityItemKey 'software' ([PSCustomObject]@{ Name = "$($entry.Name)"; Source = "$($entry.Source)" })
+        if ($present.ContainsKey($key)) { continue }
+        if ((& $known 'software' $key) -ne '') {
+            $remove.Add($key)
+            $applied["software:$key"] = ''
+        }
+    }
+    # The server takes at most 50 items of a partial delta: the rest comes with the hourly collection.
+    if ($upsert.Count + $remove.Count -gt 50) { return $false }
+    if ($upsert.Count -gt 0 -or $remove.Count -gt 0) {
+        $sources.Add([ordered]@{ source = 'software'; partial = $true; upsert = $upsert.ToArray(); remove = $remove.ToArray() })
+    }
+
+    # os (one item: the kernel or the build changed)
+    if ($Result.os) {
+        $key = Get-SecurityItemKey 'os' $Result.os
+        $hash = Get-SecurityItemHash 'os' $Result.os
+        if ((& $known 'os' $key) -ne $hash) {
+            $sources.Add([ordered]@{ source = 'os'; partial = $true; upsert = @(, @($key, $hash, $Result.os)); remove = [string[]]@() })
+            $applied["os:$key"] = $hash
+        }
+    }
+    if ($sources.Count -eq 0) { return $true }
+
+    try {
+        [void](Invoke-MdmApi -Method Post -Path 'device/security' -Token $Token -Body @{ collection_id = [guid]::NewGuid().ToString(); sources = $sources.ToArray(); logs = @() } -Gzip)
+    }
+    catch {
+        $status = $_.Exception.Data['MdmStatus']
+        # A server without the probe (403, 404, 422), one that is asked too often (429): the next probe, or the hourly collection, does it.
+        if ($status -in 403, 404, 422, 429) { return $false }
+        throw
+    }
+    foreach ($entry in $applied.GetEnumerator()) { $script:WatchHashes[$entry.Key] = $entry.Value }
+    Write-AgentLog ('Watch probe sent: {0} changed item(s)' -f $applied.Count)
+    return $true
+}
+
 function Start-SecurityCollection {
     param (
         # Events from this time on (the start of the previous collection that was sent).
@@ -5559,7 +5771,7 @@ function Start-SecurityCollection {
         $FileScan = $false
     )
 
-    return Start-AgentJob -Name 'security' -Functions 'ConvertTo-SecurityText', 'Get-DpkgFixedCves', 'Get-AptPolicy', 'Get-OfflineUserSoftware', 'Get-AppxSoftware', 'Get-PortableSoftware', 'Get-PortableSoftwareLinux', 'Get-PortableUnique', 'Get-LinuxFirewall', 'Test-LinuxDeviceEncrypted', 'Get-LinuxUnencryptedMounts', 'Get-AptUpdateState', 'Add-SecuritySoftwareContext', 'Add-SecurityModifiedPackages', 'Get-SecurityOs', 'Get-SecuritySoftware', 'Get-DockerSoftware', 'Get-SecurityProcesses', 'Get-SecurityListening', 'Get-SecurityStartup', 'Get-SecurityAdmins', 'Get-SecurityPosture', 'Get-SecurityShortHash', 'Get-Sha256Hex', 'Get-SecurityDockerLogs', 'Get-SecurityWebLogs', 'Get-SecurityLogs', 'Get-SecurityInventory' -ArgumentList $OnLinux, $Since, $PID, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, "$AgentDir/security-cves.json", "$AgentDir/apt-update.json", $FileScan, "$AgentDir/security-logs.json" -ScriptBlock {
+    return Start-AgentJob -Name 'security' -Functions 'ConvertTo-SecurityText', 'Get-DpkgFixedCves', 'Get-AptPolicy', 'Get-OfflineUserSoftware', 'Get-AppxSoftware', 'Get-RegistrySoftware', 'Get-DpkgSoftware', 'Get-PortableSoftware', 'Get-PortableSoftwareLinux', 'Get-PortableUnique', 'Get-LinuxFirewall', 'Test-LinuxDeviceEncrypted', 'Get-LinuxUnencryptedMounts', 'Get-AptUpdateState', 'Add-SecuritySoftwareContext', 'Add-SecurityModifiedPackages', 'Get-SecurityOs', 'Get-SecuritySoftware', 'Get-DockerSoftware', 'Get-SecurityProcesses', 'Get-SecurityListening', 'Get-SecurityStartup', 'Get-SecurityAdmins', 'Get-SecurityPosture', 'Get-SecurityShortHash', 'Get-Sha256Hex', 'Get-SecurityDockerLogs', 'Get-SecurityWebLogs', 'Get-SecurityLogs', 'Get-SecurityInventory' -ArgumentList $OnLinux, $Since, $PID, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, "$AgentDir/security-cves.json", "$AgentDir/apt-update.json", $FileScan, "$AgentDir/security-logs.json" -ScriptBlock {
         param ($OnLinux, $Since, $AgentPid, $InContainer, $SendLogs, $PolicyJson, $CursorsJson, $CachePath, $AptStatePath, $FileScan, $LogsPath)
         try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Idle } catch { }
         $data = Get-SecurityInventory -OnLinux $OnLinux -CachePath $CachePath -Since $Since -AgentPid $AgentPid -InContainer $InContainer -SendLogs $SendLogs -PolicyJson $PolicyJson -CursorsJson $CursorsJson -AptStatePath $AptStatePath -FileScan $FileScan
@@ -5835,6 +6047,8 @@ function Send-SecurityInventory {
     }
     foreach ($source in $acknowledged.Keys) { if (-not $kept.ContainsKey($source)) { $kept[$source] = $acknowledged[$source] } }
     Write-AgentFile -Path "$AgentDir/security-state.json" -Text ($kept | ConvertTo-Json -Depth 4 -Compress)
+    # What the probes sent is in the state now (the hourly collection is the truth).
+    $script:WatchHashes = @{}
     # The logs are read on from where the server took them.
     if ($response.cursors) {
         $cursors = Get-SecurityCursors
@@ -9309,6 +9523,10 @@ function Start-Agent {
     $nextSecurity = if ($securityState -and $securityState.SentAt -le (Get-Date)) { $securityState.SentAt.AddSeconds($SecurityInterval) } else { (Get-Date).AddMinutes(3) }
     $securityJob = $null
     $securityStarted = $null
+    # The watch probe (agents 1.49.0+): the software of the open findings read again between two hourly collections.
+    $watchJob = $null
+    $watchStarted = Get-Date
+    $nextWatch = (Get-Date).AddMinutes(2)
     $lastReport = [DateTime]::MinValue
     $realtime = $null
     $nextConnect = Get-Date
@@ -9467,6 +9685,39 @@ function Start-Agent {
                 $sendLogs = (Get-SecurityLogsLevel) -eq 'on'
                 $policy = if ($sendLogs) { Get-SecurityPolicy -Token $Token } else { $null }
                 $securityJob = Start-SecurityCollection -Since $since -InContainer ($virtualization -and $virtualization.Type -eq 'container') -FileScan ((Get-FileScanLevel) -eq 'on') -SendLogs ($sendLogs -and $null -ne $policy) -PolicyJson $(if ($policy) { $policy | ConvertTo-Json -Depth 6 -Compress } else { '' }) -CursorsJson ((Get-SecurityCursors) | ConvertTo-Json -Compress)
+            }
+
+            # The watch probe: what the policy lists (the software of the open findings) is read again and a difference is sent at once,
+            # so a finding does not wait for the next hourly collection. Not while the hourly collection runs.
+            if ($watchJob -and $watchJob.State -ne 'Running') {
+                try {
+                    if ($watchJob.State -eq 'Completed') {
+                        $result = Receive-Job -Job $watchJob | Select-Object -Last 1
+                        if ($result) { [void](Send-WatchDelta -Result $result -Token $Token) }
+                    } else {
+                        Write-AgentLog "Watch probe failed: $($watchJob.ChildJobs[0].JobStateInfo.Reason)"
+                    }
+                }
+                catch { Write-AgentLog "Watch probe not sent: $($_.Exception.Message)" }
+                Remove-Job -Job $watchJob -Force
+                $watchJob = $null
+            }
+            elseif ($watchJob -and ((Get-Date) - $watchStarted).TotalMinutes -ge 5) {
+                Write-AgentLog 'Watch probe ended: it ran for more than 5 minutes'
+                Stop-Job -Job $watchJob -ErrorAction SilentlyContinue
+                Remove-Job -Job $watchJob -Force
+                $watchJob = $null
+            }
+            if (-not $watchJob -and -not $securityJob -and (Get-Date) -ge $nextWatch) {
+                $nextWatch = (Get-Date).AddSeconds($WatchInterval)
+                try {
+                    $policyNow = Invoke-MdmApi -Method Get -Path 'device/security/policy' -Token $Token
+                    if ($policyNow -and $policyNow.watch -and @($policyNow.watch).Count -gt 0) {
+                        $watchStarted = Get-Date
+                        $watchJob = Start-WatchProbe -WatchJson (ConvertTo-Json -InputObject @($policyNow.watch) -Compress -Depth 4)
+                    }
+                }
+                catch { Write-AgentLog "Watch probe not started: $($_.Exception.Message)" }
             }
 
             if ($script:SyncRequest -and $script:SyncRequest.Phase -eq 'collecting' -and $script:SyncRequest.InventoryDone -and -not $healthJob) {

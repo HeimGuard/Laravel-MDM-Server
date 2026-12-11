@@ -8,7 +8,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ## [Unreleased]
 
 ### Added
-- Watch probe (server side; agents 1.49.0+): the policy lists the software of the open findings and the agent can send a partial delta with just those items between two hourly collections, so a finding closes or opens within minutes. The hourly collection is unchanged.
+- Agent 1.49.0: watch probe. Every 5 minutes the agent asks the policy for `watch` (the software of the open findings and the system) and, when there is any, reads just those packages again in an idle-priority job with the readers of the hourly collection (`Get-SoftwareItems -Source -Names`: dpkg, rpm, flatpak, registry, appx, docker; portable programs only when the file is gone; snap is left to the hourly collection). A difference goes to the server as a partial delta, so a finding closes or opens within minutes. The hourly collection is unchanged. Not run: `pwsh` is not available where this was written.
 
 ### Changed
 - The advice of a finding for a package of the distribution is `sudo apt update && sudo apt upgrade`, as the updates of the agent and the usual way are (it was `full-upgrade`, which can also remove packages); `full-upgrade` is mentioned only for a package that apt keeps back.
