@@ -5,6 +5,7 @@ namespace App\Livewire;
 use App\Models\AlertEvent;
 use App\Models\AlertRule;
 use App\Models\Device;
+use App\Models\DeviceCommand;
 use App\Models\Enrolment;
 use App\Support\Audit;
 use App\Support\InstallCommands;
@@ -139,12 +140,16 @@ class ShowDevices extends Component
         $firing = AlertEvent::query()->with('rule')->whereNull('resolved_at')
             ->whereIn('alert_rule_id', AlertRule::query()->where('user_id', auth()->id())->select('id'))
             ->get()->groupBy('device_id');
+        // The tasks the agents are running now (sent or running; a queued one or an offline device shows nothing), one query.
+        $running = DeviceCommand::query()->whereIn('status', ['sent', 'running'])
+            ->whereIn('device_id', $this->devices->reject(fn (Device $device) => $device->offline)->pluck('id'))
+            ->get()->groupBy('device_id');
         $preloaded = SmartAlerts::preload();
         // The lists of the reports the alerts look at (updates, services, containers, disk health): one query for all devices.
         Device::loadSections($this->devices);
         $this->listData = [];
         foreach ($this->devices as $device) {
-            $this->listData[$device->id] = $this->row($device, $firing, $preloaded);
+            $this->listData[$device->id] = $this->row($device, $firing, $preloaded, $running->get($device->id, collect()));
         }
     }
 
@@ -170,7 +175,7 @@ class ShowDevices extends Component
     /**
      * One item of the device list: the device, what needs attention and what the search finds.
      */
-    private function row(Device $device, Collection $firing, array $preloaded): array
+    private function row(Device $device, Collection $firing, array $preloaded, Collection $running): array
     {
         $alerts = empty($device->data) ? [] : SmartAlerts::for($device, null, $preloaded);
         $flags = [];
@@ -193,6 +198,7 @@ class ShowDevices extends Component
 
         return [
             'flags' => $flags,
+            'activity' => $running->map(fn (DeviceCommand $command) => $command->label)->values()->all(),
             'ip' => $addresses,
             'searchText' => mb_strtolower(implode(' ', [$device->displayName, $device->name, $device->os, $addresses, implode(' ', $device->publicAddresses), implode(' ', $device->tagList)])),
         ];
@@ -223,7 +229,7 @@ class ShowDevices extends Component
         }
 
         $rows = $this->devices->sortBy(fn (Device $device) => self::listOrder($device))->map(function (Device $device) {
-            $data = $this->listData[$device->id] ?? ['flags' => [], 'ip' => null, 'searchText' => mb_strtolower($device->displayName)];
+            $data = $this->listData[$device->id] ?? ['flags' => [], 'activity' => [], 'ip' => null, 'searchText' => mb_strtolower($device->displayName)];
 
             return ['device' => $device, 'attention' => $device->offline || collect($data['flags'])->contains(fn ($flag) => in_array($flag['severity'], ['danger', 'warning'], true))] + $data;
         })->values();

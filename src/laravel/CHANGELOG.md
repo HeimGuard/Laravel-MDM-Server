@@ -14,6 +14,8 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ### Added
 - Dashboard widget **Devices chart**: a pie chart of the OK against not OK devices (offline, or with an alert of severity warning or worse) or of the share of the operating systems (setting `mode`: `status` or `os`).
 - The API page exports the API routes as OpenAPI, Insomnia or Restfox.
+- The device list shows a spinner, next to the syslog and attention icons, while a task of the device runs (sent or running: updates, scripts, restarts); its title is the task. Offline devices and queued tasks show nothing.
+- The remediation script *Allow Docker actions* sets `docker_actions` to "on" in the agent's config.json (agents 1.47.0+); the owner approves the changed config in the portal.
 
 ### Fixed
 - System > Backup with PostgreSQL failed in the Docker image with `pg_dump: not found`: the image has the PostgreSQL 17 client.
