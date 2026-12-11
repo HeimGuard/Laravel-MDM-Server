@@ -62,7 +62,9 @@ FROM php AS runtime
 
 # pgloader: copies an SQLite database into PostgreSQL once, when DB_CONNECTION is changed to pgsql (entrypoint).
 # rsyslog: receives syslog from other servers and devices (UDP/TCP 5514), see docs/server.md.
-RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog \
+# postgresql17-client: pg_dump for System > Backup with PostgreSQL (the compose file runs PostgreSQL 17; without it the backup
+# job failed with "pg_dump: not found").
+RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog postgresql17-client \
     && adduser -D -H -u 1000 -s /sbin/nologin app \
     && mkdir -p /run/nginx /var/lib/nginx/tmp /var/log/nginx \
     && chown -R app:app /run/nginx /var/lib/nginx /var/log/nginx

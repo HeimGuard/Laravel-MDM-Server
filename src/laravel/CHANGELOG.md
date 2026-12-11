@@ -16,6 +16,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - The API page exports the API routes as OpenAPI, Insomnia or Restfox.
 
 ### Fixed
+- System > Backup with PostgreSQL failed in the Docker image with `pg_dump: not found`: the image has the PostgreSQL 17 client.
 - Creating and editing a user in the admin answered 403 for a system admin (the check used a policy that did not exist): `UserPolicy` now allows it to system admins only. The form no longer shows the password fields twice.
 - The Security tab of a device no longer lists the findings of a device that has not reported for `security_stale_days`: they are stale, not what needs attention.
 - Downloading a backup with the name `..` answered 500 instead of 404.
