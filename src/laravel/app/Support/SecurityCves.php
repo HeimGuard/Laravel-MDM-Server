@@ -485,7 +485,7 @@ class SecurityCves
         $lines = [];
         if (in_array('update_available', $statuses, true)) {
             $lines[] = match ($source) {
-                'dpkg' => 'Update: sudo apt update && sudo apt full-upgrade',
+                'dpkg' => 'Update: sudo apt update && sudo apt upgrade (sudo apt full-upgrade only if apt keeps the package back: it is in apt list --upgradable, but apt upgrade does not install it)',
                 'snap' => 'Update: sudo snap refresh '.($first['Name'] ?? ''),
                 'flatpak' => 'Update: flatpak update',
                 // Found by the file scan (agents 1.34.0+): nothing installed it and nothing updates it.
@@ -496,7 +496,7 @@ class SecurityCves
             };
         }
         if (in_array('fix_via_pro', $statuses, true)) {
-            $lines[] = 'The fix is only in Ubuntu Pro (ESM): attach the machine (sudo pro attach) and run sudo apt update && sudo apt full-upgrade.';
+            $lines[] = 'The fix is only in Ubuntu Pro (ESM): attach the machine (sudo pro attach) and run sudo apt update && sudo apt upgrade.';
         }
         if (in_array('modified', $statuses, true)) {
             $lines[] = 'The files of the package were replaced after it was installed (dpkg --verify), so the version dpkg recorded ('
@@ -516,7 +516,7 @@ class SecurityCves
             $name = (string) ($first['Name'] ?? '');
             $lines[] = 'The channel of the snap ('.($first['Channel'] ?? '').') has no fixed version: switch to a newer track that has it (snap info '.$name.' lists them; sudo snap refresh '.$name.' --channel=<track>/stable), or remove the snap if it is not needed.';
         } elseif (in_array('no_fix', $statuses, true) && array_filter($items, fn ($item) => self::isKernelImage($item))) {
-            $lines[] = 'The distribution has not released a fixed kernel yet: nothing to remove (this is the running kernel). Install it when it comes (sudo apt update && sudo apt full-upgrade, then reboot), use Livepatch / Ubuntu Pro if it covers the kernel, and keep untrusted users and workloads off the machine meanwhile.';
+            $lines[] = 'The distribution has not released a fixed kernel yet: nothing to remove (this is the running kernel). Install it when it comes (sudo apt update && sudo apt upgrade, then reboot), use Livepatch / Ubuntu Pro if it covers the kernel, and keep untrusted users and workloads off the machine meanwhile.';
         } elseif (in_array('no_fix', $statuses, true)) {
             $line = 'The distribution or vendor has not released a fix yet: uninstall '.($names !== '' ? $names : 'it').' if it is not needed, use Ubuntu Pro if it covers the package, or restrict its use';
             $line .= preg_match('/magick/i', (string) ($first['SourcePackage'] ?? $first['Name'] ?? '')) ? ' (policy.xml of ImageMagick).' : '.';

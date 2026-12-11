@@ -158,7 +158,7 @@ Kernel builds that are installed but **not running** (`linux-image-7.0.0-22-gene
 The binary packages of one source package (`imagemagick`, `libsoup-3.0-0` and `libsoup-3.0-common`) are **one finding** that lists
 the packages and the CVEs. Findings that were one per package move to it on the next scan: the one that was acknowledged
 (else the oldest) keeps its history and its acknowledgement. The remediation of a finding says what to do by where the package
-comes from: `sudo apt update && sudo apt full-upgrade`, `sudo snap refresh <name>`, a new version from the vendor for a package
+comes from: `sudo apt update && sudo apt upgrade` (`full-upgrade` only for a package that apt keeps back; it is what the agent runs too, `apt-get upgrade`), `sudo snap refresh <name>`, a new version from the vendor for a package
 without a repository, or (no fix yet) to uninstall it if it is not needed, use Ubuntu Pro or restrict its use.
 
 **Failed `apt-get update` (agents 1.28.0+).** The agent keeps the result of its last `apt-get update`; when it fails the scanner

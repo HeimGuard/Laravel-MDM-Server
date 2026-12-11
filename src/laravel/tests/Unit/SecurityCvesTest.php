@@ -137,7 +137,7 @@ class SecurityCvesTest extends TestCase
 
         $deb = ['Name' => 'foo', 'Version' => '1.0-1', 'Source' => 'dpkg', 'Origin' => 'Ubuntu', 'Candidate' => '1.2-1'];
         $update = SecurityCves::affecting([$this->cve('CVE-9', [[null, '1.1', null]])], $deb, 'noble');
-        $this->assertSame('Update: sudo apt update && sudo apt full-upgrade', SecurityCves::remediation([$deb], $update));
+        $this->assertSame('Update: sudo apt update && sudo apt upgrade (sudo apt full-upgrade only if apt keeps the package back: it is in apt list --upgradable, but apt upgrade does not install it)', SecurityCves::remediation([$deb], $update));
     }
 
     public function test_a_package_whose_files_were_replaced_is_not_judged_by_its_recorded_version(): void
