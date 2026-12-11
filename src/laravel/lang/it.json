@@ -1181,5 +1181,11 @@
     "No online agent": "Nessun agente online",
     "The queue driver can only count the waiting jobs, it cannot list them.": "Il driver di coda può solo contare i job in attesa, non elencarli.",
     "Processing": "In elaborazione",
-    "Delayed": "Ritardato"
+    "Delayed": "Ritardato",
+    "Devices chart": "Grafico dei dispositivi",
+    "OK against not OK devices, or the operating systems": "Dispositivi OK contro non OK, o i sistemi operativi",
+    "OK": "OK",
+    "Not OK": "Non OK",
+    "Operating systems": "Sistemi operativi",
+    "OK against not OK": "OK contro non OK"
 }

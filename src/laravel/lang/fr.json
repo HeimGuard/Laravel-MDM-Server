@@ -1181,5 +1181,11 @@
     "No online agent": "Aucun agent en ligne",
     "The queue driver can only count the waiting jobs, it cannot list them.": "Le pilote de file ne peut que compter les tâches en attente, pas les lister.",
     "Processing": "En cours",
-    "Delayed": "Différé"
+    "Delayed": "Différé",
+    "Devices chart": "Graphique des appareils",
+    "OK against not OK devices, or the operating systems": "Appareils OK contre non OK, ou les systèmes d'exploitation",
+    "OK": "OK",
+    "Not OK": "Pas OK",
+    "Operating systems": "Systèmes d'exploitation",
+    "OK against not OK": "OK contre pas OK"
 }

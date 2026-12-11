@@ -16,6 +16,9 @@ acknowledged: the count per severity, the most severe ones listed with their dev
 **Security**). Its settings are the least severe finding listed (`severity`, default medium) and how
 many to list (`list`, default 5; 0 hides the list).
 
+**Devices chart** is a pie chart of the devices: `mode` = `status` (default) shows OK against not OK (a device is not OK
+when it is offline or has a smart alert of severity warning or worse), `mode` = `os` the share of the operating systems.
+
 New widgets are Blade components in `app/View/Components/Widgets` and show up in the editor
 automatically. The package comes from the `packistry` Composer repository configured in
 `composer.json`.
