@@ -7,6 +7,9 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+### Added
+- Watch probe (server side; agents 1.49.0+): the policy lists the software of the open findings and the agent can send a partial delta with just those items between two hourly collections, so a finding closes or opens within minutes. The hourly collection is unchanged.
+
 ### Changed
 - The advice of a finding for a package of the distribution is `sudo apt update && sudo apt upgrade`, as the updates of the agent and the usual way are (it was `full-upgrade`, which can also remove packages); `full-upgrade` is mentioned only for a package that apt keeps back.
 - API: `GET /api/v1/findings` is `status=open` by default, as the Security page: what needs attention, without resolved, acknowledged and stale findings (the findings of a device that has not reported for `security_stale_days`). The other statuses of the page (`acknowledged`, `resolved`, `unresolved`, `stale`) and `all` are asked with `status`.

@@ -291,6 +291,17 @@ over feed over bundled), and a bundled rule the feed replaced comes back when it
 - Each matching item is its own finding, told apart by the key fields of its source (software:
   name and source; processes: name, path and command line; ports: protocol, address and port; ...).
 
+### Watch probe (agents 1.49.0+)
+
+The hourly collection stays the truth. Between two of them the agent re-reads only the software the open findings are about,
+so a finding closes (an update, a removal) or opens (a version downgraded) within minutes: the policy lists them in `watch`
+(`SoftwareWatchService`, at most 50, most severe first, `['os','os']` for the kernel) and the agent sends them as a **partial
+delta** (`partial: true`, source `software` or `os`). The server applies it to the stored inventory without moving the state
+of the source (a partial delta is not acknowledged), and judges again only the findings of the touched packages and their siblings
+of the same source package (`SecurityScanner::scanItems`). The probe reads the items by the same function as the full collection,
+so both give the same item; when a full delta still does not add up, the state of the source is dropped and the agent sends the
+source whole (the resync that exists already). A partial delta is limited to one per 15 s per device.
+
 ### Syslog from other servers and devices
 
 Servers without an agent, routers, firewalls and NAS devices can send their syslog (RFC 3164 and 5424) to the server. `rsyslog`

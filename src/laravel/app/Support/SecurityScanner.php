@@ -10,6 +10,7 @@ use App\Models\SecurityFinding;
 use App\Models\SecurityInventory;
 use App\Models\SecurityRule;
 use App\Services\InventoryService;
+use App\Services\SoftwareWatchService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -27,17 +28,29 @@ class SecurityScanner
     /** At most this many findings per rule and device (a rule that matches everything). */
     public const MAX_FINDINGS_PER_RULE = 50;
 
+    /** The sources a partial delta may carry (the software of the light check, and the operating system: its kernel judges the kernel packages) and its size. */
+    public const PARTIAL_SOURCES = ['software', 'os'];
+
+    public const PARTIAL_LIMIT = 50;
+
     /**
      * The collection policy for the agents: what to send of the logs. Nothing when the portal takes no logs.
      *
-     * @return array{version: string, sources: array<string, array<int, string|int>|null>}
+     * @return array{version: string, sources: array<string, array<int, string|int>|null>, watch?: array<int, array<int, string>>, watch_version?: string}
      */
-    public static function policy(): array
+    public static function policy(?Device $device = null): array
     {
         SecurityRule::syncBuiltIn();
         $parsers = self::logsAllowed() ? SecurityRule::query()->enabled()->parsers()->get()->pluck('definition') : collect();
+        $policy = SecurityParsers::policy($parsers);
 
-        return SecurityParsers::policy($parsers);
+        // The software of the open findings, for the light re-check of the agent (agents 1.49.0+, see SoftwareWatchService).
+        if ($device !== null && $device->watchesSoftware && ($watch = SoftwareWatchService::forDevice($device)) !== []) {
+            $policy['watch'] = $watch;
+            $policy['watch_version'] = SoftwareWatchService::version($watch);
+        }
+
+        return $policy;
     }
 
     /** Settings (days; 0 is off): an acknowledged finding is open again after this long, a device that has not reported for this long has stale findings. */
@@ -124,9 +137,13 @@ class SecurityScanner
         $isKey = fn ($key) => is_string($key) && (preg_match('/^[0-9a-f]{16}$/', $key) || $key === SecurityInventory::POSTURE_KEY);
         foreach ($sources as $delta) {
             $source = is_array($delta) ? ($delta['source'] ?? null) : null;
+            // A partial delta (agents 1.49.0+): some items of the source re-read by the light check. It has no state or base:
+            // it does not move the state the next full delta is checked against.
+            $partial = is_array($delta) && ($delta['partial'] ?? false) === true;
             if (! in_array($source, SecurityInventory::SOURCES, true) || isset($clean[$source])
-                || ! is_string($delta['state'] ?? null) || ! preg_match('/^[0-9a-f]{64}$/', $delta['state'])
-                || (isset($delta['base']) && (! is_string($delta['base']) || ! preg_match('/^[0-9a-f]{64}$/', $delta['base'])))) {
+                || ($partial && ! in_array($source, self::PARTIAL_SOURCES, true))
+                || (! $partial && (! is_string($delta['state'] ?? null) || ! preg_match('/^[0-9a-f]{64}$/', $delta['state'])
+                    || (isset($delta['base']) && (! is_string($delta['base']) || ! preg_match('/^[0-9a-f]{64}$/', $delta['base'])))))) {
                 $problem = (is_string($source) ? mb_substr($source, 0, 20) : 'a source').': unknown, twice, or without a valid state / base';
 
                 return null;
@@ -146,16 +163,18 @@ class SecurityScanner
                 $upsert[] = [$row[0], $row[1], SecurityInventory::sanitizeItem($source, $row[2])];
             }
             $remove = array_values(array_filter($delta['remove'] ?? [], $isKey));
-            if (count($upsert) > SecurityInventory::LIMITS[$source] || count($remove) > SecurityInventory::LIMITS[$source] * 2) {
-                $problem = "{$source}: ".count($upsert).' items, at most '.SecurityInventory::LIMITS[$source];
+            $limit = $partial ? self::PARTIAL_LIMIT : SecurityInventory::LIMITS[$source];
+            if (count($upsert) > $limit || count($remove) > $limit * ($partial ? 1 : 2)) {
+                $problem = "{$source}: ".count($upsert).' items, at most '.$limit;
 
                 return null;
             }
             $clean[$source] = [
                 'source' => $source,
-                'state' => $delta['state'],
-                'base' => $delta['base'] ?? null,
-                'full' => (bool) ($delta['full'] ?? false),
+                'state' => $partial ? null : $delta['state'],
+                'base' => $partial ? null : ($delta['base'] ?? null),
+                'full' => ! $partial && (bool) ($delta['full'] ?? false),
+                'partial' => $partial,
                 'upsert' => $upsert,
                 'remove' => $remove,
             ];
@@ -177,7 +196,7 @@ class SecurityScanner
         $states = is_array($states) ? $states : (is_string($states) ? (json_decode($states, true) ?: []) : []);
         $wrong = [];
         foreach ($sources as $delta) {
-            if (! self::follows($states[$delta['source']] ?? null, $delta)) {
+            if (empty($delta['partial']) && ! self::follows($states[$delta['source']] ?? null, $delta)) {
                 $wrong[] = $delta['source'];
             }
         }
@@ -222,6 +241,9 @@ class SecurityScanner
 
             foreach ($sources as $delta) {
                 $source = $delta['source'];
+                if (! empty($delta['partial'])) {
+                    continue;
+                }
                 if (! self::follows($states[$source] ?? null, $delta)) {
                     throw new SecurityStateMismatch($source);
                 }
@@ -260,12 +282,128 @@ class SecurityScanner
      */
     public static function ingest(Device $device, array $sources, array $events = []): array
     {
+        $partials = array_values(array_filter($sources, fn (array $delta) => ! empty($delta['partial'])));
+        $sources = array_values(array_filter($sources, fn (array $delta) => empty($delta['partial'])));
+        if ($partials !== [] && $sources === [] && $events === []) {
+            // Only the light re-check of the agent: nothing but the items it names is looked at.
+            return self::scanItems($device, self::applyPartial($device, $partials));
+        }
         $changes = self::applyDeltas($device, $sources);
+        $touched = self::applyPartial($device, $partials);
         // The events stored before these: what "not seen in N days" (unseen_days) compares with.
         $before = (int) SecurityEvent::query()->max('id');
         SecurityEvent::record($device, $events);
+        $counts = self::scan($device, $events, $changes, $before);
+        if ($touched !== []) {
+            $more = self::scanItems($device, $touched);
+            $counts = ['opened' => $counts['opened'] + $more['opened'], 'resolved' => $counts['resolved'] + $more['resolved']];
+        }
 
-        return self::scan($device, $events, $changes, $before);
+        return $counts;
+    }
+
+    /**
+     * The partial deltas of a collection: the named items are stored (nothing else of the source changes, and the state the
+     * next full delta follows stays what it was: a full delta that does not add up to the stored items is refused as a
+     * mismatch and the source is sent whole, see forgetState). Not stored for a device that sent no inventory yet.
+     *
+     * @param  array<int, array>  $partials  from normalizeSources
+     * @return array<string, array{old: array<int, array>, new: array<int, array>}> the items before and after, by source
+     */
+    public static function applyPartial(Device $device, array $partials): array
+    {
+        $changes = [];
+        if ($partials === [] || ! SecurityInventory::query()->where('device_id', $device->id)->exists()) {
+            return $changes;
+        }
+        DB::transaction(function () use ($device, $partials, &$changes) {
+            SecurityInventory::query()->where('device_id', $device->id)->lockForUpdate()->first();
+            foreach ($partials as $delta) {
+                $stored = InventoryService::apply($device->getMorphClass(), $device->id, $delta['source'], $delta['upsert'], $delta['remove'], false);
+                $changes[$delta['source']] = ['old' => $stored['old'], 'new' => array_column($delta['upsert'], 2)];
+            }
+        });
+
+        return $changes;
+    }
+
+    /**
+     * What a source is stored as is not what the agent has (a partial delta stored something its next full one does not add up
+     * to): the stored state is dropped, so the next collection is refused with this source to be sent whole.
+     */
+    public static function forgetState(Device $device, string $source): void
+    {
+        DB::transaction(function () use ($device, $source) {
+            $inventory = SecurityInventory::query()->where('device_id', $device->id)->lockForUpdate()->first();
+            if ($inventory !== null) {
+                $states = $inventory->states ?? [];
+                unset($states[$source]);
+                $inventory->states = $states;
+                $inventory->save();
+            }
+        });
+    }
+
+    /**
+     * The rules that judge groups of packages (CVEs, groups of a tool) on the items a partial delta changed, with the other items of
+     * their groups (the CVEs of a package are judged with its siblings of one source package): a finding of such a group is
+     * resolved when the package is gone or fixed, and opened or updated when a vulnerable version came. The other rules and the
+     * thresholds are left to the next full collection.
+     *
+     * @param  array<string, array{old: array<int, array>, new: array<int, array>}>  $changes  from applyPartial
+     * @return array{opened: int, resolved: int}
+     */
+    public static function scanItems(Device $device, array $changes): array
+    {
+        $counts = ['opened' => 0, 'resolved' => 0];
+        $inventory = SecurityInventory::query()->where('device_id', $device->id)->first();
+        if ($changes === [] || $inventory === null) {
+            return $counts;
+        }
+        $all = $inventory->items('software');
+        $touchedItems = [...($changes['software']['old'] ?? []), ...($changes['software']['new'] ?? [])];
+        // The running kernel changed (a restart): the kernel packages are judged again (an old kernel is no hole once it does not run).
+        if (isset($changes['os']) && ($changes['os']['old'][0]['Kernel'] ?? null) !== ($changes['os']['new'][0]['Kernel'] ?? null)) {
+            $touchedItems = [...$touchedItems, ...array_filter($all, fn ($item) => str_starts_with(strtolower((string) ($item['Name'] ?? '')), 'linux-'))];
+        }
+        // The device reports: what was stale is current.
+        SecurityFinding::query()->where('device_id', $device->id)->whereNotNull('stale_at')->update(['stale_at' => null]);
+        if ($touchedItems === []) {
+            return $counts;
+        }
+        SecurityRule::syncBuiltIn();
+        $context = self::context($device);
+        $open = null;
+        foreach (SecurityRule::scanPlan() as $plan) {
+            $rule = $plan['rule'];
+            $definition = $rule->definition;
+            if ($plan['event'] || $plan['source'] !== 'software' || ! $plan['enabled'] || ! ($plan['platform'] === 'any' || $plan['platform'] === $device->platform)
+                || self::allowed($rule, $device) || isset($definition['threshold']) || ! (isset($definition['cves']) || isset($definition['group']))) {
+                continue;
+            }
+            $touched = [];
+            foreach ($touchedItems as $item) {
+                $touched[self::groupOf($definition, $item)[0]] = true;
+            }
+            $subset = array_values(array_filter($all, fn ($item) => isset($touched[self::groupOf($definition, $item)[0]])));
+            $open ??= self::openFindings($device);
+            $findings = $open->get($rule->id, collect());
+            $result = self::guard($rule, $device, function () use ($device, $rule, $definition, $subset, $touched, $findings, $context) {
+                $found = self::matches($definition, $subset, $context);
+                $byFingerprint = $findings->keyBy('fingerprint');
+                $room = max(0, self::MAX_FINDINGS_PER_RULE - $byFingerprint->count());
+                $opened = self::write($device, $rule, $found, $byFingerprint, $room);
+
+                return ['opened' => $opened, 'resolved' => self::resolve($findings->filter(fn ($finding) => isset($touched[$finding->fingerprint]) && ! isset($found[$finding->fingerprint])))];
+            });
+            self::add($counts, $result);
+        }
+        if ($counts['opened'] + $counts['resolved'] > 0) {
+            SoftwareWatchService::forget($device->id);
+            LiveUpdates::device($device->id, 'security');
+        }
+
+        return $counts;
     }
 
     /** A rule is checked in full again at least this often (a safety net for the incremental scan). */
@@ -654,10 +792,7 @@ class SecurityScanner
                     continue;
                 }
             }
-            $group = isset($definition['group']) ? self::groupName($definition['group'], $item) : null;
-            // The signed kernel is built from the unsigned one: linux-image-* (linux-signed) and linux-headers-* (linux) are one finding.
-            $name = $group ?? (strtolower((string) ($item['Source'] ?? '')) === 'dpkg' && ($item['SourcePackage'] ?? '') !== '' ? SecurityCves::trackerSource($item['SourcePackage']) : ($item['Name'] ?? ''));
-            $fingerprint = hash('sha256', implode("\x1f", [$definition['key'], mb_strtolower((string) $name), mb_strtolower((string) ($group !== null ? '' : ($item['Source'] ?? '')))]));
+            [$fingerprint, $group] = self::groupOf($definition, $item);
             $groups[$fingerprint]['items'][] = $item;
             $groups[$fingerprint]['legacy'][] = SecurityRules::fingerprint($definition, $item);
             $groups[$fingerprint]['group'] = $group;
@@ -714,6 +849,20 @@ class SecurityScanner
         }
 
         return $found;
+    }
+
+    /**
+     * The fingerprint of the finding an item belongs to (the packages of one source package, or of one tool) and its group, if the rule has groups.
+     *
+     * @return array{0: string, 1: ?string}
+     */
+    private static function groupOf(array $definition, array $item): array
+    {
+        $group = isset($definition['group']) ? self::groupName($definition['group'], $item) : null;
+        // The signed kernel is built from the unsigned one: linux-image-* (linux-signed) and linux-headers-* (linux) are one finding.
+        $name = $group ?? (strtolower((string) ($item['Source'] ?? '')) === 'dpkg' && ($item['SourcePackage'] ?? '') !== '' ? SecurityCves::trackerSource($item['SourcePackage']) : ($item['Name'] ?? ''));
+
+        return [hash('sha256', implode("\x1f", [$definition['key'], mb_strtolower((string) $name), mb_strtolower((string) ($group !== null ? '' : ($item['Source'] ?? '')))])), $group];
     }
 
     /** The group of an item by the first group of the pattern on its field (lower case), null when it does not match. */

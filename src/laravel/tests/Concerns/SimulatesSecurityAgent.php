@@ -92,6 +92,29 @@ trait SimulatesSecurityAgent
         return $response;
     }
 
+    /**
+     * The light re-check of the agent (agents 1.49.0+): the items it re-read, sent as a partial delta that moves no state.
+     *
+     * @param  array<int, array>  $items  the items (fields as the full collection has them) that are there now
+     * @param  array<int, array>  $gone  the items that are not there anymore
+     */
+    protected function agentPartial(string $token, string $source, array $items, array $gone = [], ?string $collectionId = null)
+    {
+        $row = function (array $item) use ($source) {
+            $item = SecurityInventory::sanitizeItem($source, $item);
+
+            return [SecurityInventory::itemKey($source, $item), SecurityInventory::itemHash($source, $item), $item];
+        };
+        $body = [
+            'collection_id' => $collectionId ?? (string) Str::uuid(),
+            'sources' => [['source' => $source, 'partial' => true, 'upsert' => array_map($row, $items), 'remove' => array_map(fn (array $item) => $row($item)[0], $gone)]],
+            'logs' => [],
+        ];
+        $this->lastCollection = $body;
+
+        return $this->signedJson('POST', '/api/device/security', $body, $token);
+    }
+
     /** The server lost what the agent thinks it has (restored backup, failed job): the agent still has its state. */
     protected function agentForgetsNothing(): void
     {
