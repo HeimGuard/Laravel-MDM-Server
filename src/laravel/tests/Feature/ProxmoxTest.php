@@ -398,4 +398,19 @@ class ProxmoxTest extends TestCase
         Http::assertNothingSent();
         $this->assertSame('pingNow', $relay->commands()->sole()->command);
     }
+
+    public function test_a_node_row_without_the_load_stores_no_zeros_and_says_why(): void
+    {
+        $device = $this->host();
+        $this->fakeApi([self::BASE.'/cluster/resources' => Http::response(['data' => [['type' => 'node', 'node' => 'pve', 'status' => 'online', 'id' => 'node/pve']]])]);
+        Cache::flush();
+
+        ProxmoxService::poll($device);
+
+        $this->assertNull($device->latestValue('cpu'));
+        $this->assertNull($device->latestValue('memory.total'));
+        $this->assertNull($device->latestValue('proxmox.node.cpu', 'pve'));
+        $alerts = array_values(array_filter(\App\Support\SmartAlerts::for($device->fresh()), fn ($alert) => $alert['key'] === 'agent_errors'));
+        $this->assertStringContainsString('Sys.Audit on /nodes/pve', $alerts[0]['message']);
+    }
 }

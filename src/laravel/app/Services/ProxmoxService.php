@@ -55,6 +55,9 @@ class ProxmoxService
     /** What the agent brought for the poll that runs now: path (without the query) => [status, body]; null when the server reads. */
     private static ?array $feed = null;
 
+    /** Things the user has to know about this read (a missing permission), collected while it is stored. */
+    private static array $readNotes = [];
+
     /** The agent has to bring something at least this often, else the server reads the API itself. */
     private const AGENT_FRESH_SECONDS = 180;
 
@@ -218,8 +221,9 @@ class ProxmoxService
 
             return false;
         }
+        self::$readNotes = [];
         $nodes = self::storeResources($device, $resources);
-        $notes = [];
+        $notes = self::$readNotes;
         // The slow reads are due every SLOW_SECONDS; an agent brings them when the server planned them (plan()).
         $slow = self::$feed === null
             ? Cache::add(self::slowKey($device), true, self::SLOW_SECONDS)
@@ -278,17 +282,24 @@ class ProxmoxService
                 $nodes[] = [$name, ['status' => $up ? 'online' : 'offline', 'cpus' => (int) ($row['maxcpu'] ?? 0), 'memory' => (int) ($row['maxmem'] ?? 0), 'disk' => (int) ($row['maxdisk'] ?? 0)]];
                 if ($up) {
                     $online[] = $name;
-                    if ($name === $hostNode) {
-                        $host[] = ['key' => 'cpu', 'value' => round(((float) ($row['cpu'] ?? 0)) * 100, 2), 'unit' => '%'];
-                        $host[] = ['key' => 'memory.used', 'value' => (float) ($row['mem'] ?? 0), 'unit' => 'bytes'];
-                        $host[] = ['key' => 'memory.total', 'value' => (float) ($row['maxmem'] ?? 0), 'unit' => 'bytes'];
-                        if ((float) ($row['maxdisk'] ?? 0) > 0) {
-                            array_push($host, ...self::diskValues('/', (float) ($row['disk'] ?? 0), (float) $row['maxdisk']));
-                        }
+                    // A token without Sys.Audit on the node gets the row without the load: nothing is stored (not zeros), and the user is told.
+                    $load = isset($row['cpu'], $row['mem'], $row['maxmem']) && is_numeric($row['cpu']) && is_numeric($row['mem']) && is_numeric($row['maxmem']);
+                    if (! $load) {
+                        self::$readNotes[] = __('The API token cannot read the load of the node :node (the role needs Sys.Audit on /nodes/:node).', ['node' => $name]);
                     }
-                    $values[] = ['key' => 'proxmox.node.cpu', 'name' => $name, 'value' => round(((float) ($row['cpu'] ?? 0)) * 100, 1), 'unit' => '%'];
-                    $values[] = ['key' => 'proxmox.node.mem.used', 'name' => $name, 'value' => (float) ($row['mem'] ?? 0), 'unit' => 'B'];
-                    $values[] = ['key' => 'proxmox.node.mem.total', 'name' => $name, 'value' => (float) ($row['maxmem'] ?? 0), 'unit' => 'B'];
+                    if ($load && $name === $hostNode) {
+                        $host[] = ['key' => 'cpu', 'value' => round(((float) $row['cpu']) * 100, 2), 'unit' => '%'];
+                        $host[] = ['key' => 'memory.used', 'value' => (float) $row['mem'], 'unit' => 'bytes'];
+                        $host[] = ['key' => 'memory.total', 'value' => (float) $row['maxmem'], 'unit' => 'bytes'];
+                    }
+                    if ((float) ($row['maxdisk'] ?? 0) > 0 && $name === $hostNode) {
+                        array_push($host, ...self::diskValues('/', (float) ($row['disk'] ?? 0), (float) $row['maxdisk']));
+                    }
+                    if ($load) {
+                        $values[] = ['key' => 'proxmox.node.cpu', 'name' => $name, 'value' => round(((float) $row['cpu']) * 100, 1), 'unit' => '%'];
+                        $values[] = ['key' => 'proxmox.node.mem.used', 'name' => $name, 'value' => (float) $row['mem'], 'unit' => 'B'];
+                        $values[] = ['key' => 'proxmox.node.mem.total', 'name' => $name, 'value' => (float) $row['maxmem'], 'unit' => 'B'];
+                    }
                     if ((float) ($row['maxdisk'] ?? 0) > 0) {
                         $values[] = ['key' => 'proxmox.node.disk.used_pct', 'name' => $name, 'value' => round(((float) ($row['disk'] ?? 0)) / (float) $row['maxdisk'] * 100, 1), 'unit' => '%'];
                     }
