@@ -111,6 +111,12 @@ class ReadApiTest extends TestCase
         $this->assertSame(['resolved'], $messages('resolved'));
     }
 
+    public function test_acknowledging_needs_a_token(): void
+    {
+        $device = $this->device();
+        $this->postJson('/api/v1/findings/acknowledge', ['device_id' => $device->id])->assertUnauthorized();
+    }
+
     public function test_findings_are_acknowledged_by_id_or_device_and_never_without_one_of_them(): void
     {
         $device = $this->device();
@@ -148,7 +154,6 @@ class ReadApiTest extends TestCase
         $this->assertNotNull($b->fresh()->acknowledged_at);
         $this->assertNull($resolved->fresh()->acknowledged_at);
 
-        $this->postJson('/api/v1/findings/acknowledge', ['device_id' => $device->id])->assertUnauthorized();
     }
 
     public function test_it_only_reads(): void
