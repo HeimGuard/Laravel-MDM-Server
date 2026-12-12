@@ -147,7 +147,7 @@ it), port scan results (the model has a 30-day limit that nothing runs), alert h
 log (`activities`), script runs and security findings. The history keeps changes only, so they grow slowly.
 
 **Backups are not scheduled.** The scheduler runs none, and **System → Backup** works in the Docker image with SQLite and
-PostgreSQL (`pg_dump` of PostgreSQL 17 is in the image), not with MySQL (no `mysqldump`). The operator backs up two things:
+PostgreSQL (`pg_dump` of PostgreSQL 18 is in the image, it dumps servers 18 and older), not with MySQL (no `mysqldump`). The operator backs up two things:
 
 1. The **`storage` volume**: `secrets.env` (`APP_KEY` and the Reverb keys), the signing key `mdm-signing.key` (the
    agents pin it: without it every agent has to be pinned again, see `-ResetServerKey` in
