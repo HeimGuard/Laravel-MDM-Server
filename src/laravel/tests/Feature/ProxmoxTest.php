@@ -269,10 +269,16 @@ class ProxmoxTest extends TestCase
         Http::fake([self::BASE.'/nodes/pve/apt/update' => Http::response(['data' => 'UPID:pve:9'])]);
         Livewire::test(\App\Livewire\DeviceDetail::class, ['selectedDeviceId' => $device->id])->call('refreshProxmoxPackages')->assertHasNoErrors();
         Http::assertSent(fn (Request $request) => $request->method() === 'POST' && str_ends_with($request->url(), '/nodes/pve/apt/update'));
+    }
 
-        // The API stops answering: the same alert as the errors of an agent.
-        Http::fake([self::BASE.'/cluster/resources' => Http::response('', 401)]);
-        ProxmoxService::poll($device->fresh());
+    public function test_a_failed_read_is_the_same_alert_as_the_errors_of_an_agent(): void
+    {
+        $device = $this->host();
+        $this->fakeApi([self::BASE.'/cluster/resources' => Http::response('', 401)]);
+        Cache::flush();
+
+        ProxmoxService::poll($device);
+
         $alerts = array_values(array_filter(\App\Support\SmartAlerts::for($device->fresh()), fn ($alert) => $alert['key'] === 'agent_errors'));
         $this->assertCount(1, $alerts);
         $this->assertStringContainsString('Proxmox: Proxmox refused the API token.', $alerts[0]['message']);
