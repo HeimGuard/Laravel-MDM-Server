@@ -95,9 +95,6 @@ class SwitchService
     /** How long the switch stays logged in (it trusts the address of the agent after a login). */
     private const LOGIN_SECONDS = 600;
 
-    /** The agent has to bring the answer at least this often, else the server reads the device itself. */
-    private const AGENT_FRESH_SECONDS = 180;
-
     private const PAGE = '/PortStatisticsRpm.htm';
 
     /** The link of a port set by hand: nothing reads it, so nothing is known about the cable. */
@@ -582,10 +579,6 @@ class SwitchService
             if ($device === null) {
                 continue;
             }
-            // An agent that reached the device brings the answer: the server does not read it too.
-            if (is_string($probe['body'] ?? null)) {
-                Cache::put(self::agentKey($device), now()->getTimestamp(), 86400);
-            }
             if (self::apply($device, is_string($probe['body'] ?? null) ? $probe['body'] : null, $probe['version'] ?? null)) {
                 $taken++;
             }
@@ -628,15 +621,18 @@ class SwitchService
         return true;
     }
 
-    /** An agent brought the answer of this device lately: the server does not read it too (the same read, from the other side). */
+    /**
+     * An agent in the network of the device can read it (it is assigned, has the key and a version that makes the request): then only the agent asks, the server
+     * never reads it in its place, also when the agent fails (its error is the one of the device).
+     */
     public static function agentReads(Device $device): bool
     {
-        $at = Cache::get(self::agentKey($device));
+        $relay = $device->pingRelay();
 
-        return $at !== null && now()->getTimestamp() - (int) $at <= self::AGENT_FRESH_SECONDS;
+        return $relay !== null && self::probe($device, $relay) !== null;
     }
 
-    /** The ping-only devices the server has to read itself: no agent in their network brings the answer (none there, an old one, or it is silent). */
+    /** The ping-only devices the server has to read itself: no agent can (none in their network, or one that is too old). */
     public static function directDevices()
     {
         return Device::query()->where('kind', 'ping')->whereHasSetting('switch.password')->get()
@@ -681,11 +677,6 @@ class SwitchService
 
             return false;
         }
-    }
-
-    private static function agentKey(Device $device): string
-    {
-        return 'switch-agent.'.$device->id;
     }
 
     /** @param  array<int, array>  $ports */

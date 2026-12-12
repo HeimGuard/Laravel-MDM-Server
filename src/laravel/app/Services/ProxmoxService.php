@@ -61,9 +61,6 @@ class ProxmoxService
     /** Things the user has to know about this read (a missing permission), collected while it is stored. */
     private static array $readNotes = [];
 
-    /** The agent has to bring something at least this often, else the server reads the API itself. */
-    private const AGENT_FRESH_SECONDS = 180;
-
     public static function enabled(Device $device): bool
     {
         return $device->isPingOnly && (string) $device->proxmox_token_id !== '' && (string) $device->proxmox_secret !== '';
@@ -552,12 +549,10 @@ class ProxmoxService
         return $relay !== null && $relay->public_key && version_compare((string) $relay->agent_version, self::AGENT_VERSION, '>=') ? $relay : null;
     }
 
-    /** An agent brought the reading lately: the server does not read it too. */
+    /** An agent can read this device for the server: then only the agent asks, the server does not read it in its place (also when the agent fails). */
     public static function agentReads(Device $device): bool
     {
-        $at = Cache::get(self::agentKey($device));
-
-        return $at !== null && now()->getTimestamp() - (int) $at <= self::AGENT_FRESH_SECONDS && self::relay($device) !== null;
+        return self::relay($device) !== null;
     }
 
     /**
@@ -608,7 +603,6 @@ class ProxmoxService
             }
             $feed[$m[1]] = ['status' => (int) $answer['status'], 'body' => $answer['body']];
         }
-        Cache::put(self::agentKey($device), now()->getTimestamp(), 86400);
         if (! isset($feed['/cluster/resources'])) {
             // The agent could not reach the host: the same error as a failed call of the server.
             $message = __('No answer from Proxmox: :error', ['error' => mb_substr((string) ($probe['error'] ?? __('the agent read nothing')), 0, 160)]);
@@ -620,11 +614,6 @@ class ProxmoxService
         }
 
         return self::poll($device, $feed);
-    }
-
-    private static function agentKey(Device $device): string
-    {
-        return 'proxmox-agent.'.$device->id;
     }
 
     /** A failed read is an error of the device like one the agent logs: the same alert, with Clear. */

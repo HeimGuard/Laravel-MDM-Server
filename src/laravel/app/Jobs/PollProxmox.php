@@ -23,7 +23,7 @@ class PollProxmox implements ShouldQueue
     public function handle(): void
     {
         $device = Device::query()->where('kind', 'ping')->find($this->deviceId);
-        // An agent that brought the reading a minute ago did it: the server reads only when no agent does (none in the network, an old one, or it is silent).
+        // An agent that can read it does (it asks, the server does not): the server reads only a device no agent can (none in its network, or one that is too old).
         if ($device !== null && ! ProxmoxService::agentReads($device)) {
             ProxmoxService::poll($device);
         }
