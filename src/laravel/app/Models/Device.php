@@ -1909,12 +1909,17 @@ class Device extends Model
         $routed = self::routedPingAgents($agents);
         foreach (static::query()->where('kind', 'ping')->whereHasSetting('lan.address')->orderBy('id')->get() as $device) {
             $best = null;
-            foreach ($device->pingCandidates($agents, $routed) as $relay) {
+            $candidates = $device->pingCandidates($agents, $routed);
+            // An agent that could not read the integration of the device (SNMP, TP-Link, Proxmox) lately is passed over while another one can try it;
+            // the agent that read it last stays its reader (one reader at a time).
+            $usable = array_values(array_filter($candidates, fn (Device $agent) => ! \Illuminate\Support\Facades\Cache::has('read-skip.'.$device->id.'.'.$agent->id)));
+            $reader = \Illuminate\Support\Facades\Cache::get('read-relay.'.$device->id);
+            foreach ($usable !== [] ? $usable : $candidates as $relay) {
                 $count = $load[$relay->id] ?? 0;
                 if ($count >= self::MAX_PING_TARGETS) {
                     continue;
                 }
-                $rank = [$count, $relay->id === $device->ping_relay_id ? 0 : 1];
+                $rank = [$relay->id === $reader ? 0 : 1, $count, $relay->id === $device->ping_relay_id ? 0 : 1];
                 if ($best === null || $rank < $best[1]) {
                     $best = [$relay->id, $rank];
                 }
