@@ -91,7 +91,7 @@
                                 <span title="{{ __('Last logged on user') }}"><i class="fas fa-user me-1"></i>{{ $selectedDevice->lastLogonUser }}</span>
                             @endif
                             @if (!empty($selectedDevice->NiceUptime))
-                                <span title="{{ __('Uptime') }}: {{ \Carbon\CarbonInterval::seconds($selectedDevice->data->machine->uptime)->cascade()->forHumans() }}"><i class="far fa-clock me-1"></i>{{ $selectedDevice->NiceUptime }}</span>
+                                <span title="{{ __('Uptime') }}: {{ \Carbon\CarbonInterval::seconds($selectedDevice->uptimeSeconds)->cascade()->forHumans() }}"><i class="far fa-clock me-1"></i>{{ $selectedDevice->NiceUptime }}</span>
                             @endif
                         @endif
                         @if (!empty($selectedDevice->data->machine->Processor))

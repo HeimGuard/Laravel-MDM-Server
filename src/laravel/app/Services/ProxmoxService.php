@@ -306,6 +306,14 @@ class ProxmoxService
                         $values[] = ['key' => 'proxmox.node.mem.used', 'name' => $name, 'value' => (float) $row['mem'], 'unit' => 'B'];
                         $values[] = ['key' => 'proxmox.node.mem.total', 'name' => $name, 'value' => (float) $row['maxmem'], 'unit' => 'B'];
                     }
+                    // The uptime as the time of the boot (a value that changes only with a reboot, not every minute): written when it is new or moved by more than 2 minutes.
+                    if (isset($row['uptime']) && is_numeric($row['uptime']) && $row['uptime'] >= 0) {
+                        $boot = now()->getTimestamp() - (int) $row['uptime'];
+                        $last = $device->latestValue('proxmox.node.boot', $name);
+                        if ($last === null || abs($last - $boot) > 120) {
+                            $values[] = ['key' => 'proxmox.node.boot', 'name' => $name, 'value' => $boot, 'unit' => 's'];
+                        }
+                    }
                     if ((float) ($row['maxdisk'] ?? 0) > 0) {
                         $values[] = ['key' => 'proxmox.node.disk.used_pct', 'name' => $name, 'value' => round(((float) ($row['disk'] ?? 0)) / (float) $row['maxdisk'] * 100, 1), 'unit' => '%'];
                     }
@@ -629,6 +637,15 @@ class ProxmoxService
     private static function stateKey(Device $device): string
     {
         return 'proxmox-state.'.$device->id;
+    }
+
+    /** The uptime in seconds of the node of this device (from its boot time), null before it was read. */
+    public static function uptime(Device $device): ?int
+    {
+        $host = self::hostNode($device, array_keys(InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_node')));
+        $boot = $host === null ? null : $device->latestValue('proxmox.node.boot', $host);
+
+        return $boot === null ? null : max(0, now()->getTimestamp() - (int) $boot);
     }
 
     /** The usage of one disk as the values of a host (DiskUsage): used %, free bytes and the size, named by the disk. */

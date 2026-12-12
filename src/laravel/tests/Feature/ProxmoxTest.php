@@ -40,7 +40,7 @@ class ProxmoxTest extends TestCase
         $now = now()->timestamp;
         Http::fake($overrides + [
             self::BASE.'/cluster/resources' => Http::response(['data' => [
-                ['type' => 'node', 'node' => 'pve', 'status' => 'online', 'cpu' => 0.25, 'maxcpu' => 8, 'mem' => 4 * 1024 ** 3, 'maxmem' => 16 * 1024 ** 3, 'disk' => 20, 'maxdisk' => 100],
+                ['type' => 'node', 'node' => 'pve', 'status' => 'online', 'uptime' => 90061, 'cpu' => 0.25, 'maxcpu' => 8, 'mem' => 4 * 1024 ** 3, 'maxmem' => 16 * 1024 ** 3, 'disk' => 20, 'maxdisk' => 100],
                 ['type' => 'qemu', 'vmid' => 100, 'name' => 'web', 'node' => 'pve', 'status' => 'running', 'cpu' => 0.1, 'maxcpu' => 2, 'mem' => 1024 ** 3, 'maxmem' => 2 * 1024 ** 3],
                 ['type' => 'lxc', 'vmid' => 101, 'name' => 'db', 'node' => 'pve', 'status' => 'stopped', 'maxcpu' => 1, 'maxmem' => 1024 ** 3],
                 ['type' => 'storage', 'storage' => 'local-lvm', 'node' => 'pve', 'status' => 'available', 'disk' => 80, 'maxdisk' => 100],
@@ -442,5 +442,22 @@ class ProxmoxTest extends TestCase
         $this->assertFalse(ProxmoxService::enabled($device->fresh()));
         $component->call('save')->assertHasNoErrors();
         $this->assertTrue(ProxmoxService::enabled($device->fresh()));
+    }
+
+    public function test_the_uptime_of_the_node_is_read_as_its_boot_time_and_shown_like_the_one_of_a_host(): void
+    {
+        $device = $this->host();
+        $this->fakeApi();
+        Cache::flush();
+
+        ProxmoxService::poll($device);
+        ProxmoxService::poll($device);
+
+        $device = $device->fresh();
+        // One sample, not one per minute; the uptime is counted from it.
+        $this->assertSame(1, $device->valueDefinitions()->where('key', 'proxmox.node.boot')->first()->samples()->count());
+        $this->assertEqualsWithDelta(90061, ProxmoxService::uptime($device), 5);
+        $this->assertEqualsWithDelta(90061, $device->uptimeSeconds, 5);
+        $this->assertSame('1 day 1 hour', $device->niceUptime);
     }
 }
