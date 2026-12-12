@@ -468,6 +468,12 @@ class ProxmoxService
         return 'proxmox-slow.'.$device->id;
     }
 
+    /** The next read also does the slow ones (disks, packages): Sync of the device. */
+    public static function readAll(Device $device): void
+    {
+        Cache::forget(self::slowKey($device));
+    }
+
     /** The agent that reads this device for the server, null when none can (no agent, an old one, no key, or SNMP uses the probe). */
     public static function relay(Device $device): ?Device
     {

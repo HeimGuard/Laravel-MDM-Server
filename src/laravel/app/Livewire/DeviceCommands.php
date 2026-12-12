@@ -29,11 +29,17 @@ class DeviceCommands extends Component
         }
     }
 
-    /** Sync of a ping-only device: the agent that pings it pings it now. */
+    /** Sync of a ping-only device: the agent that pings it pings it now, and every integration it has (Proxmox, TP-Link, SNMP) is read at once. */
     public function pingNow()
     {
         $device = Device::find($this->selectedDeviceId);
-        if ($device && ! $device->pingNow(auth()->user())) {
+        if ($device === null) {
+            return;
+        }
+        // Every integration of the device is read now: by the server where no agent can, by the agent with the ping.
+        $read = $device->syncIntegrations();
+        $sent = $device->pingRelay() !== null && $device->pingNow(auth()->user()) !== null;
+        if (! $read && ! $sent) {
             $this->addError('command', $device->pingNowRefusal() ?? __('Already on its way.'));
         }
     }

@@ -372,4 +372,30 @@ class ProxmoxTest extends TestCase
         (new \App\Jobs\PollProxmox($device->id))->handle();
         Http::assertNothingSent();
     }
+
+    public function test_sync_reads_the_integrations_at_once_where_no_agent_can(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host();
+        $this->fakeApi();
+        Cache::flush();
+
+        // No agent in the network: the button is enabled and the server reads now, also the slow things.
+        $this->assertNull($device->pingNowRefusal());
+        Livewire::test(\App\Livewire\DeviceCommands::class, ['selectedDeviceId' => $device->id])->call('pingNow')->assertHasNoErrors();
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/cluster/resources'));
+        $this->assertSame(1.0, $device->latestValue('proxmox.updates', 'pve'));
+
+        // A device without an integration and without an agent is still refused.
+        $plain = new Device;
+        $plain->forceFill(['kind' => 'ping', 'name' => 'plain', 'os' => '', 'token' => hash('sha256', 'plain'), 'ping_address' => '192.168.1.77', 'ping_prefix' => 24])->save();
+        Livewire::test(\App\Livewire\DeviceCommands::class, ['selectedDeviceId' => $plain->id])->call('pingNow')->assertHasErrors('command');
+
+        // An agent that can read it for the server gets the command (with the probes) instead, and the server does not read.
+        $relay = $this->relay();
+        Http::fake();
+        Livewire::test(\App\Livewire\DeviceCommands::class, ['selectedDeviceId' => $device->id])->call('pingNow')->assertHasNoErrors();
+        Http::assertNothingSent();
+        $this->assertSame('pingNow', $relay->commands()->sole()->command);
+    }
 }
