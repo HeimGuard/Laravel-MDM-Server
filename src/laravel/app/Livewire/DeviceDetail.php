@@ -143,6 +143,20 @@ class DeviceDetail extends Component
         }
     }
 
+    /** An agent reads its updates again (the same as Refresh of a Proxmox host; installs nothing): checkUpdates (agents 1.51.0+: only the update lists, `apt update` included), a sync for older agents. */
+    public function refreshAgentUpdates(): void
+    {
+        $device = Device::find($this->selectedDeviceId);
+        if ($device === null || $device->isPingOnly) {
+            return;
+        }
+        // Agents 1.51.0+ read only the updates, older ones do a whole sync (which reads them too).
+        $command = version_compare((string) $device->agent_version, Device::CHECK_UPDATES_VERSION, '<') ? 'sync' : 'checkUpdates';
+        if (! $device->issueCommand($command, [], auth()->user())) {
+            $this->addError('update', $device->commandRefusal($command) ?? __('Already on its way.'));
+        }
+    }
+
     /** A Proxmox host (read over its API): the node runs `apt update`, the new list of packages is read within ten minutes. */
     public function refreshProxmoxPackages(): void
     {

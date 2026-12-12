@@ -64,6 +64,7 @@ the agent treats as "given up, expected"). States of the web: `queued` (waiting 
 | `updateAgent` | none (source is the install-time `-ServerUrl`) | `running` 10 / 80, the agent that starts next reports `succeeded` "Updated to X" or `failed` after a rollback | command bar, agent version badge |
 | `runScripts` | none (untracked: only a trigger) | nothing; runs report through `/device/scripts/runs/{id}` | Scripts pages |
 | `sync` | none | `running` 5 / 60 / 90, `succeeded` "Synced" | command bar, data refreshed |
+| `checkUpdates` | none (agents 1.51.0+, `Device::CHECK_UPDATES_VERSION`; older agents get a `sync` from the Refresh button) | like `sync` but only the inventory job (the update lists) runs, no disk health or security collection; `running` 5 / 60 / 90, `succeeded` "Updates checked" | **Refresh** on the Updates tab, update list refreshed |
 | `wake` | `macs` (8), `broadcasts` (4), `device`, `title` | `running` "Magic packet sent ... waiting"; the server completes it when the woken device reports | command bar |
 | `pingNow` | `device` | `succeeded` / `failed` with the answer time; the ping result goes to `/device/pings`, with `probes[]` when the target has a `probe` (agents 1.40.0+: read at once, the message says how it went; `failed` when the reading failed) | ping-only device page |
 | `scanNetwork` | `cidr` of an interface of the agent, /22 or smaller | `running` progress with "N answered", `running` 95, `succeeded` after the report with the ARP table | Network map |

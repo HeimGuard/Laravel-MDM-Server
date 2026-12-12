@@ -373,8 +373,11 @@
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
                         <x-search-input class="flex-grow-1 min-w-0" x-model="search" />
                         <div class="ms-auto d-flex align-items-center gap-2 flex-shrink-0">
+                            {{-- Reads the updates again, installs nothing: the Proxmox node runs apt update, an agent collects its inventory (sync, agents 1.8.2+). --}}
                             @if ($selectedDevice->isPingOnly && \App\Services\ProxmoxService::enabled($selectedDevice))
-                                <x-button icon="fas fa-redo" loading="refreshProxmoxPackages" wire:click="refreshProxmoxPackages" title="{{ __('Asks the node to run apt update; the new list is read within ten minutes.') }}">{{ __('Refresh the package list') }}</x-button>
+                                <x-button icon="fas fa-redo" loading="refreshProxmoxPackages" wire:click="refreshProxmoxPackages" title="{{ __('Reads the updates again; nothing is installed.') }}">{{ __('Refresh') }}</x-button>
+                            @elseif (! $selectedDevice->isPingOnly)
+                                <x-button icon="fas fa-redo" loading="refreshAgentUpdates" wire:click="refreshAgentUpdates" :disabled="$selectedDevice->offline" title="{{ __('Reads the updates again; nothing is installed.') }}">{{ __('Refresh') }}</x-button>
                             @endif
                             @if ($updatesRunning)
                                 <div style="min-width: 14rem;">@include('partials.device.command-progress', ['command' => $updatesRunning])</div>

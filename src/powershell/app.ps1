@@ -156,8 +156,8 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.50.1'
-$AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
+$AgentVersion = '1.51.0'
+$AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
     windows = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
@@ -8730,6 +8730,12 @@ function Invoke-DeviceCommand {
             $script:SyncRequest = @{ Id = $Id; Phase = 'requested' }
             [void](Send-CommandStatus -Id $Id -Status running -Progress 5 -Message 'Collecting the inventory')
         }
+        'checkUpdates' {
+            # Only the update lists again (the inventory job: apt update / Windows Update / winget / modules ...), no disk health and no
+            # security collection; reported right away. The main loop does it, like a sync (agents 1.51.0+).
+            $script:SyncRequest = @{ Id = $Id; Phase = 'requested'; UpdatesOnly = $true }
+            [void](Send-CommandStatus -Id $Id -Status running -Progress 5 -Message 'Checking for updates')
+        }
         { $_ -in 'doUpdates', 'installUpdate' } {
             $updateParams = $null
             if ($Command -eq 'installUpdate') {
@@ -9666,8 +9672,10 @@ function Start-Agent {
                 $script:SyncRequest.Phase = 'collecting'
                 $script:SyncRequest.InventoryDone = $false
                 if (-not $inventoryJob) { $nextInventory = Get-Date }
-                if (-not $virtualization -and -not $healthJob) { $nextHealth = Get-Date }
-                if (-not $securityJob) { $nextSecurity = Get-Date }
+                if (-not $script:SyncRequest.UpdatesOnly) {
+                    if (-not $virtualization -and -not $healthJob) { $nextHealth = Get-Date }
+                    if (-not $securityJob) { $nextSecurity = Get-Date }
+                }
             }
             if (-not $inventoryJob -and (Get-Date) -ge $nextInventory) {
                 Write-AgentLog 'Inventory collection started'
@@ -9757,7 +9765,7 @@ function Start-Agent {
                 catch { Write-AgentLog "Watch probe not started: $($_.Exception.Message)" }
             }
 
-            if ($script:SyncRequest -and $script:SyncRequest.Phase -eq 'collecting' -and $script:SyncRequest.InventoryDone -and -not $healthJob) {
+            if ($script:SyncRequest -and $script:SyncRequest.Phase -eq 'collecting' -and $script:SyncRequest.InventoryDone -and ($script:SyncRequest.UpdatesOnly -or -not $healthJob)) {
                 # Collected: the full report goes now.
                 $script:SyncRequest.Phase = 'report'
                 [void](Send-CommandStatus -Id $script:SyncRequest.Id -Status running -Progress 90 -Message 'Sending the report')
@@ -9770,7 +9778,7 @@ function Start-Agent {
                     Send-Report -Data (Get-Report -Inventory $inventory.Data -Health $health.Data) -Token $Token
                     Complete-NetworkScan
                     if ($script:SyncRequest -and $script:SyncRequest.Phase -eq 'report') {
-                        [void](Send-CommandStatus -Id $script:SyncRequest.Id -Status succeeded -Progress 100 -Message 'Synced')
+                        [void](Send-CommandStatus -Id $script:SyncRequest.Id -Status succeeded -Progress 100 -Message $(if ($script:SyncRequest.UpdatesOnly) { 'Updates checked' } else { 'Synced' }))
                         $script:SyncRequest = $null
                     }
                 }

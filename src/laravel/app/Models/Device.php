@@ -92,6 +92,9 @@ class Device extends Model
     /** Agents that re-read the software of the open findings by themselves between the hourly collections and send it as a partial delta (SoftwareWatchService). */
     public const WATCH_VERSION = '1.49.0';
 
+    /** checkUpdates: reads only the update lists again (Refresh on the Updates tab); older agents get a sync instead. */
+    public const CHECK_UPDATES_VERSION = '1.51.0';
+
     /** recreateContainer (the second step of a container update: the container runs the pulled image). */
     public const RECREATE_VERSION = '1.48.0';
 
@@ -525,6 +528,7 @@ class Device extends Model
                 'level' => $this->portScan ?? 'off', 'time' => $this->updated_at?->diffForHumans() ?? '-',
             ]),
             $command === 'scanPorts' && ! PortScanResult::enabled() => __('Port scanning is turned off in the portal'),
+            $command === 'checkUpdates' && version_compare((string) $this->agent_version, self::CHECK_UPDATES_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::CHECK_UPDATES_VERSION]),
             $command === 'sync' && version_compare((string) $this->agent_version, self::SYNC_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::SYNC_VERSION]),
             $command === 'installUpdate' && ($params['kind'] ?? null) === 'pwsh' && version_compare((string) $this->agent_version, self::PWSH_UPDATE_VERSION, '<') => __('The agent is too old for this command'),
             $command === 'installUpdate' && ($params['kind'] ?? null) === 'chrome' && version_compare((string) $this->agent_version, self::CHROME_UPDATE_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::CHROME_UPDATE_VERSION]),
