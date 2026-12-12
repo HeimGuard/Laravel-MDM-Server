@@ -39,6 +39,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - The remediation script *Allow Docker actions* sets `docker_actions` to "on" in the agent's config.json (agents 1.47.0+); the owner approves the changed config in the portal.
 
 ### Fixed
+- System > Backup: the image carries `pg_dump` 18 (from the Alpine 3.23 repository), so the backup of a PostgreSQL 18 server no longer fails with "server version mismatch" (a newer client also dumps PostgreSQL 17). Not built: no Docker where this was written.
 - *Enforce MFA* works: the two-factor routes and the check at every request were not switched on, so a user with it was never asked for a code.
 - A container image whose tag is a series (`mysql:8.0`, `mariadb:11.1`, `redis:7-alpine`) was judged as the first release of the series (8.0.0), so every CVE fixed in a later patch release was a finding of it (70 critical CVEs of `mysql:8.0`). The tag is now judged as the newest patch of its series; a pinned tag (`8.0.45`) is judged as before.
 - System > Backup with PostgreSQL failed in the Docker image with `pg_dump: not found`: the image has the PostgreSQL 17 client.
