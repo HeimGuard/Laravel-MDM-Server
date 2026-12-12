@@ -6,7 +6,9 @@ use App\Models\Device;
 use App\Models\User;
 use App\Services\SwitchService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 use Tests\Concerns\SignsDeviceRequests;
 use Tests\TestCase;
@@ -935,5 +937,49 @@ class SwitchPortsTest extends TestCase
 
         $this->assertStringContainsString('printer', $html);
         $this->assertStringContainsString(route('devices', ['selectedDeviceId' => $printer->id]), $html);
+    }
+
+    public function test_the_server_reads_a_tplink_switch_itself_when_no_agent_does(): void
+    {
+        $switch = $this->switchDevice();
+        Cache::flush();
+        Http::fake(['http://192.168.1.8/*' => Http::response(self::PAGE)]);
+
+        $this->assertTrue(SwitchService::directDevices()->contains('id', $switch->id));
+        $this->assertTrue(SwitchService::readDirect($switch));
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && str_ends_with($request->url(), '/logon.cgi') && $request['password'] === 's3cret');
+        $this->assertCount(5, SwitchService::ports($switch));
+        $this->assertSame(2.0, $switch->latestValue('switch.ports.up'));
+        // Logged in: no second login. And an agent that brought it lately reads it, not the server.
+        Http::fake(['http://192.168.1.8/*' => Http::response(self::PAGE)]);
+        SwitchService::readDirect($switch);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+        $relay = $this->relay();
+        SwitchService::record($relay, [['id' => $switch->id, 'status' => 200, 'body' => self::PAGE]]);
+        $this->assertFalse(SwitchService::directDevices()->contains('id', $switch->id));
+        // A switch the server does not reach is not an error.
+        Cache::flush();
+        Http::fake(['http://192.168.1.8/*' => fn () => throw new \Illuminate\Http\Client\ConnectionException('down')]);
+        $this->assertFalse(SwitchService::readDirect($switch));
+    }
+
+    public function test_the_snmp_client_encodes_a_request_and_reads_an_answer(): void
+    {
+        $request = bin2hex(\App\Services\SnmpClient::request(1, 'public', 1234, '1.3.6.1.2.1.2.2.1.8', 20));
+        $this->assertSame('302802010104067075626c6963a51b020204d2020100020114300f300d06092b06010201020201080500', $request);
+
+        $oid = hex2bin('2b06010201020201080a');
+        $binding = chr(0x30).chr(15).chr(6).chr(10).$oid.chr(2).chr(1).chr(1);
+        $list = chr(0x30).chr(strlen($binding)).$binding;
+        $body = chr(2).chr(2).chr(0x04).chr(0xd2).chr(2).chr(1).chr(0).chr(2).chr(1).chr(0).$list;
+        $pdu = chr(0xA2).chr(strlen($body)).$body;
+        $inner = chr(2).chr(1).chr(1).chr(4).chr(6).'public'.$pdu;
+        $answer = \App\Services\SnmpClient::response(chr(0x30).chr(strlen($inner)).$inner, 1);
+
+        $this->assertSame(1234, $answer['id']);
+        $this->assertSame([['oid' => '1.3.6.1.2.1.2.2.1.8.10', 'value' => '1', 'end' => false]], $answer['items']);
+        $this->expectException(\RuntimeException::class);
+        \App\Services\SnmpClient::response('garbage', 1);
     }
 }

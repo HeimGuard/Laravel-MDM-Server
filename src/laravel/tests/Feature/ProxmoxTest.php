@@ -12,12 +12,14 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
+use Tests\Concerns\SignsDeviceRequests;
 use Tests\TestCase;
 
 /** A Proxmox VE host read over its API by the server (ProxmoxService): the values, the inventory and the events it makes. */
 class ProxmoxTest extends TestCase
 {
     use RefreshDatabase;
+    use SignsDeviceRequests;
 
     private const BASE = 'https://192.168.1.9:8006/api2/json';
 
@@ -274,5 +276,84 @@ class ProxmoxTest extends TestCase
         $alerts = array_values(array_filter(\App\Support\SmartAlerts::for($device->fresh()), fn ($alert) => $alert['key'] === 'agent_errors'));
         $this->assertCount(1, $alerts);
         $this->assertStringContainsString('Proxmox: Proxmox refused the API token.', $alerts[0]['message']);
+    }
+
+    private function relay(string $version = '1.50.0'): Device
+    {
+        $device = new Device;
+        $device->token = hash('sha256', 'relay');
+        $device->name = 'nas';
+        $device->data = json_encode(['machine' => ['Hostname' => 'nas', 'AgentVersion' => $version, 'Platform' => 'linux', 'ScriptsEnabled' => true, 'Drives' => [], 'Networks' => [
+            ['Name' => 'eth0', 'Type' => 'lan', 'Connected' => true, 'Status' => 'Up', 'Mac' => 'AA-BB-CC-DD-EE-01', 'IPAddresses' => ['192.168.1.5'], 'Addresses' => [['Address' => '192.168.1.5', 'PrefixLength' => 24]]],
+        ]]]);
+        $device->save();
+        $this->registerDeviceKey($device);
+        Device::recordHeartbeat($device->id);
+
+        return $device->fresh();
+    }
+
+    public function test_an_agent_in_the_network_reads_the_api_for_the_server_and_the_token_is_sealed_to_it(): void
+    {
+        $device = $this->host();
+        $relay = $this->relay();
+        Cache::flush();
+
+        $probe = ProxmoxService::probe($device, $relay);
+
+        $this->assertTrue($probe['tls']);
+        $this->assertFalse($probe['verify']);
+        $this->assertSame('/api2/json/cluster/resources', $probe['steps'][0]['path']);
+        $this->assertStringNotContainsString('0123-secret-4567', json_encode($probe));
+        $this->assertTrue(openssl_private_decrypt(base64_decode($probe['headers']), $plain, $this->deviceKey(), OPENSSL_PKCS1_OAEP_PADDING));
+        $this->assertSame(['authorization' => 'PVEAPIToken=mdm@pve!monitor=0123-secret-4567'], json_decode($plain, true));
+        $this->assertArrayHasKey('probe', Device::pingTargetsFor($relay)[0]);
+        // An agent that is too old gets none, and then the server reads.
+        $this->assertNull(ProxmoxService::probe($device, $this->relay('1.49.0')));
+
+        // What the agent brought is stored as if the server had asked; the server makes no call.
+        Http::fake();
+        $now = now()->timestamp;
+        $bodies = [
+            ['path' => '/api2/json/cluster/resources', 'status' => 200, 'body' => json_encode(['data' => [
+                ['type' => 'node', 'node' => 'pve', 'status' => 'online', 'cpu' => 0.5, 'maxcpu' => 8, 'mem' => 4 * 1024 ** 3, 'maxmem' => 16 * 1024 ** 3, 'disk' => 20, 'maxdisk' => 100],
+            ]])],
+            ['path' => '/api2/json/nodes/pve/tasks?limit=50&since=1', 'status' => 200, 'body' => json_encode(['data' => [
+                ['upid' => 'UPID:pve:7', 'type' => 'vzdump', 'id' => '100', 'user' => 'root@pam', 'status' => 'OK', 'starttime' => $now - 120, 'endtime' => $now - 60],
+            ]])],
+            // Not asked for: dropped.
+            ['path' => '/api2/json/access/users', 'status' => 200, 'body' => '{"data":[]}'],
+        ];
+        $this->assertSame(1, \App\Services\SwitchService::record($relay, [['id' => $device->id, 'status' => 200, 'body' => '', 'bodies' => $bodies]]));
+        Http::assertNothingSent();
+        $this->assertSame(50.0, $device->latestValue('proxmox.node.cpu', 'pve'));
+        $this->assertSame(1, SecurityEvent::query()->forDevice($device->id)->where('source_type', 'proxmox')->count());
+        $this->assertTrue(ProxmoxService::agentReads($device->fresh()));
+        $this->assertTrue(ProxmoxService::state($device)['ok']);
+
+        // The agent could not reach it: an error of the device, like a failed call.
+        Cache::forget('proxmox-agent.'.$device->id);
+        $this->assertSame(0, \App\Services\SwitchService::record($relay, [['id' => $device->id, 'status' => 0, 'body' => null, 'error' => 'timed out']]));
+        $this->assertFalse(ProxmoxService::state($device)['ok']);
+        $this->assertStringContainsString('timed out', ProxmoxService::state($device)['error']);
+    }
+
+    public function test_the_server_reads_itself_when_no_agent_does(): void
+    {
+        $device = $this->host();
+        $this->fakeApi();
+        Cache::flush();
+
+        // No agent in the network: the job reads.
+        $this->assertFalse(ProxmoxService::agentReads($device));
+        (new \App\Jobs\PollProxmox($device->id))->handle();
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/cluster/resources'));
+
+        // An agent that brought it lately does: the job does not.
+        $this->relay();
+        Cache::put('proxmox-agent.'.$device->id, now()->getTimestamp());
+        Http::fake();
+        (new \App\Jobs\PollProxmox($device->id))->handle();
+        Http::assertNothingSent();
     }
 }

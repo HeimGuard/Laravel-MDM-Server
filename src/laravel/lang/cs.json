@@ -776,6 +776,8 @@
     "The package list of :node is refreshed": "Seznam balíčků uzlu :node se obnovuje",
     "The node refreshes its package list; the new one is read within ten minutes.": "Uzel obnovuje seznam balíčků; nový se načte do deseti minut.",
     "Proxmox of :device": "Proxmox zařízení :device",
+    "The agent did not read :path.": "Agent nepřečetl :path.",
+    "the agent read nothing": "agent nic nepřečetl",
     "The package list of the Proxmox host is refreshed": "Seznam balíčků hostitele Proxmox je obnoven",
     "Nothing was read from this host yet.": "Z tohoto hostitele se zatím nic nepřečetlo.",
     "Asks the node to run apt update; the new list is read within ten minutes.": "Požádá uzel o spuštění apt update; nový seznam se načte do deseti minut.",

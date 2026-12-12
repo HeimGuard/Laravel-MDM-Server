@@ -776,6 +776,8 @@
     "The package list of :node is refreshed": "Se actualiza la lista de paquetes de :node",
     "The node refreshes its package list; the new one is read within ten minutes.": "El nodo actualiza su lista de paquetes; la nueva se lee en diez minutos.",
     "Proxmox of :device": "Proxmox de :device",
+    "The agent did not read :path.": "El agente no leyó :path.",
+    "the agent read nothing": "el agente no leyó nada",
     "The package list of the Proxmox host is refreshed": "La lista de paquetes del host Proxmox se actualiza",
     "Nothing was read from this host yet.": "Aún no se ha leído nada de este host.",
     "Asks the node to run apt update; the new list is read within ten minutes.": "Pide al nodo que ejecute apt update; la nueva lista se lee en diez minutos.",

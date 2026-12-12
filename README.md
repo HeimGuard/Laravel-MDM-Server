@@ -64,6 +64,7 @@ Details: [Installing the agent](docs/installation.md).
 | [Devices](docs/devices.md) | Tags, Wake-on-LAN, ping-only devices |
 | [Networks](docs/networks.md) | Network map and discovery of unknown devices |
 | [Proxmox](docs/proxmox.md) | Proxmox VE host read over its API: CPU, memory, disks, updates, tasks |
+| [Tunnel](docs/tunnel.md) | Design: an agent that relays bytes and never sees a secret (Proxmox over a TCP tunnel), the limits |
 | [Connectors](docs/connectors.md) | Design: one contract for TP-Link, SNMP, Proxmox ... on the server and the agent, direct and relay, security of the relay (TODO) |
 | [Remediation scripts](docs/remediation-scripts.md) | Detection and remediation in PowerShell |
 | [Security scanner](docs/security-scanner.md) | Inventory, logs, parsers and detection rules |

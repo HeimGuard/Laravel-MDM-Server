@@ -49,6 +49,15 @@ class ProxmoxService
 
     private const TIMEOUT = 10;
 
+    /** Agents from this version read the API for the server (the token is sealed to them, see tunnel.md for the way without it). */
+    public const AGENT_VERSION = '1.50.0';
+
+    /** What the agent brought for the poll that runs now: path (without the query) => [status, body]; null when the server reads. */
+    private static ?array $feed = null;
+
+    /** The agent has to bring something at least this often, else the server reads the API itself. */
+    private const AGENT_FRESH_SECONDS = 180;
+
     public static function enabled(Device $device): bool
     {
         return $device->isPingOnly && (string) $device->proxmox_token_id !== '' && (string) $device->proxmox_secret !== '';
@@ -129,6 +138,15 @@ class ProxmoxService
      */
     public static function request(Device $device, string $method, string $path, array $query = []): mixed
     {
+        // Read by the agent (agents 1.50.0+): what it brought is the answer, the server makes no call.
+        if (self::$feed !== null && strtoupper($method) === 'GET') {
+            $fed = self::$feed[$path] ?? null;
+            if ($fed === null) {
+                throw new RuntimeException(__('The agent did not read :path.', ['path' => $path]));
+            }
+
+            return self::answer($fed['status'], $fed['body'], $path);
+        }
         $secret = self::secret($device);
         $address = (string) $device->ping_address;
         if ($secret === null || $address === '' || filter_var($address, FILTER_VALIDATE_IP) === false) {
@@ -144,17 +162,28 @@ class ProxmoxService
         } catch (Throwable $e) {
             throw new RuntimeException(__('No answer from Proxmox: :error', ['error' => mb_substr($e->getMessage(), 0, 160)]));
         }
-        if ($response->status() === 401) {
+        return self::answer($response->status(), $response->body(), $path);
+    }
+
+    /**
+     * The `data` of an answer of the API, or the error for the user.
+     *
+     * @throws RuntimeException
+     */
+    private static function answer(int $status, string $body, string $path): mixed
+    {
+        if ($status === 401) {
             throw new RuntimeException(__('Proxmox refused the API token.'));
         }
-        if ($response->status() === 403) {
+        if ($status === 403) {
             throw new RuntimeException(__('The API token has no permission for :path.', ['path' => $path]));
         }
-        if (! $response->successful()) {
-            throw new RuntimeException(__('Proxmox answered :status.', ['status' => $response->status()]));
+        if ($status < 200 || $status >= 300) {
+            throw new RuntimeException(__('Proxmox answered :status.', ['status' => $status]));
         }
+        $json = json_decode($body, true);
 
-        return $response->json('data');
+        return is_array($json) ? ($json['data'] ?? null) : null;
     }
 
     /**
@@ -162,11 +191,21 @@ class ProxmoxService
      *
      * @return bool whether the node list was read
      */
-    public static function poll(Device $device): bool
+    public static function poll(Device $device, ?array $feed = null): bool
     {
         if (! self::enabled($device)) {
             return false;
         }
+        self::$feed = $feed;
+        try {
+            return self::read($device);
+        } finally {
+            self::$feed = null;
+        }
+    }
+
+    private static function read(Device $device): bool
+    {
         try {
             $resources = self::request($device, 'GET', '/cluster/resources');
             if (! is_array($resources)) {
@@ -181,7 +220,11 @@ class ProxmoxService
         }
         $nodes = self::storeResources($device, $resources);
         $notes = [];
-        if (Cache::add(self::slowKey($device), true, self::SLOW_SECONDS)) {
+        // The slow reads are due every SLOW_SECONDS; an agent brings them when the server planned them (plan()).
+        $slow = self::$feed === null
+            ? Cache::add(self::slowKey($device), true, self::SLOW_SECONDS)
+            : (array_filter(array_keys(self::$feed), fn ($path) => str_ends_with((string) $path, '/disks/list')) !== [] && Cache::put(self::slowKey($device), true, self::SLOW_SECONDS));
+        if ($slow) {
             $notes = self::pollSlow($device, $nodes);
         }
         $notes = array_merge($notes, self::pollTasks($device, $nodes));
@@ -423,6 +466,92 @@ class ProxmoxService
     private static function slowKey(Device $device): string
     {
         return 'proxmox-slow.'.$device->id;
+    }
+
+    /** The agent that reads this device for the server, null when none can (no agent, an old one, no key, or SNMP uses the probe). */
+    public static function relay(Device $device): ?Device
+    {
+        if (! self::enabled($device) || \App\Services\SwitchService::reads($device)) {
+            return null;
+        }
+        $relay = $device->pingRelay();
+
+        return $relay !== null && $relay->public_key && version_compare((string) $relay->agent_version, self::AGENT_VERSION, '>=') ? $relay : null;
+    }
+
+    /** An agent brought the reading lately: the server does not read it too. */
+    public static function agentReads(Device $device): bool
+    {
+        $at = Cache::get(self::agentKey($device));
+
+        return $at !== null && now()->getTimestamp() - (int) $at <= self::AGENT_FRESH_SECONDS && self::relay($device) !== null;
+    }
+
+    /**
+     * The probe an agent makes (its steps are GETs over HTTPS, the token sealed to that agent): the resources, and of each node the tasks and, when the slow reads
+     * are due, the disks and the packages. Null when this device is not read by an agent.
+     *
+     * @return array{port: int, tls: bool, verify: bool, headers: string, steps: array<int, array<string, string>>}|null
+     */
+    public static function probe(Device $device, Device $relay): ?array
+    {
+        $secret = self::secret($device);
+        if (self::relay($device)?->id !== $relay->id || $secret === null) {
+            return null;
+        }
+        $headers = \App\Services\SwitchService::sealFor($relay, ['authorization' => 'PVEAPIToken='.$device->proxmox_token_id.'='.$secret]);
+        if ($headers === null) {
+            return null;
+        }
+        $steps = [['method' => 'GET', 'path' => '/api2/json/cluster/resources']];
+        $slow = ! Cache::has(self::slowKey($device));
+        $since = now()->subDays(self::TASK_DAYS)->timestamp;
+        foreach (array_slice(array_keys(InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_node')), 0, 5) as $node) {
+            $base = '/api2/json/nodes/'.rawurlencode((string) $node);
+            $steps[] = ['method' => 'GET', 'path' => $base.'/tasks?limit='.self::TASK_LIMIT.'&since='.$since];
+            if ($slow) {
+                $steps[] = ['method' => 'GET', 'path' => $base.'/disks/list'];
+                $steps[] = ['method' => 'GET', 'path' => $base.'/apt/update'];
+            }
+        }
+
+        return ['port' => (int) $device->proxmox_port ?: self::DEFAULT_PORT, 'tls' => true, 'verify' => (string) $device->proxmox_verify === '1', 'headers' => $headers, 'steps' => $steps];
+    }
+
+    /**
+     * What an agent brought for the probe ({id, status, body, error, bodies: [{path, status, body}]}): read as if the server had asked. A path it was not asked
+     * for is dropped.
+     */
+    public static function ingest(Device $device, array $probe): bool
+    {
+        if (self::relay($device) === null) {
+            return false;
+        }
+        $feed = [];
+        foreach (array_slice((array) ($probe['bodies'] ?? []), 0, 16) as $answer) {
+            $path = is_array($answer) && is_string($answer['path'] ?? null) ? $answer['path'] : '';
+            if (preg_match('#^/api2/json(/cluster/resources|/nodes/[A-Za-z0-9-]{1,64}/(?:tasks|disks/list|apt/update))(?:\?[A-Za-z0-9=&]*)?$#', $path, $m) !== 1 || ! is_numeric($answer['status'] ?? null) || ! is_string($answer['body'] ?? null)) {
+                continue;
+            }
+            $feed[$m[1]] = ['status' => (int) $answer['status'], 'body' => $answer['body']];
+        }
+        Cache::put(self::agentKey($device), now()->getTimestamp(), 86400);
+        if (! isset($feed['/cluster/resources'])) {
+            // The agent could not reach the host: the same error as a failed call of the server.
+            $message = __('No answer from Proxmox: :error', ['error' => mb_substr((string) ($probe['error'] ?? __('the agent read nothing')), 0, 160)]);
+            Cache::put(self::stateKey($device), ['at' => now()->toIso8601String(), 'ok' => false, 'error' => $message], 86400);
+            self::reportErrors($device, [$message]);
+            LiveUpdates::device($device->id, 'proxmox');
+
+            return false;
+        }
+
+        return self::poll($device, $feed);
+    }
+
+    private static function agentKey(Device $device): string
+    {
+        return 'proxmox-agent.'.$device->id;
     }
 
     /** A failed read is an error of the device like one the agent logs: the same alert, with Clear. */

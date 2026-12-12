@@ -32,18 +32,26 @@ The integration is **the REST API only** (no SSH, no agent on the host).
   terminal protocol, which is not built and not checked against a real host yet (see the TODO). Until then the packages are upgraded in the Proxmox web interface, or by the MDM
   agent when the node has one.
 
+## Server or agent
+
+Like TP-Link and SNMP, the host is read **by the server or by an agent in its network** (the table in [connectors.md](connectors.md)): when an agent 1.50.0+ relays the device, the server gives it the
+probe (GETs of `/api2/json/cluster/resources`, of each node `tasks` and every 10 minutes `disks/list` and `apt/update`; the token sealed to that agent) and reads what it brings with the same code as its own calls. The server reads
+itself when no such agent is there or it was silent for 3 minutes. The package refresh (`POST`) is made by the server.
+
 ## Where the secret is
 
-The token secret is stored encrypted (`APP_KEY`, setting `proxmox.secret`), never shown again, not in the audit and not in the read API. **The server calls
-Proxmox itself: no agent ever gets it** (so the server has to reach the host: the same network, a VPN or a route).
+The token secret is stored encrypted (`APP_KEY`, setting `proxmox.secret`), never shown again, not in the audit and not in the read API. When the server reads, no agent has it. **When an agent reads
+(agents 1.50.0+), the token is sealed with the public key of that agent and the agent can read it** (as the TP-Link password and the SNMP community): use a token with the role PVEAuditor only. The way
+where the agent only relays bytes and never sees the token is the tunnel of [tunnel.md](tunnel.md).
 
 ## TODO
 
 0. **The upgrade through the API (`termproxy`).** Open the console the way the web interface does for *Upgrade* (`termproxy` with `cmd=upgrade`, the WebSocket of `vncwebsocket` with the ticket it returns), send nothing
    but the confirmation, read the output as the result. To settle first on a real host: whether an API token may open it (else the ticket of a user), the role it needs (`Sys.Console`), and the protocol of the terminal.
 
+The tunnel that lets an agent relay Proxmox without seeing the token is designed in [tunnel.md](tunnel.md).
+
 The common architecture of the connectors (server and agent side, `direct` and `relay` transport for TP-Link, SNMP and Proxmox) and the security audit of the
-mesh relay (the agent must not be able to steal the access of the devices it reads) are designed in [connectors.md](connectors.md). Today Proxmox is read **only
-by the server** (it has to reach the host), and SNMP and TP-Link **only by the agent**.
+mesh relay (the agent must not be able to steal the access of the devices it reads) are designed in [connectors.md](connectors.md). Server and agent can both read all three (see the parity table there).
 
 The server-side calls follow the same rules as the audit asks of the relay: the target is the ping address the user set, redirects are not followed, the secret is not logged.

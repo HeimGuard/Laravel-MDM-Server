@@ -7,7 +7,7 @@ First move TP-Link, SNMP and Proxmox into it, then add the next ones (a router, 
 
 ## Requirements
 
-1. **TP-Link, SNMP and Proxmox work both ways**: from the server and from an agent. Today: SNMP and TP-Link only by the agent, Proxmox only by the server.
+1. **TP-Link, SNMP and Proxmox work both ways**: from the server and from an agent. Done in this MR (see "Parity today" below): the server reads all three itself, an agent relays all three.
 2. **A connector is one class on the server and one function on the agent**, not a copy of the others. No new endpoint, no new command for a new connector.
 3. **The agent is a relay, not a vault.** It must not be able to keep or steal the access of the devices it reads (see *Security*).
 4. The result is stored only in the shapes of the [data model](data-model.md): values, inventory, events (a connector never adds a table or a column).
@@ -67,6 +67,21 @@ function Invoke-LanProbe { param ($Target) ... }   # for each step: look up the 
 - An agent that does not know a `kind` answers `error: unknown step` (never guesses); the server offers a kind only to agents of the version that has it (`*_VERSION` constant per kind, as `SwitchService::SNMP_VERSION`).
 - Strong types as everywhere in `app.ps1`; every change of it raises `$AgentVersion` (minor for a new kind of step).
 - Old probes (`steps`, `snmp` without `kind`) keep working: the dispatcher reads them as `http` / `snmp` steps.
+
+## Parity today: server and agent (implemented)
+
+Every one of the three can be read **by the server itself** or **by an agent in the network of the device** (the agent is only the relay of requests the server planned):
+
+| | From the server (`direct`) | By an agent (`relay`) | Who reads |
+|---|---|---|---|
+| **TP-Link** (web page) | `SwitchService::readDirect`: login and the page over HTTP (`Http`), job `ReadSwitch` every minute | probe `steps` (agents 1.37.0+) | the agent when it brought an answer in the last 3 minutes, else the server |
+| **SNMP** v1/v2c | `SnmpClient` (BER in PHP, GetBulk / GetNext, the same walk and answer as `Invoke-SnmpWalk`), job `ReadSwitch` | probe `snmp` (agents 1.39.0+) | the same rule |
+| **Proxmox** (API over HTTPS) | `ProxmoxService::poll`, job `PollProxmox` every minute | probe `tls` + `steps` (agents 1.50.0+): `ProxmoxService::probe` / `ingest` | the same rule (`agentReads`) |
+
+- The answer of both goes through the **same parsing and storing** (`SwitchService::apply`, `ProxmoxService::poll` with the agent's answers as `$feed`): the two sides cannot show different things.
+- The choice is automatic: a device in the network of an agent is read by it; when no agent is there, the agent is old or silent for 3 minutes, the server reads. A device the server cannot reach and no agent is near is simply not read (Proxmox: an error of the device).
+- Writes (Proxmox: *Refresh the package list*) are made by the server only for now.
+- The agent gets the secret (sealed to it) in both cases: see the security audit below and [tunnel.md](tunnel.md), the design that takes it away for Proxmox.
 
 ## Security (audit before the first new connector)
 

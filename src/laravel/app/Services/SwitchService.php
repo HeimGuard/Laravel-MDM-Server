@@ -9,7 +9,9 @@ use App\Support\NetworkMap;
 use App\Support\Signing;
 use App\Support\ValueRecorder;
 use Illuminate\Support\Facades\Cache;
+use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Http;
 use Throwable;
 
 /**
@@ -92,6 +94,9 @@ class SwitchService
 
     /** How long the switch stays logged in (it trusts the address of the agent after a login). */
     private const LOGIN_SECONDS = 600;
+
+    /** The agent has to bring the answer at least this often, else the server reads the device itself. */
+    private const AGENT_FRESH_SECONDS = 180;
 
     private const PAGE = '/PortStatisticsRpm.htm';
 
@@ -197,6 +202,11 @@ class SwitchService
     }
 
     /** Fields (strings) encrypted with the public key of the agent (RSA-OAEP), null when it cannot be done. */
+    public static function sealFor(Device $relay, array $fields): ?string
+    {
+        return self::seal($relay, $fields);
+    }
+
     private static function seal(Device $relay, array $fields): ?string
     {
         $pem = Signing::publicKeyPem((array) $relay->public_key);
@@ -563,35 +573,119 @@ class SwitchService
                 continue;
             }
             $device = Device::query()->where('kind', 'ping')->find($id);
-            $body = $device !== null && is_string($probe['body'] ?? null) ? $probe['body'] : null;
-            $snmp = $device !== null && (string) $device->switch_type === self::SNMP;
-            $ports = $body === null ? null : ($snmp ? self::parseSnmp($body, (string) $device->switch_hidden, (string) $device->switch_shown) : self::parse($body));
-            if ($snmp && $body !== null) {
-                self::discovered($device, $body, $probe['version'] ?? null);
-                // Every Ethernet interface with its name and whether it is a port by default (the window lets the user switch each on or off).
-                $device->recordInventory('snmp', 'interfaces', ['interfaces' => array_map(fn (array $row) => ['port' => $row['port'], 'name' => $row['name'], 'link' => $row['link'], 'port_by_default' => $row['port_by_default']], self::snmpInterfaces($body))]);
-            }
-            if ($snmp && $body !== null && ($uplink = self::uplink($body)) !== null) {
-                $device->recordInventory('snmp', 'uplink', $uplink);
-                LiveUpdates::device($device->id, 'switch');
-            }
-            if ($ports === null) {
-                // The next request logs in again.
-                Cache::forget(self::loginKey($device ?? new Device(['id' => $id])));
+            // A Proxmox host the agent reads for the server (its probe has bodies of API calls, not a page or SNMP).
+            if ($device !== null && ProxmoxService::enabled($device) && ! self::reads($device)) {
+                ProxmoxService::ingest($device, $probe) && $taken++;
 
                 continue;
             }
-            if (! $snmp) {
-                Cache::put(self::loginKey($device), true, self::LOGIN_SECONDS);
+            if ($device === null) {
+                continue;
             }
-            self::store($device, $ports);
-            if ($snmp) {
-                self::pair($device, self::snmpMacs($body, $ports));
+            // An agent that reached the device brings the answer: the server does not read it too.
+            if (is_string($probe['body'] ?? null)) {
+                Cache::put(self::agentKey($device), now()->getTimestamp(), 86400);
             }
-            $taken++;
+            if (self::apply($device, is_string($probe['body'] ?? null) ? $probe['body'] : null, $probe['version'] ?? null)) {
+                $taken++;
+            }
         }
 
         return $taken;
+    }
+
+    /**
+     * What a device answered (the page of a TP-Link switch, or the lines of an SNMP walk), from the agent or read by the server: the ports, the interfaces,
+     * the MACs. True when it ended in ports.
+     */
+    private static function apply(Device $device, ?string $body, mixed $version): bool
+    {
+        $snmp = (string) $device->switch_type === self::SNMP;
+        $ports = $body === null ? null : ($snmp ? self::parseSnmp($body, (string) $device->switch_hidden, (string) $device->switch_shown) : self::parse($body));
+        if ($snmp && $body !== null) {
+            self::discovered($device, $body, $version);
+            // Every Ethernet interface with its name and whether it is a port by default (the window lets the user switch each on or off).
+            $device->recordInventory('snmp', 'interfaces', ['interfaces' => array_map(fn (array $row) => ['port' => $row['port'], 'name' => $row['name'], 'link' => $row['link'], 'port_by_default' => $row['port_by_default']], self::snmpInterfaces($body))]);
+        }
+        if ($snmp && $body !== null && ($uplink = self::uplink($body)) !== null) {
+            $device->recordInventory('snmp', 'uplink', $uplink);
+            LiveUpdates::device($device->id, 'switch');
+        }
+        if ($ports === null) {
+            // The next request logs in again.
+            Cache::forget(self::loginKey($device));
+
+            return false;
+        }
+        if (! $snmp) {
+            Cache::put(self::loginKey($device), true, self::LOGIN_SECONDS);
+        }
+        self::store($device, $ports);
+        if ($snmp) {
+            self::pair($device, self::snmpMacs($body, $ports));
+        }
+
+        return true;
+    }
+
+    /** An agent brought the answer of this device lately: the server does not read it too (the same read, from the other side). */
+    public static function agentReads(Device $device): bool
+    {
+        $at = Cache::get(self::agentKey($device));
+
+        return $at !== null && now()->getTimestamp() - (int) $at <= self::AGENT_FRESH_SECONDS;
+    }
+
+    /** The ping-only devices the server has to read itself: no agent in their network brings the answer (none there, an old one, or it is silent). */
+    public static function directDevices()
+    {
+        return Device::query()->where('kind', 'ping')->whereHasSetting('switch.password')->get()
+            ->filter(fn (Device $device) => self::reads($device) && ! self::agentReads($device));
+    }
+
+    /**
+     * The server reads the device itself (TP-Link: the pages over HTTP; SNMP: the walk over UDP from the server), the same as the agent would for it, and
+     * stores it the same way. True when it ended in ports.
+     */
+    public static function readDirect(Device $device): bool
+    {
+        if (! self::reads($device) || filter_var((string) $device->ping_address, FILTER_VALIDATE_IP) === false) {
+            return false;
+        }
+        $address = (string) $device->ping_address;
+        try {
+            if ((string) $device->switch_type === self::SNMP) {
+                $community = self::password($device);
+                $first = Cache::get(self::versionKey($device)) === 0 ? [0, 1] : [1, 0];
+                $columns = array_values(self::SNMP_COLUMNS);
+                foreach ($first as $version) {
+                    try {
+                        return self::apply($device, SnmpClient::walk($address, 161, (string) $community, $columns, $version), $version);
+                    } catch (\RuntimeException $e) {
+                        $error = $e;
+                    }
+                }
+                throw $error;
+            }
+            // TP-Link: the login (kept for LOGIN_SECONDS on the switch) and the page, with the cookies of this read.
+            $http = Http::withOptions(['cookies' => new CookieJar, 'allow_redirects' => false])->timeout(5)->connectTimeout(3);
+            $base = 'http://'.(str_contains($address, ':') ? '['.$address.']' : $address);
+            if (! Cache::has(self::loginKey($device))) {
+                $http->asForm()->post($base.'/logon.cgi', ['logon' => 'Login', 'username' => (string) $device->switch_user, 'password' => (string) self::password($device)]);
+            }
+
+            return self::apply($device, mb_substr($http->get($base.self::PAGE)->body(), 0, 262144), null);
+        } catch (Throwable $e) {
+            // Not an error of the device page: the switch is not reachable from the server (a network the server is not in); an agent may read it.
+            Cache::forget(self::loginKey($device));
+
+            return false;
+        }
+    }
+
+    private static function agentKey(Device $device): string
+    {
+        return 'switch-agent.'.$device->id;
     }
 
     /** @param  array<int, array>  $ports */
