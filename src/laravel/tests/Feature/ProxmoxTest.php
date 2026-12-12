@@ -60,6 +60,16 @@ class ProxmoxTest extends TestCase
         ]);
     }
 
+    public function test_a_token_id_as_proxmox_writes_it_is_valid_also_with_an_at_sign_in_the_user_name(): void
+    {
+        foreach (['mdm@pve!monitor', 'mdm@pve@pam!monitor', 'root@pam!mdm.1'] as $id) {
+            $this->assertTrue(ProxmoxService::validTokenId($id), $id);
+        }
+        foreach (['', 'mdm!monitor', 'mdm@pve', '@pve!x', 'mdm@pve!', 'a b@pam!x', "mdm@pve!x\n"] as $id) {
+            $this->assertFalse(ProxmoxService::validTokenId($id), $id);
+        }
+    }
+
     public function test_the_host_is_read_into_values_inventory_and_events(): void
     {
         $device = $this->host();

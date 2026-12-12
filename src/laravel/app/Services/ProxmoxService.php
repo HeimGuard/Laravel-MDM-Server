@@ -77,10 +77,10 @@ class ProxmoxService
         }
     }
 
-    /** A token id as Proxmox writes it: user@realm!name. */
+    /** A token id as Proxmox writes it: user@realm!name (the user name may contain an @ itself: mdm@pve@pam!monitor). */
     public static function validTokenId(string $id): bool
     {
-        return preg_match('/^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,32}![A-Za-z0-9._-]{1,64}$/', $id) === 1;
+        return preg_match('/^[A-Za-z0-9._@-]{1,96}@[A-Za-z0-9._-]{1,32}![A-Za-z0-9._-]{1,64}$/D', $id) === 1;
     }
 
     /** A secret as Proxmox makes it (a UUID); anything of printable ASCII without `=` and `,` is taken. */
