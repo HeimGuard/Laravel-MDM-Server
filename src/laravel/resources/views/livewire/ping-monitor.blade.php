@@ -16,6 +16,8 @@
 @endphp
 {{-- Uptime Kuma style monitor of a ping-only device, laid out like the performance of an agent. --}}
 <div class="mt-4">
+    {{-- A host with the CPU and memory of an integration has their charts instead (device-detail); the ping is the card below and the bar of the last checks. --}}
+    @unless ($hostMetrics)
     @include('partials.chart-section-header', [
         'icon' => 'fas fa-network-wired',
         'tone' => 'success',
@@ -43,9 +45,10 @@
             />
         </div>
     </div>
+    @endunless
 
     {{-- What is pinged and by whom, and the open ports an agent in its network found on it. --}}
-    <div class="row g-3 mt-1">
+    <div class="row g-3 {{ $hostMetrics ? '' : 'mt-1' }}">
         <div class="col-12 col-lg-6">
             <div class="card card-body h-100">
                 <div class="d-flex align-items-center justify-content-between gap-2 mb-2">

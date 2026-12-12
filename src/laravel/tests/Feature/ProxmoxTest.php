@@ -460,4 +460,17 @@ class ProxmoxTest extends TestCase
         $this->assertEqualsWithDelta(90061, $device->uptimeSeconds, 5);
         $this->assertSame('1 day 1 hour', $device->niceUptime);
     }
+
+    public function test_a_ping_device_with_the_cpu_and_memory_of_an_integration_has_no_ping_chart(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host();
+        $plain = new Device;
+        $plain->forceFill(['kind' => 'ping', 'name' => 'plain', 'os' => '', 'token' => hash('sha256', 'plain'), 'ping_address' => '192.168.1.77', 'ping_prefix' => 24])->save();
+
+        $this->assertTrue($device->hasHostMetrics);
+        $this->assertFalse($plain->hasHostMetrics);
+        Livewire::test(\App\Livewire\PingMonitor::class, ['deviceId' => $plain->id])->assertSee('Response time');
+        Livewire::test(\App\Livewire\PingMonitor::class, ['deviceId' => $device->id])->assertDontSee('Response time')->assertSee('Ping settings');
+    }
 }

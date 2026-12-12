@@ -80,6 +80,7 @@ class PingMonitor extends Component
         return view('livewire.ping-monitor', [
             'labels' => $labels,
             'device' => $device,
+            'hostMetrics' => $device->hasHostMetrics,
             'relay' => $device->pingRelay(),
             'portScan' => $device->portScanState(),
             'points' => $points,
