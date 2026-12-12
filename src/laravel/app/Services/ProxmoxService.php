@@ -22,7 +22,7 @@ use Throwable;
  *    their SMART health), proxmox_update (the packages the node can upgrade);
  *  - events (the system tasks of the nodes: backups, upgrades, starts and stops, failed ones as `proxmox_task_failed`), source_type `proxmox`.
  *
- * Read only: the token needs the role PVEAuditor (Sys.Audit, VM.Audit, Datastore.Audit). The only write is "Refresh the package list"
+ * Read only: the token needs a role with Sys.Audit, VM.Audit, Datastore.Audit, Pool.Audit and Sys.Modify (the package list is readable only with it). The only write is "Refresh the package list"
  * (`POST /nodes/{node}/apt/update`, the role needs Sys.Modify). The API has no call that upgrades packages (the Proxmox web interface opens
  * a shell for it), so the upgrade itself is done by the MDM agent on the node (the Updates tab of that device), see docs/proxmox.md.
  */
@@ -55,6 +55,12 @@ class ProxmoxService
     /** What the agent brought for the poll that runs now: path (without the query) => [status, body]; null when the server reads. */
     private static ?array $feed = null;
 
+    /** The credentials being checked (check()): id, secret, port, verify. */
+    private static ?array $override = null;
+
+    /** Things the user has to know about this read (a missing permission), collected while it is stored. */
+    private static array $readNotes = [];
+
     /** The agent has to bring something at least this often, else the server reads the API itself. */
     private const AGENT_FRESH_SECONDS = 180;
 
@@ -77,10 +83,10 @@ class ProxmoxService
         }
     }
 
-    /** A token id as Proxmox writes it: user@realm!name. */
+    /** A token id as Proxmox writes it: user@realm!name (the user name may contain an @ itself: mdm@pve@pam!monitor). */
     public static function validTokenId(string $id): bool
     {
-        return preg_match('/^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,32}![A-Za-z0-9._-]{1,64}$/', $id) === 1;
+        return preg_match('/^[A-Za-z0-9._@-]{1,96}@[A-Za-z0-9._-]{1,32}![A-Za-z0-9._-]{1,64}$/D', $id) === 1;
     }
 
     /** A secret as Proxmox makes it (a UUID); anything of printable ASCII without `=` and `,` is taken. */
@@ -147,16 +153,19 @@ class ProxmoxService
 
             return self::answer($fed['status'], $fed['body'], $path);
         }
-        $secret = self::secret($device);
+        // check(): the credentials of the window, not saved yet.
+        $secret = self::$override['secret'] ?? self::secret($device);
+        $tokenId = (string) (self::$override['id'] ?? $device->proxmox_token_id);
         $address = (string) $device->ping_address;
         if ($secret === null || $address === '' || filter_var($address, FILTER_VALIDATE_IP) === false) {
             throw new RuntimeException(__('The address or the token of the device is not set.'));
         }
         $host = str_contains($address, ':') ? '['.$address.']' : $address;
-        $port = (int) $device->proxmox_port ?: self::DEFAULT_PORT;
+        $port = (int) (self::$override['port'] ?? $device->proxmox_port) ?: self::DEFAULT_PORT;
+        $verify = self::$override['verify'] ?? (string) $device->proxmox_verify === '1';
         try {
-            $response = Http::withHeaders(['Authorization' => 'PVEAPIToken='.$device->proxmox_token_id.'='.$secret])
-                ->withOptions(['verify' => (string) $device->proxmox_verify === '1', 'allow_redirects' => false])
+            $response = Http::withHeaders(['Authorization' => 'PVEAPIToken='.$tokenId.'='.$secret])
+                ->withOptions(['verify' => $verify, 'allow_redirects' => false])
                 ->timeout(self::TIMEOUT)->connectTimeout(5)->acceptJson()
                 ->send(strtoupper($method), 'https://'.$host.':'.$port.'/api2/json'.$path, $method === 'GET' ? ['query' => $query] : ['form_params' => $query]);
         } catch (Throwable $e) {
@@ -218,14 +227,15 @@ class ProxmoxService
 
             return false;
         }
+        self::$readNotes = [];
         $nodes = self::storeResources($device, $resources);
-        $notes = [];
+        $notes = self::$readNotes;
         // The slow reads are due every SLOW_SECONDS; an agent brings them when the server planned them (plan()).
         $slow = self::$feed === null
             ? Cache::add(self::slowKey($device), true, self::SLOW_SECONDS)
             : (array_filter(array_keys(self::$feed), fn ($path) => str_ends_with((string) $path, '/disks/list')) !== [] && Cache::put(self::slowKey($device), true, self::SLOW_SECONDS));
         if ($slow) {
-            $notes = self::pollSlow($device, $nodes);
+            $notes = array_merge($notes, self::pollSlow($device, $nodes));
         }
         $notes = array_merge($notes, self::pollTasks($device, $nodes));
         self::reportErrors($device, $notes);
@@ -278,17 +288,24 @@ class ProxmoxService
                 $nodes[] = [$name, ['status' => $up ? 'online' : 'offline', 'cpus' => (int) ($row['maxcpu'] ?? 0), 'memory' => (int) ($row['maxmem'] ?? 0), 'disk' => (int) ($row['maxdisk'] ?? 0)]];
                 if ($up) {
                     $online[] = $name;
-                    if ($name === $hostNode) {
-                        $host[] = ['key' => 'cpu', 'value' => round(((float) ($row['cpu'] ?? 0)) * 100, 2), 'unit' => '%'];
-                        $host[] = ['key' => 'memory.used', 'value' => (float) ($row['mem'] ?? 0), 'unit' => 'bytes'];
-                        $host[] = ['key' => 'memory.total', 'value' => (float) ($row['maxmem'] ?? 0), 'unit' => 'bytes'];
-                        if ((float) ($row['maxdisk'] ?? 0) > 0) {
-                            array_push($host, ...self::diskValues('/', (float) ($row['disk'] ?? 0), (float) $row['maxdisk']));
-                        }
+                    // A token without Sys.Audit on the node gets the row without the load: nothing is stored (not zeros), and the user is told.
+                    $load = isset($row['cpu'], $row['mem'], $row['maxmem']) && is_numeric($row['cpu']) && is_numeric($row['mem']) && is_numeric($row['maxmem']);
+                    if (! $load) {
+                        self::$readNotes[] = __('The API token cannot read the load of the node :node (the role needs Sys.Audit on /nodes/:node).', ['node' => $name]);
                     }
-                    $values[] = ['key' => 'proxmox.node.cpu', 'name' => $name, 'value' => round(((float) ($row['cpu'] ?? 0)) * 100, 1), 'unit' => '%'];
-                    $values[] = ['key' => 'proxmox.node.mem.used', 'name' => $name, 'value' => (float) ($row['mem'] ?? 0), 'unit' => 'B'];
-                    $values[] = ['key' => 'proxmox.node.mem.total', 'name' => $name, 'value' => (float) ($row['maxmem'] ?? 0), 'unit' => 'B'];
+                    if ($load && $name === $hostNode) {
+                        $host[] = ['key' => 'cpu', 'value' => round(((float) $row['cpu']) * 100, 2), 'unit' => '%'];
+                        $host[] = ['key' => 'memory.used', 'value' => (float) $row['mem'], 'unit' => 'bytes'];
+                        $host[] = ['key' => 'memory.total', 'value' => (float) $row['maxmem'], 'unit' => 'bytes'];
+                    }
+                    if ((float) ($row['maxdisk'] ?? 0) > 0 && $name === $hostNode) {
+                        array_push($host, ...self::diskValues('/', (float) ($row['disk'] ?? 0), (float) $row['maxdisk']));
+                    }
+                    if ($load) {
+                        $values[] = ['key' => 'proxmox.node.cpu', 'name' => $name, 'value' => round(((float) $row['cpu']) * 100, 1), 'unit' => '%'];
+                        $values[] = ['key' => 'proxmox.node.mem.used', 'name' => $name, 'value' => (float) $row['mem'], 'unit' => 'B'];
+                        $values[] = ['key' => 'proxmox.node.mem.total', 'name' => $name, 'value' => (float) $row['maxmem'], 'unit' => 'B'];
+                    }
                     if ((float) ($row['maxdisk'] ?? 0) > 0) {
                         $values[] = ['key' => 'proxmox.node.disk.used_pct', 'name' => $name, 'value' => round(((float) ($row['disk'] ?? 0)) / (float) $row['maxdisk'] * 100, 1), 'unit' => '%'];
                     }
@@ -466,6 +483,54 @@ class ProxmoxService
     private static function slowKey(Device $device): string
     {
         return 'proxmox-slow.'.$device->id;
+    }
+
+    /**
+     * Calls the API with the credentials of the window (nothing is saved) and finds out what the token cannot read: the nodes, their load, the disks, the packages, the tasks.
+     *
+     * @return array{fatal: ?string, missing: array<int, string>} fatal: no answer or the token is refused (nothing can be read); missing: what it cannot read (messages for the user)
+     */
+    public static function check(Device $device, string $tokenId, string $secret, int $port, bool $verify): array
+    {
+        self::$override = ['id' => $tokenId, 'secret' => $secret, 'port' => $port, 'verify' => $verify];
+        self::$feed = null;
+        try {
+            try {
+                $resources = self::request($device, 'GET', '/cluster/resources');
+            } catch (RuntimeException $e) {
+                return ['fatal' => $e->getMessage(), 'missing' => []];
+            }
+            $missing = [];
+            $node = null;
+            foreach ((array) $resources as $row) {
+                if (is_array($row) && ($row['type'] ?? '') === 'node' && ($row['status'] ?? '') === 'online' && self::name($row['node'] ?? null) !== null) {
+                    $node ??= $row['node'];
+                    if (! isset($row['cpu'], $row['mem'], $row['maxmem'])) {
+                        $missing[] = __('The API token cannot read the load of the node :node (the role needs Sys.Audit on /nodes/:node).', ['node' => $row['node']]);
+                    }
+                }
+            }
+            if ($node === null) {
+                return ['fatal' => __('The token sees no node that is online.'), 'missing' => $missing];
+            }
+            foreach (['/disks/list', '/apt/update', '/tasks'] as $path) {
+                try {
+                    self::request($device, 'GET', '/nodes/'.rawurlencode((string) $node).$path, $path === '/tasks' ? ['limit' => 1] : []);
+                } catch (RuntimeException $e) {
+                    $missing[] = $e->getMessage();
+                }
+            }
+
+            return ['fatal' => null, 'missing' => array_values(array_unique($missing))];
+        } finally {
+            self::$override = null;
+        }
+    }
+
+    /** The next read also does the slow ones (disks, packages): Sync of the device. */
+    public static function readAll(Device $device): void
+    {
+        Cache::forget(self::slowKey($device));
     }
 
     /** The agent that reads this device for the server, null when none can (no agent, an old one, no key, or SNMP uses the probe). */

@@ -1,7 +1,7 @@
 # Proxmox VE
 
 A ping-only device can be a **Proxmox VE** host: its menu has **Proxmox** (next to **SNMP**, `Livewire\ProxmoxSettings`). Enter the API token
-(`user@realm!name` and its secret; the window has the steps to create the token and the permissions it needs, with a link to the web interface of the host). There is **no card of its own**: the host is
+(`user@realm!name` and its secret; the token is tried when it is saved: a refused token is not kept, one that cannot read everything is listed and kept at the second Save; the window has the steps to create the token and the permissions it needs, with a link to the web interface of the host). There is **no card of its own**: the host is
 shown like a host with an agent (the rule of [connectors.md](connectors.md)): the charts of CPU and memory in the overview, the Drives tab (the disks of the node, SMART health), the Updates tab (the packages, with **Refresh the package list**)
 and the system tasks as events of the Security tab. Failed reads are errors of the device, the same alert as the errors an agent logs (`Proxmox: ...`, with Clear). Virtual machines and containers are stored (inventory `proxmox_guest`) but not shown yet. Code: `App\Services\ProxmoxService`,
 `App\Jobs\PollProxmox` (one job per device, every minute from the scheduler `mdm:proxmox`).
@@ -9,7 +9,7 @@ and the system tasks as events of the Security tab. Failed reads are errors of t
 ## What is read
 
 The server asks the REST API (`https://address:8006/api2/json`, header `Authorization: PVEAPIToken=id=secret`, no redirects, 10 s) at the **ping
-address** of the device. Read only; the token needs the role `PVEAuditor` (`Sys.Audit`, `VM.Audit`, `Datastore.Audit`).
+address** of the device. Read only; the token needs a role with `Sys.Audit`, `VM.Audit`, `Datastore.Audit`, `Pool.Audit` **and `Sys.Modify`**: `GET /nodes/{node}/apt/update` (the packages to upgrade) is allowed only with `Sys.Modify`, so `PVEAuditor` alone gives `403` for it (make a role, e.g. `MDM`, with these privileges, given on `/` with Propagate).
 
 | API call | Stored as |
 |---|---|
@@ -41,7 +41,7 @@ itself when no such agent is there or it was silent for 3 minutes. The package r
 ## Where the secret is
 
 The token secret is stored encrypted (`APP_KEY`, setting `proxmox.secret`), never shown again, not in the audit and not in the read API. When the server reads, no agent has it. **When an agent reads
-(agents 1.50.0+), the token is sealed with the public key of that agent and the agent can read it** (as the TP-Link password and the SNMP community): use a token with the role PVEAuditor only. The way
+(agents 1.50.0+), the token is sealed with the public key of that agent and the agent can read it** (as the TP-Link password and the SNMP community): use a token with the role above only (it is not an administrator). The way
 where the agent only relays bytes and never sees the token is the tunnel of [tunnel.md](tunnel.md).
 
 ## TODO

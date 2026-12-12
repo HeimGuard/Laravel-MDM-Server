@@ -60,6 +60,16 @@ class ProxmoxTest extends TestCase
         ]);
     }
 
+    public function test_a_token_id_as_proxmox_writes_it_is_valid_also_with_an_at_sign_in_the_user_name(): void
+    {
+        foreach (['mdm@pve!monitor', 'mdm@pve@pam!monitor', 'root@pam!mdm.1'] as $id) {
+            $this->assertTrue(ProxmoxService::validTokenId($id), $id);
+        }
+        foreach (['', 'mdm!monitor', 'mdm@pve', '@pve!x', 'mdm@pve!', 'a b@pam!x', "mdm@pve!x\n"] as $id) {
+            $this->assertFalse(ProxmoxService::validTokenId($id), $id);
+        }
+    }
+
     public function test_the_host_is_read_into_values_inventory_and_events(): void
     {
         $device = $this->host();
@@ -166,6 +176,7 @@ class ProxmoxTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
         $device = $this->host(false);
+        $this->fakeApi();
 
         Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
             ->set('tokenId', 'not a token')->set('secret', '0123-secret-4567')->call('save')->assertHasErrors('tokenId');
@@ -174,6 +185,8 @@ class ProxmoxTest extends TestCase
         Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
             ->set('tokenId', 'mdm@pve!monitor')->call('save')->assertHasErrors('secret');
 
+        // The token is tried on the port of the window.
+        Http::fake(['https://192.168.1.9:8007/api2/json/*' => Http::response(['data' => [['type' => 'node', 'node' => 'pve', 'status' => 'online', 'cpu' => 0.1, 'mem' => 1, 'maxmem' => 2]]])]);
         Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
             ->set('tokenId', 'mdm@pve!monitor')->set('secret', '0123-secret-4567')->set('port', 8007)->set('verify', true)->call('save')->assertHasNoErrors();
         $device = $device->fresh();
@@ -361,5 +374,73 @@ class ProxmoxTest extends TestCase
         Http::fake();
         (new \App\Jobs\PollProxmox($device->id))->handle();
         Http::assertNothingSent();
+    }
+
+    public function test_sync_reads_the_integrations_at_once_where_no_agent_can(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host();
+        $this->fakeApi();
+        Cache::flush();
+
+        // No agent in the network: the button is enabled and the server reads now, also the slow things.
+        $this->assertNull($device->pingNowRefusal());
+        Livewire::test(\App\Livewire\DeviceCommands::class, ['selectedDeviceId' => $device->id])->call('pingNow')->assertHasNoErrors();
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/cluster/resources'));
+        $this->assertSame(1.0, $device->latestValue('proxmox.updates', 'pve'));
+
+        // A device without an integration and without an agent is still refused.
+        $plain = new Device;
+        $plain->forceFill(['kind' => 'ping', 'name' => 'plain', 'os' => '', 'token' => hash('sha256', 'plain'), 'ping_address' => '192.168.1.77', 'ping_prefix' => 24])->save();
+        Livewire::test(\App\Livewire\DeviceCommands::class, ['selectedDeviceId' => $plain->id])->call('pingNow')->assertHasErrors('command');
+
+        // An agent that can read it for the server gets the command (with the probes) instead, and the server does not read.
+        $relay = $this->relay();
+        Http::fake();
+        Livewire::test(\App\Livewire\DeviceCommands::class, ['selectedDeviceId' => $device->id])->call('pingNow')->assertHasNoErrors();
+        Http::assertNothingSent();
+        $this->assertSame('pingNow', $relay->commands()->sole()->command);
+    }
+
+    public function test_a_node_row_without_the_load_stores_no_zeros_and_says_why(): void
+    {
+        $device = $this->host();
+        $this->fakeApi([self::BASE.'/cluster/resources' => Http::response(['data' => [['type' => 'node', 'node' => 'pve', 'status' => 'online', 'id' => 'node/pve']]])]);
+        Cache::flush();
+
+        ProxmoxService::poll($device);
+
+        $this->assertNull($device->latestValue('cpu'));
+        $this->assertNull($device->latestValue('memory.total'));
+        $this->assertNull($device->latestValue('proxmox.node.cpu', 'pve'));
+        $alerts = array_values(array_filter(\App\Support\SmartAlerts::for($device->fresh()), fn ($alert) => $alert['key'] === 'agent_errors'));
+        $this->assertStringContainsString('Sys.Audit on /nodes/pve', $alerts[0]['message']);
+    }
+
+    public function test_the_token_is_tried_when_it_is_saved_and_what_it_cannot_read_is_said(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host(false);
+
+        // Refused: nothing is saved.
+        Http::fake([self::BASE.'/cluster/resources' => Http::response('', 401)]);
+        Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
+            ->set('tokenId', 'mdm@pve!monitor')->set('secret', '0123-secret-4567')->call('save')->assertHasErrors('secret');
+        $this->assertFalse(ProxmoxService::enabled($device->fresh()));
+
+    }
+
+    public function test_a_token_that_cannot_read_the_packages_is_said_once_and_kept_when_saved_again(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host(false);
+        $this->fakeApi([self::BASE.'/nodes/pve/apt/update*' => Http::response('', 403)]);
+        $component = Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
+            ->set('tokenId', 'mdm@pve!monitor')->set('secret', '0123-secret-4567')->call('save');
+        $component->assertHasErrors('tokenId');
+        $this->assertStringContainsString('/nodes/pve/apt/update', $component->errors()->first('tokenId'));
+        $this->assertFalse(ProxmoxService::enabled($device->fresh()));
+        $component->call('save')->assertHasNoErrors();
+        $this->assertTrue(ProxmoxService::enabled($device->fresh()));
     }
 }

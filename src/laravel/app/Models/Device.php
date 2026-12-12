@@ -2167,7 +2167,40 @@ class Device extends Model
         ], $user);
     }
 
-    /** Why a ping-only device cannot be pinged now (Sync), or null when its agent can do it. */
+    /** The ping-only device has an integration the server reads (Proxmox, TP-Link, SNMP): Sync always reads it. */
+    public function hasIntegrations(): bool
+    {
+        return $this->isPingOnly && (\App\Services\ProxmoxService::enabled($this) || \App\Services\SwitchService::reads($this));
+    }
+
+    /**
+     * Sync of a ping-only device forces the read of every integration it has (Proxmox, TP-Link, SNMP), at once: what an agent reads for it is asked of
+     * that agent (the pingNow command carries the probes), what no agent can read (none there, or too old) the server reads now. Returns whether the server read something.
+     */
+    public function syncIntegrations(): bool
+    {
+        if (! $this->hasIntegrations()) {
+            return false;
+        }
+        $relay = $this->pingRelay();
+        $read = false;
+        if (\App\Services\ProxmoxService::enabled($this)) {
+            \App\Services\ProxmoxService::readAll($this);
+            if ($relay === null || \App\Services\ProxmoxService::relay($this)?->id !== $relay->id) {
+                \App\Services\ProxmoxService::poll($this);
+                $read = true;
+            }
+        }
+        if (\App\Services\SwitchService::reads($this) && ($relay === null || \App\Services\SwitchService::probe($this, $relay) === null)) {
+            \App\Services\SwitchService::readDirect($this);
+            $read = true;
+        }
+        LiveUpdates::device($this->id, 'switch');
+
+        return $read;
+    }
+
+    /** Why a ping-only device cannot be pinged now (Sync), or null when its agent can do it (or the server reads its integrations). */
     public function pingNowRefusal(): ?string
     {
         if (! $this->isPingOnly) {
@@ -2175,7 +2208,7 @@ class Device extends Model
         }
         $relay = $this->pingRelay();
         if ($relay === null) {
-            return __('No agents available to send ping');
+            return $this->hasIntegrations() ? null : __('No agents available to send ping');
         }
         $refusal = $relay->commandRefusal('pingNow', ['device' => $this->id]);
 
