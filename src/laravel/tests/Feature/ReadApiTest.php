@@ -10,7 +10,7 @@ use App\Services\ApiRedactionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/** The read-only API (/api/v1): a user token, GET only, and never a secret or a certificate. */
+/** The API (/api/v1): a user token, GET only except acknowledging findings, and never a secret or a certificate. */
 class ReadApiTest extends TestCase
 {
     use RefreshDatabase;
@@ -109,6 +109,46 @@ class ReadApiTest extends TestCase
         $this->assertCount(4, $this->withHeaders($auth)->getJson('/api/v1/findings?status=all')->json('data'));
         $this->assertSame(['stale'], $messages('stale'));
         $this->assertSame(['resolved'], $messages('resolved'));
+    }
+
+    public function test_findings_are_acknowledged_by_id_or_device_and_never_without_one_of_them(): void
+    {
+        $device = $this->device();
+        $other = new Device;
+        $other->token = hash('sha256', 'other-token');
+        $other->name = 'other';
+        $other->data = json_encode(['machine' => ['Hostname' => 'other']]);
+        $other->save();
+        $auth = ['Authorization' => 'Bearer '.$this->token()];
+        $rule = SecurityRule::create(['kind' => 'detection', 'key' => 'custom.ack-api', 'name' => 'Ack API', 'severity' => 'high', 'source' => 'software', 'platform' => 'any', 'definition' => ['name' => 'Ack API'], 'origin' => 'custom', 'enabled' => true]);
+        $make = fn (Device $on, string $key, array $state = []) => SecurityFinding::create([
+            'device_id' => $on->id, 'security_rule_id' => $rule->id, 'fingerprint' => $key, 'severity' => 'high', 'message' => $key,
+            'first_seen_at' => now(), 'last_seen_at' => now(),
+        ] + $state);
+        $a = $make($device, 'a');
+        $b = $make($device, 'b');
+        $c = $make($other, 'c');
+        $resolved = $make($device, 'resolved', ['resolved_at' => now()]);
+
+        // Without a concrete finding or a host nothing is touched, a rule alone is not enough.
+        $this->withHeaders($auth)->postJson('/api/v1/findings/acknowledge', [])->assertStatus(422);
+        $this->withHeaders($auth)->postJson('/api/v1/findings/acknowledge', ['rule_id' => $rule->id])->assertStatus(422);
+        $this->assertNull($a->fresh()->acknowledged_at);
+
+        $this->withHeaders($auth)->postJson('/api/v1/findings/acknowledge', ['device_id' => $device->id, 'dry_run' => true])->assertOk()->assertJsonPath('data.acknowledged', 2);
+        $this->assertNull($a->fresh()->acknowledged_at);
+
+        $this->withHeaders($auth)->postJson('/api/v1/findings/acknowledge', ['ids' => [$a->id, $c->id]])->assertOk()->assertJsonPath('data.acknowledged', 2);
+        $this->assertNotNull($a->fresh()->acknowledged_at);
+        $this->assertNotNull($c->fresh()->acknowledged_at);
+        $this->assertNull($b->fresh()->acknowledged_at);
+
+        // One host, narrowed by the rule: the other host and what is resolved already stay as they are.
+        $this->withHeaders($auth)->postJson('/api/v1/findings/acknowledge', ['device_id' => $device->id, 'rule_id' => $rule->id])->assertOk()->assertJsonPath('data.acknowledged', 1);
+        $this->assertNotNull($b->fresh()->acknowledged_at);
+        $this->assertNull($resolved->fresh()->acknowledged_at);
+
+        $this->postJson('/api/v1/findings/acknowledge', ['device_id' => $device->id])->assertUnauthorized();
     }
 
     public function test_it_only_reads(): void

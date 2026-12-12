@@ -8,6 +8,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ## [Unreleased]
 
 ### Added
+- API: `POST /api/v1/findings/acknowledge` acknowledges open findings like the button of the Security page, as the user of the token: `ids` and/or `device_id` (required, a rule alone is refused), `rule_id`, `severity`, `dry_run`; at most 500 per call. The rest of the API stays GET only.
 - Agent 1.49.0: watch probe. Every 5 minutes the agent asks the policy for `watch` (the software of the open findings and the system) and, when there is any, reads just those packages again in an idle-priority job with the readers of the hourly collection (`Get-SoftwareItems -Source -Names`: dpkg, rpm, flatpak, registry, appx, docker; portable programs only when the file is gone; snap is left to the hourly collection). A difference goes to the server as a partial delta, so a finding closes or opens within minutes. The hourly collection is unchanged. Not run: `pwsh` is not available where this was written.
 
 ### Changed

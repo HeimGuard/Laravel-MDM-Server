@@ -34,11 +34,12 @@ class ReadController extends Controller
 
     public function index(): JsonResponse
     {
-        return response()->json(['version' => 1, 'read_only' => true, 'endpoints' => [
+        return response()->json(['version' => 1, 'read_only' => false, 'endpoints' => [
             'GET /api/v1/devices', 'GET /api/v1/devices/{id}', 'GET /api/v1/devices/{id}/values', 'GET /api/v1/devices/{id}/values/history',
             'GET /api/v1/devices/{id}/inventory', 'GET /api/v1/devices/{id}/events', 'GET /api/v1/devices/{id}/findings',
             'GET /api/v1/devices/{id}/alerts', 'GET /api/v1/devices/{id}/commands', 'GET /api/v1/devices/{id}/script-runs',
             'GET /api/v1/events', 'GET /api/v1/findings', 'GET /api/v1/alerts', 'GET /api/v1/sites', 'GET /api/v1/neighbours',
+            'POST /api/v1/findings/acknowledge',
         ]]);
     }
 
