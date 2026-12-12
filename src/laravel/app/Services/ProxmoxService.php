@@ -229,7 +229,7 @@ class ProxmoxService
             ? Cache::add(self::slowKey($device), true, self::SLOW_SECONDS)
             : (array_filter(array_keys(self::$feed), fn ($path) => str_ends_with((string) $path, '/disks/list')) !== [] && Cache::put(self::slowKey($device), true, self::SLOW_SECONDS));
         if ($slow) {
-            $notes = self::pollSlow($device, $nodes);
+            $notes = array_merge($notes, self::pollSlow($device, $nodes));
         }
         $notes = array_merge($notes, self::pollTasks($device, $nodes));
         self::reportErrors($device, $notes);
