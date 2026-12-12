@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Single Alpine base for all stages: small, and only one image to pull.
-ARG ALPINE_VERSION=3.23
+ARG ALPINE_VERSION=3.22
 
 FROM alpine:${ALPINE_VERSION} AS php
 
@@ -64,7 +64,8 @@ FROM php AS runtime
 # rsyslog: receives syslog from other servers and devices (UDP/TCP 5514), see docs/server.md.
 # postgresql18-client: pg_dump for System > Backup with PostgreSQL (pg_dump refuses a server newer than itself, 18.7 failed with a 17 client, and a newer client dumps older servers; without it the backup
 # job failed with "pg_dump: not found").
-RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog postgresql18-client \
+RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog \
+    && apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/v3.23/main postgresql18-client \
     && adduser -D -H -u 1000 -s /sbin/nologin app \
     && mkdir -p /run/nginx /var/lib/nginx/tmp /var/log/nginx \
     && chown -R app:app /run/nginx /var/lib/nginx /var/log/nginx
