@@ -74,12 +74,12 @@ Every one of the three can be read **by the server itself** or **by an agent in 
 
 | | From the server (`direct`) | By an agent (`relay`) | Who reads |
 |---|---|---|---|
-| **TP-Link** (web page) | `SwitchService::readDirect`: login and the page over HTTP (`Http`), job `ReadSwitch` every minute | probe `steps` (agents 1.37.0+) | the agent when it brought an answer in the last 3 minutes, else the server |
+| **TP-Link** (web page) | `SwitchService::readDirect`: login and the page over HTTP (`Http`), job `ReadSwitch` every minute | probe `steps` (agents 1.37.0+) | the agent when one can (assigned, with the key and a new enough version), else the server |
 | **SNMP** v1/v2c | `SnmpClient` (BER in PHP, GetBulk / GetNext, the same walk and answer as `Invoke-SnmpWalk`), job `ReadSwitch` | probe `snmp` (agents 1.39.0+) | the same rule |
 | **Proxmox** (API over HTTPS) | `ProxmoxService::poll`, job `PollProxmox` every minute | probe `tls` + `steps` (agents 1.50.0+): `ProxmoxService::probe` / `ingest` | the same rule (`agentReads`) |
 
 - The answer of both goes through the **same parsing and storing** (`SwitchService::apply`, `ProxmoxService::poll` with the agent's answers as `$feed`): the two sides cannot show different things.
-- The choice is automatic: a device in the network of an agent is read by it; when no agent is there, the agent is old or silent for 3 minutes, the server reads. A device the server cannot reach and no agent is near is simply not read (Proxmox: an error of the device).
+- The choice: a device an agent can read (assigned to it, with its key and a version that makes the request) is read **only by that agent**, also when it fails (its error is the error of the device, the server does not read in its place); the server reads only a device no agent can (none in its network, or one that is too old). A device the server cannot reach and no agent is near is simply not read (Proxmox: an error of the device).
 - Writes (Proxmox: *Refresh the package list*) are made by the server only for now.
 - The agent gets the secret (sealed to it) in both cases: see the security audit below and [tunnel.md](tunnel.md), the design that takes it away for Proxmox.
 

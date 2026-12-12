@@ -36,7 +36,7 @@ The integration is **the REST API only** (no SSH, no agent on the host).
 
 Like TP-Link and SNMP, the host is read **by the server or by an agent in its network** (the table in [connectors.md](connectors.md)): when an agent 1.50.0+ relays the device, the server gives it the
 probe (GETs of `/api2/json/cluster/resources`, of each node `tasks` and every 10 minutes `disks/list` and `apt/update`; the token sealed to that agent) and reads what it brings with the same code as its own calls. The server reads
-itself when no such agent is there or it was silent for 3 minutes. The package refresh (`POST`) is made by the server.
+itself only when no such agent can (none in the network, or one older than 1.50.0); never in place of an agent that fails. The package refresh (`POST`) is made by the server.
 
 ## Where the secret is
 

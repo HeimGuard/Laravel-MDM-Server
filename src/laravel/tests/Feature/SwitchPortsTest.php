@@ -939,7 +939,7 @@ class SwitchPortsTest extends TestCase
         $this->assertStringContainsString(route('devices', ['selectedDeviceId' => $printer->id]), $html);
     }
 
-    public function test_the_server_reads_a_tplink_switch_itself_when_no_agent_does(): void
+    public function test_the_server_reads_a_tplink_switch_itself_only_when_no_agent_can(): void
     {
         $switch = $this->switchDevice();
         Cache::flush();
@@ -957,6 +957,9 @@ class SwitchPortsTest extends TestCase
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
         $relay = $this->relay();
         SwitchService::record($relay, [['id' => $switch->id, 'status' => 200, 'body' => self::PAGE]]);
+        $this->assertFalse(SwitchService::directDevices()->contains('id', $switch->id));
+        // The agent fails (no answer): the server does not read in its place, the agent's error stays the error of the device.
+        SwitchService::record($relay, [['id' => $switch->id, 'status' => 0, 'body' => null, 'error' => 'no answer']]);
         $this->assertFalse(SwitchService::directDevices()->contains('id', $switch->id));
         // A switch the server does not reach is not an error.
         Cache::flush();
