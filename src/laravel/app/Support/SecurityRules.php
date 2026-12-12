@@ -19,7 +19,8 @@ use App\Services\VersionService;
  *     "when": {"any": [{"field": "Name", "op": "contains", "value": "anydesk"}]},
  *     "message": "{Name} {Version} is installed",
  *     "remediation": "Uninstall it unless it is used on purpose.",
- *     "urls": ["https://attack.mitre.org/techniques/T1219/"]
+ *     "urls": ["https://example.com/remote-access-policy"],
+ *     "attack": ["T1219"]
  *   }
  *
  * Every matching item is its own finding (identified by the key fields of its source), unless
@@ -178,6 +179,24 @@ class SecurityRules
         return $urls;
     }
 
+    /** At most this many ATT&CK techniques in a rule. */
+    public const MAX_ATTACK = 10;
+
+    /** The ATT&CK techniques of a rule when they are a list of technique ids (T1110, T1110.003), else null. */
+    public static function attackList(mixed $attack): ?array
+    {
+        if (! is_array($attack) || ! array_is_list($attack) || count($attack) > self::MAX_ATTACK) {
+            return null;
+        }
+        foreach ($attack as $id) {
+            if (! is_string($id) || ! preg_match('/^T\d{4}(\.\d{3})?$/', $id)) {
+                return null;
+            }
+        }
+
+        return array_values(array_unique($attack));
+    }
+
     /** At most this many CVEs in a rule. */
     public const MAX_CVES = 3000;
 
@@ -245,6 +264,9 @@ class SecurityRules
         }
         if (isset($rule['urls']) && self::urlList($rule['urls']) === null) {
             $errors[] = __('urls: a list of up to :count http(s) addresses.', ['count' => self::MAX_URLS]);
+        }
+        if (isset($rule['attack']) && self::attackList($rule['attack']) === null) {
+            $errors[] = __('attack: a list of up to :count ATT&CK technique ids (T1110, T1110.003).', ['count' => self::MAX_ATTACK]);
         }
         if (isset($rule['unseen_days']) && (($rule['source'] ?? null) !== 'events' || ! is_int($rule['unseen_days']) || $rule['unseen_days'] < 1 || $rule['unseen_days'] > SecurityEvent::RETENTION_DAYS)) {
             $errors[] = __('unseen_days: on rules of the events source, a whole number from 1 to :max.', ['max' => SecurityEvent::RETENTION_DAYS]);

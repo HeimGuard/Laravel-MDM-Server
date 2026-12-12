@@ -68,6 +68,7 @@ class FindingExplanationService
             .(filled($details['Origin'] ?? null) ? "\nPackage origin: {$details['Origin']}" : '')
             .($finding->remediation ? "\nHint: {$finding->remediation}" : '')
             // The advisories and the vendor documentation of the detection: they often name a recommended mitigation.
+            .($finding->attack !== [] ? "\nMITRE ATT&CK techniques: ".implode(', ', array_column($finding->attack, 'id')) : '')
             .($finding->urls !== [] ? "\nReferences of the detection (advisories, vendor documentation):\n".collect($finding->urls)->pluck('url')->map(fn ($url) => "- $url")->implode("\n") : '')
             .(in_array($platform, ['windows', 'linux'], true) ? "\nPlatform: {$platform}" : '')
             // The operating system and its version (Ubuntu 26.04 LTS, Microsoft Windows 11 Pro (10.0.26200)).

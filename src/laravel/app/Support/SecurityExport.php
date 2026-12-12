@@ -78,6 +78,9 @@ class SecurityExport
         if ($hint = $finding->remediation) {
             $out[] = '- **Remediation:** '.self::line($hint);
         }
+        if ($finding->attack !== []) {
+            $out[] = '- **MITRE ATT&CK:** '.implode(', ', array_column($finding->attack, 'id'));
+        }
         foreach ($finding->urls as $link) {
             $out[] = '- '.self::line($link['url']);
         }

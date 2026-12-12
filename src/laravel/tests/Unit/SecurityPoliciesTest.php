@@ -301,6 +301,16 @@ class SecurityPoliciesTest extends TestCase
         $this->assertSame([], SecurityScanner::matches($this->rule('posture.disk-encryption'), [['DiskEncrypted' => true]]));
     }
 
+    public function test_attack_techniques_are_a_short_list_of_ids(): void
+    {
+        $this->assertSame(['T1110', 'T1110.003'], SecurityRules::attackList(['T1110', 'T1110.003']));
+        foreach ([['t1110'], ['T111'], ['T1110.3'], ['https://attack.mitre.org/techniques/T1110/'], 'T1110', [1110], array_map(fn ($i) => 'T'.(1000 + $i), range(1, SecurityRules::MAX_ATTACK + 1))] as $bad) {
+            $this->assertNull(SecurityRules::attackList($bad), json_encode($bad));
+        }
+        $rule = ['key' => 'org.x', 'name' => 'x', 'severity' => 'high', 'platform' => 'any', 'source' => 'software', 'when' => ['field' => 'Name', 'op' => 'eq', 'value' => 'x'], 'message' => 'x', 'attack' => ['T1219']];
+        $this->assertSame([], SecurityRules::errors($rule));
+    }
+
     public function test_a_rule_of_a_tracker_needs_no_when(): void
     {
         $select = ['field' => 'SourcePackage', 'op' => 'in', 'value' => ['foo']];

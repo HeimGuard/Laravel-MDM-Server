@@ -42,6 +42,18 @@ class SecurityFindingLinksTest extends TestCase
         $this->assertSame([['url' => 'https://attack.mitre.org/techniques/T1219/', 'host' => 'attack.mitre.org']], $finding->urls);
     }
 
+    public function test_the_attack_techniques_of_the_rule_are_links_to_mitre(): void
+    {
+        $finding = $this->finding(['name' => 'Brute force', 'attack' => ['T1110', 'T1110.003', 'T1110']], []);
+
+        $this->assertSame([
+            ['id' => 'T1110', 'url' => 'https://attack.mitre.org/techniques/T1110/'],
+            ['id' => 'T1110.003', 'url' => 'https://attack.mitre.org/techniques/T1110/003/'],
+        ], $finding->attack);
+        $this->assertSame([], $this->finding(['name' => 'x', 'attack' => ['not-an-id']], [])->attack);
+        $this->assertSame([], $this->finding(['name' => 'x'], [])->attack);
+    }
+
     public function test_the_title_of_a_rule_of_many_packages_is_the_package(): void
     {
         $cves = [['id' => 'CVE-1']];

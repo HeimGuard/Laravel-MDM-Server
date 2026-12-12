@@ -34,6 +34,9 @@
         @if ($finding->remediation)
             <div class="small text-body-secondary mt-1" style="white-space: pre-line"><i class="fas fa-wrench me-1"></i>{{ $finding->remediation }}</div>
         @endif
+        @if ($finding->attack)
+            <div class="mt-1">@foreach ($finding->attack as $technique)<a class="badge text-bg-light border me-1 text-decoration-none" href="{{ $technique['url'] }}" rel="noopener noreferrer" target="_blank" title="MITRE ATT&amp;CK® {{ $technique['id'] }}">{{ $technique['id'] }}</a>@endforeach</div>
+        @endif
         @php($links = $finding->urls)
         @if ($links)
             <div class="mt-1">@foreach ($links as $link)<a class="small me-2 text-break" href="{{ $link['url'] }}" rel="noopener noreferrer" target="_blank" title="{{ $link['url'] }}"><i class="fas fa-external-link-alt fa-xs me-1"></i>{{ $link['host'] }}</a>@endforeach</div>

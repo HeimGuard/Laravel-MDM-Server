@@ -1089,6 +1089,7 @@
     "unseen_days: on rules of the events source, a whole number from 1 to :max.": "unseen_days: en reglas de la fuente events, un número entero de 1 a :max.",
     "uplink": "enlace ascendente",
     "urls: a list of up to :count http(s) addresses.": "urls: una lista de hasta :count direcciones http(s).",
+    "attack: a list of up to :count ATT&CK technique ids (T1110, T1110.003).": "attack: una lista de hasta :count ids de técnicas ATT&CK (T1110, T1110.003).",
     "user": "usuario",
     "waiting for :relay": "esperando a :relay",
     "waiting for :relay to send the magic packet": "esperando a que :relay envíe el paquete mágico",
