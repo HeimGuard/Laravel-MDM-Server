@@ -84,7 +84,8 @@ class ProxmoxService
     public static function set(Device $device, ?string $tokenId, ?string $secret, int $port = self::DEFAULT_PORT, bool $verify = false): void
     {
         if ($tokenId === null) {
-            $device->forceFill(['proxmox_token_id' => null, 'proxmox_secret' => null, 'proxmox_port' => null, 'proxmox_verify' => null])->save();
+            $device->forceFill(['proxmox_token_id' => null, 'proxmox_secret' => null, 'proxmox_port' => null, 'proxmox_verify' => null,
+                'proxmox_ssh_user' => null, 'proxmox_ssh_port' => null, 'proxmox_ssh_key' => null, 'proxmox_ssh_public' => null, 'proxmox_ssh_hosts' => null])->save();
             self::forget($device);
 
             return;
@@ -355,6 +356,171 @@ class ProxmoxService
         }
 
         return $notes;
+    }
+
+    // ---- The upgrade of the packages over SSH: the API has no call for it (the web interface of Proxmox opens a shell), and a ping-only host has no agent. ----
+
+    /** The most of the output of the upgrade that is kept (the end of it). */
+    private const OUTPUT_TAIL = 4000;
+
+    /** The upgrade can be started from here: a key was made (the user put its public half in authorized_keys of the host). */
+    public static function sshEnabled(Device $device): bool
+    {
+        return $device->isPingOnly && (string) $device->proxmox_ssh_key !== '' && (string) $device->proxmox_ssh_public !== '';
+    }
+
+    /** Makes a new key pair for the host and stores it (the private half encrypted, never shown); returns the line for authorized_keys. */
+    public static function generateSshKey(Device $device, string $user = 'root', int $port = 22): string
+    {
+        $pair = SshService::keyPair('heimguard-'.$device->id);
+        $device->forceFill([
+            'proxmox_ssh_user' => $user === 'root' ? null : $user,
+            'proxmox_ssh_port' => $port === 22 ? null : $port,
+            'proxmox_ssh_key' => Crypt::encryptString($pair['private']),
+            'proxmox_ssh_public' => $pair['public'],
+            // A new key is a new connection: the host key is trusted again at the first one.
+            'proxmox_ssh_hosts' => null,
+        ])->save();
+
+        return $pair['public'];
+    }
+
+    public static function removeSshKey(Device $device): void
+    {
+        $device->forceFill(['proxmox_ssh_user' => null, 'proxmox_ssh_port' => null, 'proxmox_ssh_key' => null, 'proxmox_ssh_public' => null, 'proxmox_ssh_hosts' => null])->save();
+    }
+
+    /** The user and the port of the connection; the key is kept. */
+    public static function setSsh(Device $device, string $user, int $port): void
+    {
+        $device->forceFill(['proxmox_ssh_user' => $user === 'root' ? null : $user, 'proxmox_ssh_port' => $port === 22 ? null : $port])->save();
+    }
+
+    public static function sshUser(Device $device): string
+    {
+        return (string) $device->proxmox_ssh_user !== '' ? (string) $device->proxmox_ssh_user : 'root';
+    }
+
+    public static function sshPort(Device $device): int
+    {
+        return (int) $device->proxmox_ssh_port ?: 22;
+    }
+
+    public static function validSshUser(string $user): bool
+    {
+        return preg_match('/^[a-z_][a-z0-9_-]{0,31}$/', $user) === 1;
+    }
+
+    /** The host key pinned at the first connection ("ip ssh-rsa SHA256:..."), null before it. */
+    public static function hostKey(Device $device): ?string
+    {
+        return SshService::fingerprint((string) $device->proxmox_ssh_hosts);
+    }
+
+    public static function forgetHostKey(Device $device): void
+    {
+        $device->forceFill(['proxmox_ssh_hosts' => null])->save();
+    }
+
+    /** How the last upgrade went: ['node', 'status' => running|ok|failed, 'at', 'message'], null when none was started lately. */
+    public static function upgradeState(Device $device): ?array
+    {
+        return Cache::get(self::upgradeKey($device));
+    }
+
+    /** Whether an upgrade of this host is running now. */
+    public static function upgrading(Device $device): bool
+    {
+        return (self::upgradeState($device)['status'] ?? null) === 'running';
+    }
+
+    /**
+     * Upgrades the packages of the host (`apt-get dist-upgrade`, the way the web interface of Proxmox does it) over SSH. Checks first that the
+     * host at the address is the node that was asked for. The result is an event of the device (`proxmox_upgrade` / `proxmox_upgrade_failed`
+     * with the end of the output) and the state of the card; the list of packages is read again.
+     *
+     * @throws RuntimeException when it cannot start (no key, another upgrade runs, not that node)
+     */
+    public static function upgrade(Device $device, string $node, ?int $userId = null): void
+    {
+        if (! self::sshEnabled($device) || self::name($node) === null) {
+            throw new RuntimeException(__('Make an SSH key for this host first (Proxmox settings).'));
+        }
+        $lock = Cache::lock('proxmox-upgrade.'.$device->id, 7200);
+        if (! $lock->get()) {
+            throw new RuntimeException(__('An upgrade of this host is already running.'));
+        }
+        try {
+            $set = fn (string $status, string $message) => Cache::put(self::upgradeKey($device), ['node' => $node, 'status' => $status, 'at' => now()->toIso8601String(), 'message' => $message], 86400);
+            $set('running', '');
+            LiveUpdates::device($device->id, 'proxmox');
+            try {
+                $target = self::sshTarget($device);
+                $who = SshService::run($target, 'hostname -s', 30);
+                self::keepHostKey($device, $who['known_hosts']);
+                if ($who['exit'] !== 0) {
+                    throw new RuntimeException(__('The SSH connection failed: :error', ['error' => self::tail($who['output'], 300)]));
+                }
+                if (strcasecmp(trim($who['output']), $node) !== 0) {
+                    throw new RuntimeException(__('The host at this address is :host, not :node.', ['host' => mb_substr(trim($who['output']), 0, 64), 'node' => $node]));
+                }
+                $command = 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get -y -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef dist-upgrade 2>&1';
+                $run = SshService::run($target, self::sshUser($device) === 'root' ? $command : 'sudo -n sh -c '.escapeshellarg($command), 3600);
+                $ok = $run['exit'] === 0;
+                $tail = self::tail($run['output'], self::OUTPUT_TAIL);
+            } catch (RuntimeException $e) {
+                $ok = false;
+                $tail = $e->getMessage();
+            }
+            SecurityEvent::query()->create([
+                'device_id' => $device->id,
+                'type' => $ok ? 'proxmox_upgrade' : 'proxmox_upgrade_failed',
+                'source_type' => 'proxmox',
+                'count' => 1,
+                'message' => $node.': '.($ok ? __('packages upgraded') : __('the upgrade of the packages failed')),
+                'occurred_at' => now(),
+                'data' => ['node' => $node, 'task' => 'upgrade', 'status' => $ok ? 'OK' : 'failed', 'output' => $tail, 'user_id' => $userId],
+            ]);
+            $set($ok ? 'ok' : 'failed', $ok ? '' : self::tail($tail, 300));
+            // What is left to upgrade is read again now.
+            Cache::forget(self::slowKey($device));
+            self::poll($device->fresh());
+            LiveUpdates::device($device->id, 'proxmox');
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /** @return array{host: string, port: int, user: string, key: string, known_hosts: string} */
+    private static function sshTarget(Device $device): array
+    {
+        try {
+            $key = Crypt::decryptString((string) $device->proxmox_ssh_key);
+        } catch (Throwable) {
+            throw new RuntimeException(__('Make an SSH key for this host first (Proxmox settings).'));
+        }
+
+        return ['host' => (string) $device->ping_address, 'port' => self::sshPort($device), 'user' => self::sshUser($device), 'key' => $key, 'known_hosts' => (string) $device->proxmox_ssh_hosts];
+    }
+
+    /** The host key seen at the first connection is kept; a later one that differs makes ssh refuse (it is not replaced here). */
+    private static function keepHostKey(Device $device, string $knownHosts): void
+    {
+        if ((string) $device->proxmox_ssh_hosts === '' && trim($knownHosts) !== '') {
+            $device->forceFill(['proxmox_ssh_hosts' => $knownHosts])->save();
+        }
+    }
+
+    private static function tail(string $text, int $length): string
+    {
+        $text = trim($text);
+
+        return mb_strlen($text) > $length ? '…'.mb_substr($text, -$length) : $text;
+    }
+
+    private static function upgradeKey(Device $device): string
+    {
+        return 'proxmox-upgrade.'.$device->id;
     }
 
     /**

@@ -64,7 +64,8 @@ FROM php AS runtime
 # rsyslog: receives syslog from other servers and devices (UDP/TCP 5514), see docs/server.md.
 # postgresql17-client: pg_dump for System > Backup with PostgreSQL (the compose file runs PostgreSQL 17; without it the backup
 # job failed with "pg_dump: not found").
-RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog postgresql17-client \
+# openssh-client-default: ssh for the upgrade of the packages of a Proxmox host (docs/proxmox.md).
+RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog postgresql17-client openssh-client-default \
     && adduser -D -H -u 1000 -s /sbin/nologin app \
     && mkdir -p /run/nginx /var/lib/nginx/tmp /var/log/nginx \
     && chown -R app:app /run/nginx /var/lib/nginx /var/log/nginx

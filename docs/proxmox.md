@@ -23,14 +23,20 @@ are ignored; at most 32 nodes, 300 guests, 100 storages, 500 packages.
 
 - **The list** of the packages a node can upgrade is read (above) and shown.
 - **Refresh the package list** (`apt update`, `POST /nodes/{node}/apt/update`, the token needs `Sys.Modify`) is a button of the node.
-- **Upgrading the packages is not in the Proxmox API** (its web interface opens a shell for it). The upgrade is done by the **MDM agent on the node**
-  (Proxmox is Debian: `doUpdates` / `installUpdate` with apt, see [development.md](development.md#the-updates-of-a-device)): when a device of the portal has the name
-  of the node, the card links to it (*Install updates (agent)*).
+- **Upgrade** (the button of the node, asks first): the Proxmox API has no call that upgrades packages (its web interface opens a shell for it), and the host is a ping-only
+  device without an agent, so **the server runs `apt-get update && apt-get dist-upgrade` over SSH** (`SshService`, the `ssh` of the image: `openssh-client-default`).
+  - In the **Proxmox** window: *Make a key* makes an RSA key pair, keeps the private half **encrypted on the server** (setting `proxmox.ssh_key`, never shown, not in the audit) and shows the
+    public line to put into `authorized_keys` of the host. The user (default `root`; another user runs the command with `sudo -n`) and the port are set there.
+  - The **host key is trusted at the first connection and pinned** (`proxmox.ssh_hosts`, the fingerprint is shown; *Forget the host key* for a reinstalled host). A changed key is a refused connection.
+  - Before it upgrades the server asks the host for `hostname -s` and refuses when it is not the node that was clicked (a cluster node has its own address).
+  - It is a queue job (`UpgradeProxmox`, one at a time per host, an hour at most). The card shows *Upgrading ...* and the result; the end of the output is an event of the device
+    (`proxmox_upgrade` / `proxmox_upgrade_failed`, `data.output`), the click is in the audit, and the list of packages is read again afterwards. A restart the upgrade needs is not done.
+  - A device that has the MDM agent too can still be upgraded by it (the card links to a device with the name of the node when no SSH key is set).
 
 ## Where the secret is
 
-The token secret is stored encrypted (`APP_KEY`, setting `proxmox.secret`), never shown again, not in the audit and not in the read API. **The server calls
-Proxmox itself: no agent ever gets it** (so the server has to reach the host: the same network, a VPN or a route).
+The token secret and the private SSH key are stored encrypted (`APP_KEY`, settings `proxmox.secret`, `proxmox.ssh_key`), never shown again, not in the audit and not in the read API. **The server calls
+Proxmox and the host itself: no agent ever gets them** (so the server has to reach the host: the same network, a VPN or a route; through an agent it needs the tunnel of [connectors.md](connectors.md), which also carries SSH).
 
 ## TODO
 

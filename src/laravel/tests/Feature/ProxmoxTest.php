@@ -8,6 +8,7 @@ use App\Models\Device;
 use App\Models\SecurityEvent;
 use App\Models\User;
 use App\Services\ProxmoxService;
+use App\Services\SshService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -203,5 +204,139 @@ class ProxmoxTest extends TestCase
         Livewire::test(ProxmoxPanel::class, ['deviceId' => $device->id])
             ->assertDontSee('pve-manager')
             ->call('readNow')->assertSee('pve-manager')->assertSee('Samsung')->assertSee('local-lvm')->assertSee('vzdump 100');
+    }
+
+    private function sshHost(): Device
+    {
+        $device = $this->host();
+        ProxmoxService::generateSshKey($device);
+
+        return $device->fresh();
+    }
+
+    protected function tearDown(): void
+    {
+        SshService::$runner = null;
+        parent::tearDown();
+    }
+
+    public function test_the_ssh_key_is_an_openssh_rsa_key_and_the_private_half_stays_encrypted(): void
+    {
+        $pair = SshService::keyPair('test');
+
+        $this->assertStringStartsWith('ssh-rsa ', $pair['public']);
+        $blob = base64_decode(explode(' ', $pair['public'])[1], true);
+        $this->assertSame('ssh-rsa', substr($blob, 4, 7));
+        // The exponent is 65537 (an mpint of 3 bytes after the name).
+        $this->assertSame(3, unpack('N', substr($blob, 11, 4))[1]);
+        $this->assertSame("\x01\x00\x01", substr($blob, 15, 3));
+        $this->assertStringContainsString('PRIVATE KEY', $pair['private']);
+
+        $device = $this->sshHost();
+        $this->assertTrue(ProxmoxService::sshEnabled($device));
+        $this->assertStringNotContainsString('PRIVATE KEY', (string) $device->proxmox_ssh_key);
+        $this->assertStringStartsWith('ssh-rsa ', (string) $device->proxmox_ssh_public);
+    }
+
+    public function test_the_upgrade_runs_over_ssh_pins_the_host_key_and_reports_an_event(): void
+    {
+        $device = $this->sshHost();
+        $this->fakeApi();
+        Cache::flush();
+        $calls = [];
+        SshService::$runner = function (array $target, string $command) use (&$calls) {
+            $calls[] = [$target, $command];
+
+            return ['exit' => 0, 'output' => $command === 'hostname -s' ? "pve\n" : 'done', 'known_hosts' => '192.168.1.9 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA=='];
+        };
+
+        ProxmoxService::upgrade($device, 'pve', 7);
+
+        $this->assertCount(2, $calls);
+        $this->assertSame(['host' => '192.168.1.9', 'port' => 22, 'user' => 'root'], array_intersect_key($calls[0][0], array_flip(['host', 'port', 'user'])));
+        $this->assertStringContainsString('PRIVATE KEY', $calls[0][0]['key']);
+        $this->assertStringContainsString('dist-upgrade', $calls[1][1]);
+        $this->assertStringNotContainsString('sudo', $calls[1][1]);
+        $event = SecurityEvent::query()->forDevice($device->id)->where('type', 'proxmox_upgrade')->sole();
+        $this->assertSame('done', $event->data['output']);
+        $this->assertSame('ok', ProxmoxService::upgradeState($device)['status']);
+        // The host key of the first connection is pinned: the next run connects with it.
+        $this->assertNotNull(ProxmoxService::hostKey($device->fresh()));
+        $this->assertStringContainsString('SHA256:', ProxmoxService::hostKey($device->fresh()));
+        ProxmoxService::upgrade($device->fresh(), 'pve');
+        $this->assertStringContainsString('ssh-ed25519', $calls[2][0]['known_hosts']);
+    }
+
+    public function test_an_upgrade_of_another_node_or_a_failed_one_is_reported_and_not_run_blindly(): void
+    {
+        $device = $this->sshHost();
+        $this->fakeApi();
+        $commands = [];
+        SshService::$runner = function (array $target, string $command) use (&$commands) {
+            $commands[] = $command;
+
+            return ['exit' => 0, 'output' => "other\n", 'known_hosts' => ''];
+        };
+
+        ProxmoxService::upgrade($device, 'pve');
+
+        // The host at the address is not that node: apt did not run.
+        $this->assertSame(['hostname -s'], $commands);
+        $this->assertSame('failed', ProxmoxService::upgradeState($device)['status']);
+        $this->assertSame(1, SecurityEvent::query()->forDevice($device->id)->where('type', 'proxmox_upgrade_failed')->count());
+
+        // apt fails: a failed event with the end of the output.
+        SshService::$runner = fn (array $target, string $command) => $command === 'hostname -s'
+            ? ['exit' => 0, 'output' => "pve\n", 'known_hosts' => '']
+            : ['exit' => 100, 'output' => 'E: Unable to lock', 'known_hosts' => ''];
+        ProxmoxService::upgrade($device->fresh(), 'pve');
+        $this->assertSame('E: Unable to lock', SecurityEvent::query()->forDevice($device->id)->where('type', 'proxmox_upgrade_failed')->orderByDesc('id')->first()->data['output']);
+    }
+
+    public function test_a_user_other_than_root_uses_sudo_and_nothing_starts_without_a_key(): void
+    {
+        $device = $this->sshHost();
+        ProxmoxService::setSsh($device, 'mdm', 2222);
+        $this->fakeApi();
+        $seen = [];
+        SshService::$runner = function (array $target, string $command) use (&$seen) {
+            $seen[] = [$target['user'], $target['port'], $command];
+
+            return ['exit' => 0, 'output' => "pve\n", 'known_hosts' => ''];
+        };
+
+        ProxmoxService::upgrade($device->fresh(), 'pve');
+
+        $this->assertSame(['mdm', 2222], [$seen[1][0], $seen[1][1]]);
+        $this->assertStringStartsWith('sudo -n sh -c ', $seen[1][2]);
+
+        $this->expectException(\RuntimeException::class);
+        ProxmoxService::upgrade($this->host(), 'pve');
+    }
+
+    public function test_the_panel_starts_the_upgrade_and_the_settings_make_and_remove_the_key(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host();
+        $this->fakeApi();
+        Cache::flush();
+
+        // Without a key the panel does not start it.
+        Livewire::test(ProxmoxPanel::class, ['deviceId' => $device->id])->call('readNow')->call('upgrade', 'pve')->assertSet('failed', true);
+
+        Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])->assertSet('publicKey', '')
+            ->call('generateKey')->assertHasNoErrors()->assertSet('sshUser', 'root');
+        $device = $device->fresh();
+        $this->assertTrue(ProxmoxService::sshEnabled($device));
+
+        SshService::$runner = fn (array $target, string $command) => ['exit' => 0, 'output' => $command === 'hostname -s' ? "pve\n" : 'ok', 'known_hosts' => ''];
+        Livewire::test(ProxmoxPanel::class, ['deviceId' => $device->id])->call('upgrade', 'pve')->assertSet('failed', false);
+        $this->assertSame(1, SecurityEvent::query()->forDevice($device->id)->where('type', 'proxmox_upgrade')->count());
+        // A node that is not there is refused.
+        Livewire::test(ProxmoxPanel::class, ['deviceId' => $device->id])->call('upgrade', 'nope')->assertSet('failed', true);
+
+        Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])->set('sshUser', 'bad user')->call('generateKey')->assertHasErrors('sshUser');
+        Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])->call('removeKey');
+        $this->assertFalse(ProxmoxService::sshEnabled($device->fresh()));
     }
 }

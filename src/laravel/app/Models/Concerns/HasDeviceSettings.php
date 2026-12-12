@@ -44,6 +44,12 @@ trait HasDeviceSettings
         'proxmox_secret' => ['proxmox.secret', SettingDataType::STRING, 'ping'],
         'proxmox_port' => ['proxmox.port', SettingDataType::INT, 'ping'],
         'proxmox_verify' => ['proxmox.verify_tls', SettingDataType::STRING, 'ping'],
+        // The upgrade of the packages over SSH (the API has no such call): the user and port, the private key made by the server (encrypted), its public half and the host key seen at the first connection (known_hosts).
+        'proxmox_ssh_user' => ['proxmox.ssh_user', SettingDataType::STRING, 'ping'],
+        'proxmox_ssh_port' => ['proxmox.ssh_port', SettingDataType::INT, 'ping'],
+        'proxmox_ssh_key' => ['proxmox.ssh_key', SettingDataType::STRING, 'ping'],
+        'proxmox_ssh_public' => ['proxmox.ssh_public', SettingDataType::STRING, 'ping'],
+        'proxmox_ssh_hosts' => ['proxmox.ssh_hosts', SettingDataType::STRING, 'ping'],
         'wake_mac' => ['lan.mac', SettingDataType::STRING, 'agent'],
         'wake_address' => ['lan.address', SettingDataType::STRING, 'agent'],
         'wake_prefix' => ['lan.prefix', SettingDataType::INT, 'agent'],
