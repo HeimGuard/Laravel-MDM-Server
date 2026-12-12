@@ -149,6 +149,20 @@ class DeviceCommandTest extends TestCase
         $this->assertSame(4, $device->commands()->count());
     }
 
+    public function test_refresh_of_the_updates_tab_reads_only_the_updates_and_installs_nothing(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->device('1.51.0');
+
+        Livewire::test(DeviceDetail::class, ['selectedDeviceId' => $device->id])->call('refreshAgentUpdates')->assertHasNoErrors();
+        $this->assertSame(['checkUpdates'], $device->commands()->pluck('command')->all());
+
+        // An older agent does a whole sync, which reads the updates too.
+        $old = $this->device('1.50.1', [], 'old-agent');
+        Livewire::test(DeviceDetail::class, ['selectedDeviceId' => $old->id])->call('refreshAgentUpdates')->assertHasNoErrors();
+        $this->assertSame(['sync'], $old->commands()->pluck('command')->all());
+    }
+
     public function test_single_updates_need_a_tracking_agent_and_valid_parameters(): void
     {
         $old = $this->device('1.7.3', [], 'old-token');

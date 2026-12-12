@@ -71,6 +71,7 @@ final class LivewireActions
                 'installUpdate' => $user,       // any signed-in user by design: no roles (installs software on the device)
                 'installAll' => $user,          // any signed-in user by design: no roles (installs all updates)
                 'installSection' => $user,      // the same for one source (its header button)
+                'refreshAgentUpdates' => $user, // an agent reads its updates again (checkUpdates / sync command, installs nothing)
                 'refreshProxmoxPackages' => $user, // asks a Proxmox node for a new package list (apt update, the Updates tab)
                 'pullImage' => $user,           // any signed-in user by design: no roles (pulls an image, the owner recreates it)
                 'recreateContainer' => $user,   // any signed-in user by design: the container runs the image it was pulled to

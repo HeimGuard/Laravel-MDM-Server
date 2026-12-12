@@ -24,7 +24,7 @@ class DeviceCommand extends Model
     /** Finished commands are kept this many days (the device history). */
     public const KEEP_DAYS = 90;
 
-    public const COMMANDS = ['turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer'];
+    public const COMMANDS = ['turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer'];
 
     /** The image references pullContainerImage takes (no digests: a pinned image has no newer build to pull). */
     public const IMAGE_PATTERN = '/^[a-z0-9][a-z0-9._\/:-]{0,254}$/';
@@ -46,7 +46,7 @@ class DeviceCommand extends Model
     public const UNTRACKED = ['runScripts'];
 
     /** Commands that cannot wait for each other: a restart and a shutdown at the same time. */
-    public const EXCLUSIVE = [['turnOff', 'restart']];
+    public const EXCLUSIVE = [['turnOff', 'restart'], ['sync', 'checkUpdates']];
 
     /** Seconds a command not taken by the agent waits (the device is online when it is queued). */
     public const QUEUE_TTL = 3600;
@@ -60,6 +60,7 @@ class DeviceCommand extends Model
         'updateAgent' => 1800,
         'runScripts' => 600,
         'sync' => 1800,
+        'checkUpdates' => 1800,
         // Agents 1.13.2+ keep a wake running until the woken device reports (completeWakes):
         // booting and starting the agent takes a while.
         'wake' => 600,
@@ -399,6 +400,7 @@ class DeviceCommand extends Model
             'updateAgent' => __('Update agent'),
             'runScripts' => __('Run scripts'),
             'sync' => __('Sync'),
+            'checkUpdates' => __('Check for updates'),
             'wake' => __('Wake :name', ['name' => $this->params['title'] ?? '?']),
             'pingNow' => __('Ping :name', ['name' => $this->params['title'] ?? '?']),
             'scanNetwork' => __('Scan :network', ['network' => $this->params['cidr'] ?? '?']),
@@ -421,6 +423,7 @@ class DeviceCommand extends Model
             'updateAgent' => 'fas fa-robot',
             'runScripts' => 'fas fa-scroll',
             'sync' => 'fas fa-sync-alt',
+            'checkUpdates' => 'fas fa-redo',
             'wake' => 'fas fa-power-off',
             'pingNow' => 'fas fa-network-wired',
             'scanNetwork' => 'fas fa-search-location',
