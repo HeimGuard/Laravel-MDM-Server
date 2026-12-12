@@ -330,7 +330,7 @@
     },
     {
         "key": "posture.firewall-windows",
-        "attack": ["T1562.004"],
+        "attack": ["T1686.003"],
         "name": "Firewall is off",
         "severity": "high",
         "platform": "windows",
@@ -341,7 +341,7 @@
     },
     {
         "key": "posture.firewall-linux",
-        "attack": ["T1562.004"],
+        "attack": ["T1686"],
         "name": "No firewall",
         "description": "No active firewall: ufw (ufw status), firewalld, or an nftables / iptables chain on the input hook with a drop / reject policy or rules. The rules Docker adds (DOCKER*, FORWARD) do not count.",
         "severity": "low",
@@ -353,7 +353,7 @@
     },
     {
         "key": "posture.antivirus",
-        "attack": ["T1562.001"],
+        "attack": ["T1685"],
         "name": "Antivirus is off",
         "severity": "critical",
         "platform": "windows",
@@ -498,7 +498,7 @@
     },
     {
         "key": "events.log-cleared",
-        "attack": ["T1070.001"],
+        "attack": ["T1685.005"],
         "name": "Audit log was cleared",
         "description": "Attackers clear logs to hide what they did.",
         "severity": "high",
@@ -575,7 +575,7 @@
     },
     {
         "key": "events.protection-disabled",
-        "attack": ["T1562.001"],
+        "attack": ["T1685"],
         "name": "Antivirus protection turned off",
         "description": "Malware turns real-time protection off before it does its work.",
         "severity": "high",
