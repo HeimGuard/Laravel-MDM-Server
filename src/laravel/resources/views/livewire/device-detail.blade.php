@@ -74,6 +74,11 @@
                         @else
                             <x-badge color="success" size="sm" variant="subtle">{{ __('Online') }}</x-badge>
                         @endif
+                        <span class="d-inline-flex gap-2" aria-label="{{ __('Connected through') }}">
+                            @foreach ($selectedDevice->connectedIntegrations as [$sourceKey, $sourceIcon, $sourceTitle])
+                                <i class="{{ $sourceIcon }}" data-source="{{ $sourceKey }}" title="{{ $sourceTitle }}"></i>
+                            @endforeach
+                        </span>
                         @if ($selectedDevice->sendsSyslog)
                             <span title="{{ __('Sends syslog to the server') }}"><i class="fas fa-stream me-1"></i>{{ __('Syslog') }}</span>
                         @endif

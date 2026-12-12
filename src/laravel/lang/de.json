@@ -38,6 +38,7 @@
     ":count unknown device|:count unknown devices": ":count unbekanntes Gerät|:count unbekannte Geräte",
     ":count unknown|:count unknown": ":count unbekannt|:count unbekannt",
     ":count update available|:count updates available": ":count Update verfügbar|:count Updates verfügbar",
+    "Connected through": "Verbunden über",
     "This update fixes known vulnerabilities: :cves": "Dieses Update behebt bekannte Schwachstellen: :cves",
     "Fixes a vulnerability": "Behebt eine Schwachstelle",
     ":current → :latest": ":current → :latest",
