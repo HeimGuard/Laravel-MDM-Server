@@ -28,15 +28,6 @@ class ProxmoxSettings extends Component
 
     public bool $verify = false;
 
-    /** The upgrade over SSH: the user and port of the connection, the public half of the key the server made (for authorized_keys of the host), the host key pinned. */
-    public string $sshUser = 'root';
-
-    public int $sshPort = 22;
-
-    public string $publicKey = '';
-
-    public string $hostKey = '';
-
     public function mount(int $deviceId): void
     {
         $device = Device::query()->where('kind', 'ping')->findOrFail($deviceId);
@@ -46,61 +37,6 @@ class ProxmoxSettings extends Component
         $this->hasSecret = $reading;
         $this->port = $reading ? ((int) $device->proxmox_port ?: ProxmoxService::DEFAULT_PORT) : ProxmoxService::DEFAULT_PORT;
         $this->verify = $reading && (string) $device->proxmox_verify === '1';
-        $this->loadSsh($device);
-    }
-
-    private function loadSsh(Device $device): void
-    {
-        $this->sshUser = ProxmoxService::sshUser($device);
-        $this->sshPort = ProxmoxService::sshPort($device);
-        $this->publicKey = (string) $device->proxmox_ssh_public;
-        $this->hostKey = (string) ProxmoxService::hostKey($device);
-    }
-
-    /** Makes the key pair for the upgrade: the private half stays encrypted on the server, the public one is shown to put into authorized_keys of the host. */
-    public function generateKey(): void
-    {
-        $this->resetErrorBag();
-        if (! $this->validSsh()) {
-            return;
-        }
-        $device = Device::query()->where('kind', 'ping')->findOrFail($this->deviceId);
-        ProxmoxService::generateSshKey($device, trim($this->sshUser), $this->sshPort);
-        Audit::device($device, 'settings', __('SSH key of the Proxmox upgrade made'));
-        $this->loadSsh($device->fresh());
-    }
-
-    public function removeKey(): void
-    {
-        $device = Device::query()->where('kind', 'ping')->findOrFail($this->deviceId);
-        ProxmoxService::removeSshKey($device);
-        Audit::device($device, 'settings', __('SSH key of the Proxmox upgrade removed'));
-        $this->loadSsh($device->fresh());
-    }
-
-    /** The next connection trusts the host key again (the host was reinstalled). */
-    public function forgetHostKey(): void
-    {
-        $device = Device::query()->where('kind', 'ping')->findOrFail($this->deviceId);
-        ProxmoxService::forgetHostKey($device);
-        Audit::device($device, 'settings', __('SSH host key of the Proxmox host forgotten'));
-        $this->loadSsh($device->fresh());
-    }
-
-    private function validSsh(): bool
-    {
-        if (! ProxmoxService::validSshUser(trim($this->sshUser))) {
-            $this->addError('sshUser', __('Enter the user name for SSH.'));
-
-            return false;
-        }
-        if ($this->sshPort < 1 || $this->sshPort > 65535) {
-            $this->addError('sshPort', __('Enter a port from 1 to 65535.'));
-
-            return false;
-        }
-
-        return true;
     }
 
     public function save(): void
@@ -134,13 +70,7 @@ class ProxmoxSettings extends Component
 
             return;
         }
-        if ($this->publicKey !== '' && ! $this->validSsh()) {
-            return;
-        }
         ProxmoxService::set($device, $tokenId, $secret, $this->port, $this->verify);
-        if ($this->publicKey !== '') {
-            ProxmoxService::setSsh($device->fresh(), trim($this->sshUser), $this->sshPort);
-        }
         $this->changed($device);
         $this->dispatch('closeModal');
     }

@@ -72,7 +72,6 @@ The mesh agents run on machines the portal does not control. A relay needs the r
 2. **Proxmox over the agent without giving it the token: an opaque TCP relay (`tcp` step).** The server speaks TLS and HTTP itself; the agent only moves bytes to `address:8006` of the
    target it was given. The token never leaves the server and the agent sees only TLS records. This needs a **stream**, not the one-request-per-minute probe (a TLS handshake is several round trips):
    use the WebSocket the agent already has (Reverb, signed like the heartbeat) or a short long-poll session `POST /api/device/tunnel/{id}`; one tunnel per device and read, a few seconds, size and time limits.
-   The same tunnel carries the **SSH of the upgrade** (the server runs `ssh` with a `ProxyCommand` that talks to the tunnel), so the private key stays on the server too.
    The certificate of the host is **pinned on the server** (trust on first use: shown and confirmed in the settings) instead of "do not check".
 3. **What cannot be tunnelled** (TP-Link: HTTP without TLS; SNMP v1/v2c: the community is in every UDP packet): the relay sees the secret whatever we do. Then: a **read-only account made
    for the purpose** (the settings say so), a different secret per device, and the relay limited to the one target, port and request shapes it is given (as `Invoke-LanProbe` does now).

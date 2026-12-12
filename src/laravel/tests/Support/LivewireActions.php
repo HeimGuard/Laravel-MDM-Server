@@ -153,13 +153,9 @@ final class LivewireActions
                 'deviceChanged' => $ui,
                 'readNow' => $user,
                 'refreshUpdates' => $user,
-                'upgrade' => $user,
             ],
             L\ProxmoxSettings::class => [
                 'save' => $user,
-                'generateKey' => $user,
-                'removeKey' => $user,
-                'forgetHostKey' => $user,
             ],
             L\SnmpSettings::class => [
                 'save' => $user,
