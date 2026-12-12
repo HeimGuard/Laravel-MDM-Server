@@ -148,6 +148,15 @@ final class LivewireActions
             L\PingSettings::class => [
                 'save' => $user,
             ],
+            L\ProxmoxPanel::class => [
+                'refresh' => $ui,
+                'deviceChanged' => $ui,
+                'readNow' => $user,
+                'refreshUpdates' => $user,
+            ],
+            L\ProxmoxSettings::class => [
+                'save' => $user,
+            ],
             L\SnmpSettings::class => [
                 'save' => $user,
             ],

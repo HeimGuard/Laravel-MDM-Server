@@ -63,6 +63,7 @@ Details: [Installing the agent](docs/installation.md).
 | [Alerts and notifications](docs/alerts.md) | Smart alerts, agent errors, rules, notification channels |
 | [Devices](docs/devices.md) | Tags, Wake-on-LAN, ping-only devices |
 | [Networks](docs/networks.md) | Network map and discovery of unknown devices |
+| [Proxmox](docs/proxmox.md) | Proxmox VE host read over its API: CPU, memory, disks, updates, tasks (and the TODO of the connectors) |
 | [Remediation scripts](docs/remediation-scripts.md) | Detection and remediation in PowerShell |
 | [Security scanner](docs/security-scanner.md) | Inventory, logs, parsers and detection rules |
 | [Dashboard](docs/dashboard.md) | Configurable dashboards and widgets |

@@ -1,0 +1,90 @@
+<?php
+
+namespace App\Livewire;
+
+use App\Models\Device;
+use App\Services\ProxmoxService;
+use App\Support\Audit;
+use App\Support\LiveUpdates;
+use Livewire\Component;
+use SteelAnts\LaravelBoilerplate\Attributes\AllowInModal;
+
+/**
+ * The Proxmox VE API token of a ping-only device (from the device menu, next to SNMP): the server reads CPU, memory, disks, updates and the
+ * system tasks of the host with it (ProxmoxService). An empty token id turns reading off (the device stays).
+ */
+#[AllowInModal]
+class ProxmoxSettings extends Component
+{
+    public int $deviceId;
+
+    public string $tokenId = '';
+
+    public string $secret = '';
+
+    public bool $hasSecret = false;
+
+    public int $port = ProxmoxService::DEFAULT_PORT;
+
+    public bool $verify = false;
+
+    public function mount(int $deviceId): void
+    {
+        $device = Device::query()->where('kind', 'ping')->findOrFail($deviceId);
+        $this->deviceId = $device->id;
+        $reading = ProxmoxService::enabled($device);
+        $this->tokenId = $reading ? (string) $device->proxmox_token_id : '';
+        $this->hasSecret = $reading;
+        $this->port = $reading ? ((int) $device->proxmox_port ?: ProxmoxService::DEFAULT_PORT) : ProxmoxService::DEFAULT_PORT;
+        $this->verify = $reading && (string) $device->proxmox_verify === '1';
+    }
+
+    public function save(): void
+    {
+        $this->resetErrorBag();
+        $device = Device::query()->where('kind', 'ping')->findOrFail($this->deviceId);
+        $reading = ProxmoxService::enabled($device);
+        $tokenId = trim($this->tokenId);
+        if ($tokenId === '') {
+            if ($reading || (string) $device->proxmox_token_id !== '') {
+                ProxmoxService::set($device, null, null);
+                $this->changed($device);
+            }
+            $this->dispatch('closeModal');
+
+            return;
+        }
+        $secret = trim($this->secret) !== '' ? trim($this->secret) : null;
+        if (! ProxmoxService::validTokenId($tokenId)) {
+            $this->addError('tokenId', __('Enter the API token id as Proxmox shows it: user@realm!name.'));
+
+            return;
+        }
+        if (($secret === null && ! $reading) || ($secret !== null && ! ProxmoxService::validSecret($secret))) {
+            $this->addError('secret', __('Enter the secret of the API token.'));
+
+            return;
+        }
+        if ($this->port < 1 || $this->port > 65535) {
+            $this->addError('port', __('Enter a port from 1 to 65535.'));
+
+            return;
+        }
+        ProxmoxService::set($device, $tokenId, $secret, $this->port, $this->verify);
+        $this->changed($device);
+        $this->dispatch('closeModal');
+    }
+
+    private function changed(Device $device): void
+    {
+        // The secret is never in the audit.
+        Audit::device($device, 'settings', __('Proxmox settings changed'));
+        LiveUpdates::device($device->id, 'settings');
+        $this->dispatch('ping-settings-saved');
+    }
+
+    public function render()
+    {
+        return view('livewire.proxmox-settings');
+    }
+}

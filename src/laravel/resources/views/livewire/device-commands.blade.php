@@ -103,6 +103,13 @@
                             <i class="dropdown-ico fas fa-stream fa-fw"></i>{{ __('SNMP') }}
                         </button>
                     </li>
+                    {{-- The Proxmox VE API token: the server reads CPU, memory, disks, updates and system tasks of the host (App\Services\ProxmoxService). --}}
+                    <li>
+                        <button class="dropdown-item" type="button"
+                            x-on:click="Livewire.dispatch('openModal', {livewireComponents: 'proxmox-settings', title: @js(__('Proxmox of :device', ['device' => $selectedDevice->displayName])), parameters: {deviceId: {{ $selectedDevice->id }}}})">
+                            <i class="dropdown-ico fas fa-server fa-fw"></i>{{ __('Proxmox') }}
+                        </button>
+                    </li>
                     {{-- The ports of a device that nothing reads, set by hand. --}}
                     <li>
                         <button class="dropdown-item" type="button"

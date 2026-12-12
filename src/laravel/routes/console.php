@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\PollProxmox;
 use App\Jobs\RefreshDockerIcons;
 use App\Jobs\SyncSecurityFeed;
 use App\Models\Device;
@@ -9,6 +10,7 @@ use App\Models\Script;
 use App\Models\SecurityEvent;
 use App\Models\User;
 use App\Services\DockerIconService;
+use App\Services\ProxmoxService;
 use App\Support\AlertEvaluator;
 use App\Support\SecurityFeed;
 use App\Support\SecurityScanner;
@@ -33,6 +35,9 @@ Schedule::call(fn () => Script::runScheduled())->everyMinute()->name('mdm:schedu
 
 // Devices that just went offline show up on the open pages (live updates, no polling).
 Schedule::call(fn () => Device::announceNewlyOffline())->everyMinute()->name('mdm:announce-offline');
+
+// The ping-only devices with a Proxmox API token (App\Services\ProxmoxService): one job each, so a slow host does not hold the others.
+Schedule::call(fn () => ProxmoxService::devices()->each(fn (Device $device) => PollProxmox::dispatch($device->id)))->everyMinute()->name('mdm:proxmox')->withoutOverlapping();
 
 // Alert rules (App\Models\AlertRule): opens and resolves alerts, notifies their users.
 Schedule::call(fn () => AlertEvaluator::run())->everyMinute()->name('mdm:alerts')->withoutOverlapping();
