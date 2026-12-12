@@ -39,6 +39,13 @@ trait HasDeviceSettings
         'switch_type' => ['switch.type', SettingDataType::STRING, 'ping'],
         'switch_user' => ['switch.user', SettingDataType::STRING, 'ping'],
         'switch_password' => ['switch.password', SettingDataType::STRING, 'ping'],
+        // The Proxmox VE API of a ping-only device (App\Services\ProxmoxService): the id of the API token (user@realm!name), its secret (encrypted), the port and whether the certificate is checked ('1').
+        'proxmox_token_id' => ['proxmox.token_id', SettingDataType::STRING, 'ping'],
+        'proxmox_secret' => ['proxmox.secret', SettingDataType::STRING, 'ping'],
+        'proxmox_port' => ['proxmox.port', SettingDataType::INT, 'ping'],
+        'proxmox_verify' => ['proxmox.verify_tls', SettingDataType::STRING, 'ping'],
+        // Which node of the cluster this device is (its CPU, memory and disks are the ones of the device: the charts and the Drives tab); empty: the only node, else the first.
+        'proxmox_node' => ['proxmox.node', SettingDataType::STRING, 'ping'],
         'wake_mac' => ['lan.mac', SettingDataType::STRING, 'agent'],
         'wake_address' => ['lan.address', SettingDataType::STRING, 'agent'],
         'wake_prefix' => ['lan.prefix', SettingDataType::INT, 'agent'],

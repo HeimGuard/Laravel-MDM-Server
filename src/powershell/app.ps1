@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.49.1'
+$AgentVersion = '1.50.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -6487,6 +6487,8 @@ function Invoke-LanProbe {
     # A probe with snmp (agents 1.39.0+) is not HTTP: the columns to walk over SNMP v2c or v1 (Invoke-SnmpWalk, port 161, the
     # version is tried: the one the server names first), the community in its secret; the answer is the lines "oid value" and
     # the version that answered (0 = v1, 1 = v2c).
+    # A probe with tls (agents 1.50.0+) is an API over HTTPS (Proxmox): GET steps under /api2/json, up to 16, the Authorization header in the secret
+    # headers, every answer goes back in bodies (path, status, body).
     param ($Target)
 
     $probe = $Target.Probe
@@ -6516,20 +6518,33 @@ function Invoke-LanProbe {
             return $result
         }
         Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue
+        # An API over HTTPS (agents 1.50.0+, Proxmox): GET only, the path under /api2/json, 16 steps, 15 s each, every answer goes back (bodies);
+        # the Authorization header is in the secret of the server. "verify" false accepts the certificate of the host (self-signed).
+        [bool]$tls = $probe.PSObject.Properties['tls'] -and $probe.tls -eq $true
         $handler = New-Object System.Net.Http.HttpClientHandler
         $handler.AllowAutoRedirect = $false
         $handler.CookieContainer = New-Object System.Net.CookieContainer
+        if ($tls -and -not ($probe.PSObject.Properties['verify'] -and $probe.verify -eq $true)) {
+            try { $handler.ServerCertificateCustomValidationCallback = [System.Net.Http.HttpClientHandler]::DangerousAcceptAnyServerCertificateValidator }
+            catch { throw 'The certificate check cannot be turned off in this PowerShell' }
+        }
         $client = New-Object System.Net.Http.HttpClient($handler)
-        $client.Timeout = [TimeSpan]::FromSeconds(5)
+        $client.Timeout = [TimeSpan]::FromSeconds($(if ($tls) { 15 } else { 5 }))
         $port = 80
         if ($probe.PSObject.Properties['port'] -and "$($probe.port)" -match '^[0-9]{1,5}$' -and [int]$probe.port -ge 1 -and [int]$probe.port -le 65535) { $port = [int]$probe.port }
-        foreach ($step in @(@($probe.steps) | Select-Object -First 4)) {
+        [string]$scheme = if ($tls) { 'https' } else { 'http' }
+        [string]$authorization = ''
+        if ($tls -and $probe.PSObject.Properties['headers'] -and $probe.headers) { $authorization = "$((ConvertFrom-ServerSecret -Secret "$($probe.headers)").authorization)" }
+        [System.Collections.Generic.List[object]]$bodies = New-Object 'System.Collections.Generic.List[object]'
+        [int]$bodiesSize = 0
+        foreach ($step in @(@($probe.steps) | Select-Object -First $(if ($tls) { 16 } else { 4 }))) {
             $method = "$($step.method)".ToUpperInvariant()
             $path = "$($step.path)"
-            if ($method -notin 'GET', 'POST' -or $path -notmatch '^/[A-Za-z0-9._~/%-]*(\?[A-Za-z0-9._~%=&-]*)?$' -or $path.Contains('..')) {
+            if ($method -notin 'GET', 'POST' -or $path -notmatch '^/[A-Za-z0-9._~/%-]*(\?[A-Za-z0-9._~%=&-]*)?$' -or $path.Contains('..') -or ($tls -and ($method -ne 'GET' -or -not $path.StartsWith('/api2/json/')))) {
                 throw 'A step the agent does not make'
             }
-            $request = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::new($method), "http://$($Target.Address):$port$path")
+            $request = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::new($method), "${scheme}://$($Target.Address):$port$path")
+            if ($authorization -ne '') { [void]$request.Headers.TryAddWithoutValidation('Authorization', $authorization) }
             if ($method -eq 'POST') {
                 $fields = New-Object 'System.Collections.Generic.Dictionary[string,string]'
                 if ($step.PSObject.Properties['form']) { foreach ($field in $step.form.PSObject.Properties) { $fields[$field.Name] = "$($field.Value)" } }
@@ -6540,8 +6555,13 @@ function Invoke-LanProbe {
             $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
             $result.status = [int]$response.StatusCode
             $result.body = [System.Text.Encoding]::UTF8.GetString($bytes, 0, [Math]::Min($bytes.Length, 262144))
+            if ($tls -and $bodiesSize + $result.body.Length -le 1048576) {
+                $bodiesSize += $result.body.Length
+                $bodies.Add(@{ path = $path; status = $result.status; body = $result.body })
+            }
             $response.Dispose()
         }
+        if ($tls) { $result['bodies'] = $bodies.ToArray() }
     }
     catch {
         $result.error = "$($_.Exception.Message)".Substring(0, [Math]::Min(200, "$($_.Exception.Message)".Length))
@@ -8833,6 +8853,9 @@ function Invoke-DeviceCommand {
                 if ($read.error -or $null -eq $read.body) {
                     $readFailed = $true
                     $note = "reading it failed: $(if ($read.error) { $read.error } else { 'no answer' })"
+                }
+                elseif ($target.Probe.PSObject.Properties['tls'] -and $target.Probe.tls) {
+                    $note = "its API answered (HTTP $($read.status))"
                 }
                 elseif ($target.Probe.PSObject.Properties['snmp'] -and $target.Probe.snmp) {
                     $note = "SNMP $(if ($read.version -eq 0) { 'v1' } else { 'v2c' }) answered"

@@ -154,6 +154,21 @@ class SmartAlerts
             ];
         }
 
+        // Errors from the agent's log (agents 1.13.2+), newest first; of a ping-only device the failed reads of the server (Proxmox) are the same.
+        $errors = $device->recentAgentErrors;
+        if ($errors !== []) {
+            $describe = fn ($error) => $error['message'].' · '.trans_choice(':count time|:count times', $error['count']).', '.Carbon::createFromTimestamp($error['last'], config('app.timezone'))->diffForHumans();
+            $alerts[] = [
+                'key' => 'agent_errors',
+                'severity' => 'warning',
+                'icon' => 'fas fa-bug',
+                'title' => trans_choice('The agent reported :count error|The agent reported :count errors', count($errors)),
+                'message' => $describe($errors[0]),
+                'details' => count($errors) > 1 ? array_map($describe, array_slice($errors, 1)) : [],
+                'action' => ['command' => 'clearAgentErrors', 'label' => __('Clear'), 'icon' => 'fas fa-check'],
+            ];
+        }
+
         if (empty($device->data)) {
             return self::finish($device, $alerts, $active, $preloaded);
         }
@@ -266,21 +281,6 @@ class SmartAlerts
                 'title' => trans_choice(':count security finding|:count security findings', $findings->count()),
                 'message' => $findings->take(3)->pluck('message')->implode(' · ').($findings->count() > 3 ? ' …' : ''),
                 'tab' => 'security',
-            ];
-        }
-
-        // Errors from the agent's log (agents 1.13.2+), newest first.
-        $errors = $device->recentAgentErrors;
-        if ($errors !== []) {
-            $describe = fn ($error) => $error['message'].' · '.trans_choice(':count time|:count times', $error['count']).', '.Carbon::createFromTimestamp($error['last'], config('app.timezone'))->diffForHumans();
-            $alerts[] = [
-                'key' => 'agent_errors',
-                'severity' => 'warning',
-                'icon' => 'fas fa-bug',
-                'title' => trans_choice('The agent reported :count error|The agent reported :count errors', count($errors)),
-                'message' => $describe($errors[0]),
-                'details' => count($errors) > 1 ? array_map($describe, array_slice($errors, 1)) : [],
-                'action' => ['command' => 'clearAgentErrors', 'label' => __('Clear'), 'icon' => 'fas fa-check'],
             ];
         }
 

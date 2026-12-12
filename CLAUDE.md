@@ -74,6 +74,11 @@ to test and what has broken tests before. Read it instead of searching the code 
   case-sensitive (use `whereLike`), `coalesce` of a number and a string, a number compared with `''`, a sequence that is
   not reset between tests (a test must not expect `id = 1`).
 
+## Integrations (`docs/connectors.md`)
+
+- **Every integration is shown the same, whatever the source** (agent, SNMP, TP-Link, Proxmox, ...): it maps what it reads onto the standard values (`cpu`, `memory.*`, `disk.*`), the inventory and the accessors
+  the pages read (`drives`, `diskHealth`, `updates`), so the overview charts, the Drives and Updates tabs and the alerts work for it. A card of its own only for what a host has no place for.
+
 ## Git
 
 - Develop on the branch the session names, push there, open a pull request only when asked.
