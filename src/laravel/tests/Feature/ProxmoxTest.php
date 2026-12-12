@@ -185,6 +185,8 @@ class ProxmoxTest extends TestCase
         Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
             ->set('tokenId', 'mdm@pve!monitor')->call('save')->assertHasErrors('secret');
 
+        // The token is tried on the port of the window.
+        Http::fake(['https://192.168.1.9:8007/api2/json/*' => Http::response(['data' => [['type' => 'node', 'node' => 'pve', 'status' => 'online', 'cpu' => 0.1, 'mem' => 1, 'maxmem' => 2]]])]);
         Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
             ->set('tokenId', 'mdm@pve!monitor')->set('secret', '0123-secret-4567')->set('port', 8007)->set('verify', true)->call('save')->assertHasNoErrors();
         $device = $device->fresh();
