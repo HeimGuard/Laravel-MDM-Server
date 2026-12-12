@@ -14,9 +14,9 @@
                         {{ __('and sign in as an administrator.') }}
                     </li>
                     <li>{{ __('Datacenter > Permissions > Users > Add: a user for the monitoring, e.g. mdm in the realm Proxmox VE (mdm@pve).') }}</li>
-                    <li>{{ __('Datacenter > Permissions > Add > User Permission: path /, that user, role PVEAuditor, Propagate on. It reads CPU, memory, storage, disks, updates and tasks.') }}</li>
-                    <li>{{ __('To refresh the package list from the Updates tab, also give the user the privilege Sys.Modify: Datacenter > Permissions > Roles > Create, a role with the privileges of PVEAuditor and Sys.Modify, and use it instead of PVEAuditor.') }}</li>
-                    <li>{{ __('Datacenter > Permissions > API Tokens > Add: that user, Token ID e.g. monitor, Privilege Separation off. Copy the secret now: Proxmox shows it only once.') }}</li>
+                    <li>{{ __('Give the user the role: Datacenter > Permissions (the page itself) > Add > User Permission. Path: /, User: that user, Role: PVEAuditor, tick Propagate, OK. It is enough to read CPU, memory, storage, disks, updates and tasks.') }}</li>
+                    <li>{{ __('To refresh the package list from the Updates tab too, make a role with Sys.Modify: Datacenter > Permissions > Roles > Create, name e.g. MDM, privileges Datastore.Audit, Pool.Audit, Sys.Audit, VM.Audit and Sys.Modify. Choose that role instead of PVEAuditor in the step above.') }}</li>
+                    <li>{{ __('Datacenter > Permissions > API Tokens > Add: that user, Token ID e.g. monitor. With Privilege Separation off the token has the role of the user; with it on, also give the token the role (Permissions > Add > API Token Permission). Copy the secret now: Proxmox shows it only once.') }}</li>
                     <li>{{ __('Enter user@realm!tokenid (mdm@pve!monitor) and the secret below.') }}</li>
                 </ol>
             </details>
