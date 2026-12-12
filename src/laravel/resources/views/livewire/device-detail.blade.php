@@ -72,13 +72,13 @@
                                 {{ __('Offline') }} · {{ ($selectedDevice->last_seen_at ?? $selectedDevice->updated_at)?->diffForHumans() }}
                             </x-badge>
                         @else
-                            <x-badge color="success" size="sm" variant="subtle">{{ __('Online') }}</x-badge>
+                            <x-badge color="success" size="sm" variant="subtle">
+                                {{ __('Online') }}
+                                @foreach ($selectedDevice->connectedIntegrations as [$sourceKey, $sourceIcon, $sourceTitle])
+                                    <i class="{{ $sourceIcon }} ms-1" data-source="{{ $sourceKey }}" title="{{ __('Connected through') }}: {{ $sourceTitle }}"></i>
+                                @endforeach
+                            </x-badge>
                         @endif
-                        <span class="d-inline-flex gap-2" aria-label="{{ __('Connected through') }}">
-                            @foreach ($selectedDevice->connectedIntegrations as [$sourceKey, $sourceIcon, $sourceTitle])
-                                <i class="{{ $sourceIcon }}" data-source="{{ $sourceKey }}" title="{{ $sourceTitle }}"></i>
-                            @endforeach
-                        </span>
                         @if ($selectedDevice->sendsSyslog)
                             <span title="{{ __('Sends syslog to the server') }}"><i class="fas fa-stream me-1"></i>{{ __('Syslog') }}</span>
                         @endif

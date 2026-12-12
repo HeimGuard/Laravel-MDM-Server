@@ -8,7 +8,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ## [Unreleased]
 
 ### Added
-- The Online badge of a device is followed by an icon for each source it is connected through: the agent, the ping, and the TP-Link, SNMP and Proxmox integrations.
+- The Online badge of a device shows an icon for each source it is connected through: the agent, the ping, and the TP-Link, SNMP and Proxmox integrations.
 - A TP-Link, SNMP or Proxmox device that an agent in its network can read is read only by that agent, also when the agent fails (the server reads only devices no agent can).
 - Proxmox: the uptime of the node is read from the API and shown in the header of the device like the uptime of a host with an agent. A ping device with the CPU and memory of an integration is laid out like a host with an agent: their charts first, no chart of the ping.
 - Proxmox: an API token id with an @ in the user name (`mdm@pve@pam!monitor`, as Proxmox writes it when the user was made in the realm `pam`) is accepted.
