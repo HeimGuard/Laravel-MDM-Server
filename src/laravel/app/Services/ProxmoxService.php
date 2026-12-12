@@ -55,6 +55,9 @@ class ProxmoxService
     /** What the agent brought for the poll that runs now: path (without the query) => [status, body]; null when the server reads. */
     private static ?array $feed = null;
 
+    /** The credentials being checked (check()): id, secret, port, verify. */
+    private static ?array $override = null;
+
     /** Things the user has to know about this read (a missing permission), collected while it is stored. */
     private static array $readNotes = [];
 
@@ -150,16 +153,19 @@ class ProxmoxService
 
             return self::answer($fed['status'], $fed['body'], $path);
         }
-        $secret = self::secret($device);
+        // check(): the credentials of the window, not saved yet.
+        $secret = self::$override['secret'] ?? self::secret($device);
+        $tokenId = (string) (self::$override['id'] ?? $device->proxmox_token_id);
         $address = (string) $device->ping_address;
         if ($secret === null || $address === '' || filter_var($address, FILTER_VALIDATE_IP) === false) {
             throw new RuntimeException(__('The address or the token of the device is not set.'));
         }
         $host = str_contains($address, ':') ? '['.$address.']' : $address;
-        $port = (int) $device->proxmox_port ?: self::DEFAULT_PORT;
+        $port = (int) (self::$override['port'] ?? $device->proxmox_port) ?: self::DEFAULT_PORT;
+        $verify = self::$override['verify'] ?? (string) $device->proxmox_verify === '1';
         try {
-            $response = Http::withHeaders(['Authorization' => 'PVEAPIToken='.$device->proxmox_token_id.'='.$secret])
-                ->withOptions(['verify' => (string) $device->proxmox_verify === '1', 'allow_redirects' => false])
+            $response = Http::withHeaders(['Authorization' => 'PVEAPIToken='.$tokenId.'='.$secret])
+                ->withOptions(['verify' => $verify, 'allow_redirects' => false])
                 ->timeout(self::TIMEOUT)->connectTimeout(5)->acceptJson()
                 ->send(strtoupper($method), 'https://'.$host.':'.$port.'/api2/json'.$path, $method === 'GET' ? ['query' => $query] : ['form_params' => $query]);
         } catch (Throwable $e) {
@@ -477,6 +483,48 @@ class ProxmoxService
     private static function slowKey(Device $device): string
     {
         return 'proxmox-slow.'.$device->id;
+    }
+
+    /**
+     * Calls the API with the credentials of the window (nothing is saved) and finds out what the token cannot read: the nodes, their load, the disks, the packages, the tasks.
+     *
+     * @return array{fatal: ?string, missing: array<int, string>} fatal: no answer or the token is refused (nothing can be read); missing: what it cannot read (messages for the user)
+     */
+    public static function check(Device $device, string $tokenId, string $secret, int $port, bool $verify): array
+    {
+        self::$override = ['id' => $tokenId, 'secret' => $secret, 'port' => $port, 'verify' => $verify];
+        self::$feed = null;
+        try {
+            try {
+                $resources = self::request($device, 'GET', '/cluster/resources');
+            } catch (RuntimeException $e) {
+                return ['fatal' => $e->getMessage(), 'missing' => []];
+            }
+            $missing = [];
+            $node = null;
+            foreach ((array) $resources as $row) {
+                if (is_array($row) && ($row['type'] ?? '') === 'node' && ($row['status'] ?? '') === 'online' && self::name($row['node'] ?? null) !== null) {
+                    $node ??= $row['node'];
+                    if (! isset($row['cpu'], $row['mem'], $row['maxmem'])) {
+                        $missing[] = __('The API token cannot read the load of the node :node (the role needs Sys.Audit on /nodes/:node).', ['node' => $row['node']]);
+                    }
+                }
+            }
+            if ($node === null) {
+                return ['fatal' => __('The token sees no node that is online.'), 'missing' => $missing];
+            }
+            foreach (['/disks/list', '/apt/update', '/tasks'] as $path) {
+                try {
+                    self::request($device, 'GET', '/nodes/'.rawurlencode((string) $node).$path, $path === '/tasks' ? ['limit' => 1] : []);
+                } catch (RuntimeException $e) {
+                    $missing[] = $e->getMessage();
+                }
+            }
+
+            return ['fatal' => null, 'missing' => array_values(array_unique($missing))];
+        } finally {
+            self::$override = null;
+        }
     }
 
     /** The next read also does the slow ones (disks, packages): Sync of the device. */

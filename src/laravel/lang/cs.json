@@ -782,6 +782,8 @@
     "Nothing was read from this host yet.": "Z tohoto hostitele se zatím nic nepřečetlo.",
     "Asks the node to run apt update; the new list is read within ten minutes.": "Požádá uzel o spuštění apt update; nový seznam se načte do deseti minut.",
     "How to create the API token": "Jak vytvořit API token",
+    "The API token cannot read everything: :list Press Save again to keep it anyway.": "API token nemůže přečíst všechno: :list Stiskněte Uložit znovu, pokud ho chcete přesto ponechat.",
+    "The token sees no node that is online.": "Token nevidí žádný uzel, který je online.",
     "Make a role for it: Datacenter > Permissions > Roles > Create, name e.g. MDM, privileges Datastore.Audit, Pool.Audit, Sys.Audit, VM.Audit and Sys.Modify. Sys.Modify is needed because Proxmox lets only it read the list of packages that can be upgraded (and refresh it).": "Vytvořte pro něj roli: Datacenter > Permissions > Roles > Create, název např. MDM, oprávnění Datastore.Audit, Pool.Audit, Sys.Audit, VM.Audit a Sys.Modify. Sys.Modify je potřeba, protože Proxmox dovolí číst seznam balíčků k aktualizaci (i jeho obnovu) jen s ním.",
     "Give the user the role: Datacenter > Permissions (the page itself) > Add > User Permission. Path: /, User: that user, Role: the one you made (MDM), tick Propagate, OK.": "Přidělte uživateli roli: Datacenter > Permissions (samotná stránka) > Add > User Permission. Path: /, User: tento uživatel, Role: ta, kterou jste vytvořili (MDM), zaškrtněte Propagate, OK.",
     "The API token cannot read the load of the node :node (the role needs Sys.Audit on /nodes/:node).": "Token API nemůže číst zátěž uzlu :node (role potřebuje Sys.Audit na /nodes/:node).",

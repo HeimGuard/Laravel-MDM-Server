@@ -31,6 +31,9 @@ class ProxmoxSettings extends Component
     /** Which node of the cluster this device is (empty: the only node, else the first). */
     public string $node = '';
 
+    /** The token was checked and cannot read everything: the next Save keeps it anyway. */
+    public bool $weak = false;
+
     public function mount(int $deviceId): void
     {
         $device = Device::query()->where('kind', 'ping')->findOrFail($deviceId);
@@ -76,9 +79,29 @@ class ProxmoxSettings extends Component
 
             return;
         }
+        // The token is tried before it is kept: what it cannot read is said now, not days later in an alert.
+        $check = ProxmoxService::check($device, $tokenId, $secret ?? (string) ProxmoxService::secret($device), $this->port, $this->verify);
+        if ($check['fatal'] !== null) {
+            $this->weak = false;
+            $this->addError('secret', $check['fatal']);
+
+            return;
+        }
+        if ($check['missing'] !== [] && ! $this->weak) {
+            $this->weak = true;
+            $this->addError('tokenId', __('The API token cannot read everything: :list Press Save again to keep it anyway.', ['list' => implode(' ', $check['missing'])]));
+
+            return;
+        }
         ProxmoxService::set($device, $tokenId, $secret, $this->port, $this->verify, $this->node !== '' ? $this->node : null);
         $this->changed($device);
         $this->dispatch('closeModal');
+    }
+
+    /** Another token or address is another check. */
+    public function updated(string $name): void
+    {
+        $this->weak = false;
     }
 
     private function changed(Device $device): void

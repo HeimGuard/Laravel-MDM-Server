@@ -782,6 +782,8 @@
     "Nothing was read from this host yet.": "Rien n'a encore été lu depuis cet hôte.",
     "Asks the node to run apt update; the new list is read within ten minutes.": "Demande au nœud d'exécuter apt update ; la nouvelle liste est lue en dix minutes.",
     "How to create the API token": "Comment créer le jeton d'API",
+    "The API token cannot read everything: :list Press Save again to keep it anyway.": "Le jeton d'API ne peut pas tout lire : :list Appuyez de nouveau sur Enregistrer pour le conserver quand même.",
+    "The token sees no node that is online.": "Le jeton ne voit aucun nœud en ligne.",
     "Make a role for it: Datacenter > Permissions > Roles > Create, name e.g. MDM, privileges Datastore.Audit, Pool.Audit, Sys.Audit, VM.Audit and Sys.Modify. Sys.Modify is needed because Proxmox lets only it read the list of packages that can be upgraded (and refresh it).": "Créez un rôle pour lui : Datacenter > Permissions > Roles > Create, nom p. ex. MDM, privilèges Datastore.Audit, Pool.Audit, Sys.Audit, VM.Audit et Sys.Modify. Sys.Modify est nécessaire car Proxmox ne laisse lire la liste des paquets à mettre à jour (et l'actualiser) qu'avec lui.",
     "Give the user the role: Datacenter > Permissions (the page itself) > Add > User Permission. Path: /, User: that user, Role: the one you made (MDM), tick Propagate, OK.": "Donnez le rôle à l'utilisateur : Datacenter > Permissions (la page elle-même) > Add > User Permission. Path : /, User : cet utilisateur, Role : celui que vous avez créé (MDM), cochez Propagate, OK.",
     "The API token cannot read the load of the node :node (the role needs Sys.Audit on /nodes/:node).": "Le jeton d'API ne peut pas lire la charge du nœud :node (le rôle a besoin de Sys.Audit sur /nodes/:node).",

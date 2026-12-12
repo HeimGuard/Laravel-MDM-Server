@@ -782,6 +782,8 @@
     "Nothing was read from this host yet.": "Dal host non è ancora stato letto nulla.",
     "Asks the node to run apt update; the new list is read within ten minutes.": "Chiede al nodo di eseguire apt update; il nuovo elenco viene letto entro dieci minuti.",
     "How to create the API token": "Come creare il token API",
+    "The API token cannot read everything: :list Press Save again to keep it anyway.": "Il token API non può leggere tutto: :list Premete di nuovo Salva per tenerlo comunque.",
+    "The token sees no node that is online.": "Il token non vede alcun nodo online.",
     "Make a role for it: Datacenter > Permissions > Roles > Create, name e.g. MDM, privileges Datastore.Audit, Pool.Audit, Sys.Audit, VM.Audit and Sys.Modify. Sys.Modify is needed because Proxmox lets only it read the list of packages that can be upgraded (and refresh it).": "Create un ruolo per esso: Datacenter > Permissions > Roles > Create, nome ad es. MDM, privilegi Datastore.Audit, Pool.Audit, Sys.Audit, VM.Audit e Sys.Modify. Sys.Modify serve perché Proxmox permette di leggere l'elenco dei pacchetti aggiornabili (e di aggiornarlo) solo con esso.",
     "Give the user the role: Datacenter > Permissions (the page itself) > Add > User Permission. Path: /, User: that user, Role: the one you made (MDM), tick Propagate, OK.": "Assegnate il ruolo all'utente: Datacenter > Permissions (la pagina stessa) > Add > User Permission. Path: /, User: quell'utente, Role: quello creato (MDM), spuntate Propagate, OK.",
     "The API token cannot read the load of the node :node (the role needs Sys.Audit on /nodes/:node).": "Il token API non può leggere il carico del nodo :node (il ruolo richiede Sys.Audit su /nodes/:node).",

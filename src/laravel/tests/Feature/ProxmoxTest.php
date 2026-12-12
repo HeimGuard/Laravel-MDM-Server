@@ -176,6 +176,7 @@ class ProxmoxTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
         $device = $this->host(false);
+        $this->fakeApi();
 
         Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
             ->set('tokenId', 'not a token')->set('secret', '0123-secret-4567')->call('save')->assertHasErrors('tokenId');
@@ -412,5 +413,32 @@ class ProxmoxTest extends TestCase
         $this->assertNull($device->latestValue('proxmox.node.cpu', 'pve'));
         $alerts = array_values(array_filter(\App\Support\SmartAlerts::for($device->fresh()), fn ($alert) => $alert['key'] === 'agent_errors'));
         $this->assertStringContainsString('Sys.Audit on /nodes/pve', $alerts[0]['message']);
+    }
+
+    public function test_the_token_is_tried_when_it_is_saved_and_what_it_cannot_read_is_said(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host(false);
+
+        // Refused: nothing is saved.
+        Http::fake([self::BASE.'/cluster/resources' => Http::response('', 401)]);
+        Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
+            ->set('tokenId', 'mdm@pve!monitor')->set('secret', '0123-secret-4567')->call('save')->assertHasErrors('secret');
+        $this->assertFalse(ProxmoxService::enabled($device->fresh()));
+
+    }
+
+    public function test_a_token_that_cannot_read_the_packages_is_said_once_and_kept_when_saved_again(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host(false);
+        $this->fakeApi([self::BASE.'/nodes/pve/apt/update*' => Http::response('', 403)]);
+        $component = Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])
+            ->set('tokenId', 'mdm@pve!monitor')->set('secret', '0123-secret-4567')->call('save');
+        $component->assertHasErrors('tokenId');
+        $this->assertStringContainsString('/nodes/pve/apt/update', $component->errors()->first('tokenId'));
+        $this->assertFalse(ProxmoxService::enabled($device->fresh()));
+        $component->call('save')->assertHasNoErrors();
+        $this->assertTrue(ProxmoxService::enabled($device->fresh()));
     }
 }

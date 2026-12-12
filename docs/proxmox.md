@@ -1,7 +1,7 @@
 # Proxmox VE
 
 A ping-only device can be a **Proxmox VE** host: its menu has **Proxmox** (next to **SNMP**, `Livewire\ProxmoxSettings`). Enter the API token
-(`user@realm!name` and its secret; the window has the steps to create the token and the permissions it needs, with a link to the web interface of the host). There is **no card of its own**: the host is
+(`user@realm!name` and its secret; the token is tried when it is saved: a refused token is not kept, one that cannot read everything is listed and kept at the second Save; the window has the steps to create the token and the permissions it needs, with a link to the web interface of the host). There is **no card of its own**: the host is
 shown like a host with an agent (the rule of [connectors.md](connectors.md)): the charts of CPU and memory in the overview, the Drives tab (the disks of the node, SMART health), the Updates tab (the packages, with **Refresh the package list**)
 and the system tasks as events of the Security tab. Failed reads are errors of the device, the same alert as the errors an agent logs (`Proxmox: ...`, with Clear). Virtual machines and containers are stored (inventory `proxmox_guest`) but not shown yet. Code: `App\Services\ProxmoxService`,
 `App\Jobs\PollProxmox` (one job per device, every minute from the scheduler `mdm:proxmox`).
