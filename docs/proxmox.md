@@ -9,7 +9,7 @@ and the system tasks as events of the Security tab. Failed reads are errors of t
 ## What is read
 
 The server asks the REST API (`https://address:8006/api2/json`, header `Authorization: PVEAPIToken=id=secret`, no redirects, 10 s) at the **ping
-address** of the device. Read only; the token needs the role `PVEAuditor` (`Sys.Audit`, `VM.Audit`, `Datastore.Audit`).
+address** of the device. Read only; the token needs a role with `Sys.Audit`, `VM.Audit`, `Datastore.Audit`, `Pool.Audit` **and `Sys.Modify`**: `GET /nodes/{node}/apt/update` (the packages to upgrade) is allowed only with `Sys.Modify`, so `PVEAuditor` alone gives `403` for it (make a role, e.g. `MDM`, with these privileges, given on `/` with Propagate).
 
 | API call | Stored as |
 |---|---|
@@ -41,7 +41,7 @@ itself when no such agent is there or it was silent for 3 minutes. The package r
 ## Where the secret is
 
 The token secret is stored encrypted (`APP_KEY`, setting `proxmox.secret`), never shown again, not in the audit and not in the read API. When the server reads, no agent has it. **When an agent reads
-(agents 1.50.0+), the token is sealed with the public key of that agent and the agent can read it** (as the TP-Link password and the SNMP community): use a token with the role PVEAuditor only. The way
+(agents 1.50.0+), the token is sealed with the public key of that agent and the agent can read it** (as the TP-Link password and the SNMP community): use a token with the role above only (it is not an administrator). The way
 where the agent only relays bytes and never sees the token is the tunnel of [tunnel.md](tunnel.md).
 
 ## TODO

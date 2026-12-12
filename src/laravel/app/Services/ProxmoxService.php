@@ -22,7 +22,7 @@ use Throwable;
  *    their SMART health), proxmox_update (the packages the node can upgrade);
  *  - events (the system tasks of the nodes: backups, upgrades, starts and stops, failed ones as `proxmox_task_failed`), source_type `proxmox`.
  *
- * Read only: the token needs the role PVEAuditor (Sys.Audit, VM.Audit, Datastore.Audit). The only write is "Refresh the package list"
+ * Read only: the token needs a role with Sys.Audit, VM.Audit, Datastore.Audit, Pool.Audit and Sys.Modify (the package list is readable only with it). The only write is "Refresh the package list"
  * (`POST /nodes/{node}/apt/update`, the role needs Sys.Modify). The API has no call that upgrades packages (the Proxmox web interface opens
  * a shell for it), so the upgrade itself is done by the MDM agent on the node (the Updates tab of that device), see docs/proxmox.md.
  */

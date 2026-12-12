@@ -1,6 +1,6 @@
 <form wire:submit="save">
     <div class="row g-3">
-        <div class="col-12 small text-body-secondary">{{ __('The server reads this Proxmox VE host over its API (HTTPS, port 8006): CPU, memory, storage, disks, available updates and the system tasks. Create an API token for it (Datacenter > Permissions > API Tokens) with the role PVEAuditor and, to refresh the package list from here, Sys.Modify. The server has to reach the host.') }}</div>
+        <div class="col-12 small text-body-secondary">{{ __('The server reads this Proxmox VE host over its API (HTTPS, port 8006): CPU, memory, storage, disks, available updates and the system tasks. It needs an API token with a role that has Sys.Audit, Datastore.Audit, VM.Audit and Sys.Modify (the steps are below). The server has to reach the host.') }}</div>
         <div class="col-12">
             <details class="small border rounded p-2">
                 <summary class="fw-semibold">{{ __('How to create the API token') }}</summary>
@@ -14,8 +14,8 @@
                         {{ __('and sign in as an administrator.') }}
                     </li>
                     <li>{{ __('Datacenter > Permissions > Users > Add: a user for the monitoring, e.g. mdm in the realm Proxmox VE (mdm@pve).') }}</li>
-                    <li>{{ __('Give the user the role: Datacenter > Permissions (the page itself) > Add > User Permission. Path: /, User: that user, Role: PVEAuditor, tick Propagate, OK. It is enough to read CPU, memory, storage, disks, updates and tasks.') }}</li>
-                    <li>{{ __('To refresh the package list from the Updates tab too, make a role with Sys.Modify: Datacenter > Permissions > Roles > Create, name e.g. MDM, privileges Datastore.Audit, Pool.Audit, Sys.Audit, VM.Audit and Sys.Modify. Choose that role instead of PVEAuditor in the step above.') }}</li>
+                    <li>{{ __('Make a role for it: Datacenter > Permissions > Roles > Create, name e.g. MDM, privileges Datastore.Audit, Pool.Audit, Sys.Audit, VM.Audit and Sys.Modify. Sys.Modify is needed because Proxmox lets only it read the list of packages that can be upgraded (and refresh it).') }}</li>
+                    <li>{{ __('Give the user the role: Datacenter > Permissions (the page itself) > Add > User Permission. Path: /, User: that user, Role: the one you made (MDM), tick Propagate, OK.') }}</li>
                     <li>{{ __('Datacenter > Permissions > API Tokens > Add: that user, Token ID e.g. monitor. With Privilege Separation off the token has the role of the user; with it on, also give the token the role (Permissions > Add > API Token Permission). Copy the secret now: Proxmox shows it only once.') }}</li>
                     <li>{{ __('Enter user@realm!tokenid (mdm@pve!monitor) and the secret below.') }}</li>
                 </ol>
