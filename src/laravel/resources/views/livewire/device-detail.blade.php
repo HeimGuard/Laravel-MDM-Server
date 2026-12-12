@@ -91,7 +91,7 @@
                                 <span title="{{ __('Last logged on user') }}"><i class="fas fa-user me-1"></i>{{ $selectedDevice->lastLogonUser }}</span>
                             @endif
                             @if (!empty($selectedDevice->NiceUptime))
-                                <span title="{{ __('Uptime') }}: {{ \Carbon\CarbonInterval::seconds($selectedDevice->data->machine->uptime)->cascade()->forHumans() }}"><i class="far fa-clock me-1"></i>{{ $selectedDevice->NiceUptime }}</span>
+                                <span title="{{ __('Uptime') }}: {{ \Carbon\CarbonInterval::seconds($selectedDevice->uptimeSeconds)->cascade()->forHumans() }}"><i class="far fa-clock me-1"></i>{{ $selectedDevice->NiceUptime }}</span>
                             @endif
                         @endif
                         @if (!empty($selectedDevice->data->machine->Processor))
@@ -246,12 +246,12 @@
                 @endif
 
                 @if ($selectedDevice->isPingOnly)
-                    @livewire('ping-monitor', ['deviceId' => $selectedDevice->id], key('ping-monitor' . $selectedDevice->id))
-                    @include('partials.device.switch-ports', ['device' => $selectedDevice])
-                    {{-- A Proxmox host is shown like a host with an agent: the CPU and memory charts, the Drives, Services and Updates tabs, the events of the Security tab (ProxmoxService). --}}
-                    @if (\App\Services\ProxmoxService::enabled($selectedDevice))
+                    {{-- A ping-only device with the CPU and memory of an integration (Proxmox) is laid out like a host with an agent: the charts first, the ping is a card, no chart of it. --}}
+                    @if ($selectedDevice->hasHostMetrics)
                         @livewire('device-metrics', ['selectedDeviceId' => $selectedDevice->id], key('device-metrics' . $selectedDevice->id))
                     @endif
+                    @livewire('ping-monitor', ['deviceId' => $selectedDevice->id], key('ping-monitor' . $selectedDevice->id))
+                    @include('partials.device.switch-ports', ['device' => $selectedDevice])
                 @else
                     @livewire('device-metrics', ['selectedDeviceId' => $selectedDevice->id], key('device-metrics' . $selectedDevice->id))
                     {{-- The open ports of the host, the same card as of a ping-only device (the scan runs on another agent). --}}

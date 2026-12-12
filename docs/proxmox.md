@@ -13,7 +13,7 @@ address** of the device. Read only; the token needs a role with `Sys.Audit`, `VM
 
 | API call | Stored as |
 |---|---|
-| `GET /cluster/resources` (every minute; also works on one node) | values `proxmox.node.cpu` (%), `proxmox.node.mem.used` / `.total` (bytes), `proxmox.node.disk.used_pct` (name = the node), `proxmox.storage.used_pct` (name = `node/storage`), `proxmox.guest.cpu`, `proxmox.guest.mem.used` (name = the VM / CT id); inventory `proxmox_node`, `proxmox_guest` (name, type, node, status, CPUs, memory: changes only) |
+| `GET /cluster/resources` (every minute; also works on one node) | values `proxmox.node.boot` (the boot time from the `uptime` of the node: written when it moves by more than 2 minutes, so a reboot only; the header of the device shows the uptime like a host with an agent), `proxmox.node.cpu` (%), `proxmox.node.mem.used` / `.total` (bytes), `proxmox.node.disk.used_pct` (name = the node), `proxmox.storage.used_pct` (name = `node/storage`), `proxmox.guest.cpu`, `proxmox.guest.mem.used` (name = the VM / CT id); inventory `proxmox_node`, `proxmox_guest` (name, type, node, status, CPUs, memory: changes only) |
 | `GET /nodes/{node}/disks/list` (every 10 minutes) | inventory `proxmox_disk` (`node:/dev/sda`: model, size, type, SMART `health`, `wearout`) |
 | `GET /nodes/{node}/apt/update` (every 10 minutes) | inventory `proxmox_update` (`node:package`: from, to, priority) and the value `proxmox.updates` (count, name = the node) |
 | `GET /nodes/{node}/tasks?since=` (every minute; a day back at first) | events (`events`, `source_type` `proxmox`): `proxmox_task` and, when the status is not `OK`, `proxmox_task_failed`; one event per finished task (`data.upid` is its identity) |

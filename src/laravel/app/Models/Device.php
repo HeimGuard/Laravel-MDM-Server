@@ -1078,11 +1078,30 @@ class Device extends Model
         return $name ?: __('Device #:id', ['id' => $this->id]);
     }
 
+    /**
+     * A ping-only device that also has the CPU and memory of a host from an integration (Proxmox): its page is laid out like the one of a host with an agent
+     * (the charts of CPU and memory above the rest, no chart of the ping).
+     */
+    public function getHasHostMetricsAttribute(): bool
+    {
+        return $this->isPingOnly && (\App\Services\ProxmoxService::enabled($this) || $this->latestValue('cpu') !== null || $this->latestValue('memory.total') !== null);
+    }
+
+    /** Seconds since the boot: reported by the agent, or read from the API of a Proxmox node. Null when unknown. */
+    public function getUptimeSecondsAttribute(): ?int
+    {
+        if (isset($this->data->machine->uptime) && is_numeric($this->data->machine->uptime)) {
+            return (int) $this->data->machine->uptime;
+        }
+
+        return $this->isPingOnly && \App\Services\ProxmoxService::enabled($this) ? \App\Services\ProxmoxService::uptime($this) : null;
+    }
+
     public function getNiceUptimeAttribute()
     {
-        if (isset($this->data->machine->uptime)) {
+        if (($seconds = $this->uptimeSeconds) !== null) {
             // The two largest units ("1 day 16 hours", "5 minutes 3 seconds"), the full one is the title.
-            return CarbonInterval::seconds($this->data->machine->uptime)->cascade()->forHumans(['parts' => 2]);
+            return CarbonInterval::seconds($seconds)->cascade()->forHumans(['parts' => 2]);
         }
 
         return false;
