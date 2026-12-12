@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Livewire\ProxmoxPanel;
 use App\Livewire\ProxmoxSettings;
 use App\Models\Device;
 use App\Models\SecurityEvent;
@@ -76,13 +75,11 @@ class ProxmoxTest extends TestCase
         $this->assertNull($device->latestValue('proxmox.guest.cpu', '101'));
         $this->assertSame(1.0, $device->latestValue('proxmox.updates', 'pve'));
 
-        $overview = ProxmoxService::overview($device);
-        $this->assertSame(['pve'], array_column($overview['nodes'], 'name'));
-        $this->assertSame(25.0, $overview['nodes'][0]['cpu']);
-        $this->assertSame(25.0, $overview['nodes'][0]['mem_pct']);
-        $this->assertEqualsCanonicalizing(['100', '101'], array_column($overview['guests'], 'name'));
-        $this->assertSame('PASSED', $overview['disks'][0]['health']);
-        $this->assertSame('pve-manager', $overview['updates'][0]['package']);
+        $device = $device->fresh();
+        $this->assertSame(['pve'], array_keys(\App\Services\InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_node')));
+        $this->assertSame(['100', '101'], array_map('strval', array_keys(\App\Services\InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_guest'))));
+        $this->assertSame('PASSED', \App\Services\InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_disk')['pve:/dev/sda']['data']['health']);
+        $this->assertSame('pve-manager 8.2', $device->updates[0]['Title']);
 
         // The finished tasks are events, the failed one with its own type; the running one is not stored yet.
         $events = SecurityEvent::query()->forDevice($device->id)->where('source_type', 'proxmox')->orderBy('id')->get();
@@ -120,7 +117,7 @@ class ProxmoxTest extends TestCase
         $state = ProxmoxService::state($device);
         $this->assertTrue($state['ok']);
         $this->assertNotEmpty($state['notes']);
-        $this->assertSame([], ProxmoxService::overview($device)['disks']);
+        $this->assertNull($device->fresh()->diskHealth);
         $this->assertSame(25.0, $device->latestValue('proxmox.node.cpu', 'pve'));
     }
 
@@ -193,18 +190,6 @@ class ProxmoxTest extends TestCase
         $this->assertNull($device->fresh()->proxmox_secret);
     }
 
-    public function test_the_panel_shows_what_was_read_and_reads_now(): void
-    {
-        $this->actingAs(User::factory()->create());
-        $device = $this->host();
-        $this->fakeApi();
-        Cache::flush();
-
-        Livewire::test(ProxmoxPanel::class, ['deviceId' => $device->id])
-            ->assertDontSee('pve-manager')
-            ->call('readNow')->assertSee('pve-manager')->assertSee('Samsung')->assertSee('local-lvm')->assertSee('vzdump 100');
-    }
-
     public function test_the_host_is_shown_like_a_host_with_an_agent(): void
     {
         $device = $this->host();
@@ -264,5 +249,30 @@ class ProxmoxTest extends TestCase
 
         $device->forceFill(['switch_type' => 'tplink', 'switch_user' => 'admin', 'switch_password' => \App\Services\SwitchService::storePassword('x')])->save();
         Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])->assertNotFound();
+    }
+
+    public function test_a_failed_read_is_an_agent_error_and_the_updates_tab_refreshes_the_list(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host();
+        $this->fakeApi();
+        Cache::flush();
+        ProxmoxService::poll($device);
+
+        // The virtual machines and containers are not shown as services (yet).
+        $this->assertSame([], $device->fresh()->services);
+        $this->assertSame([], array_filter(\App\Support\SmartAlerts::for($device->fresh()), fn ($alert) => $alert['key'] === 'agent_errors'));
+
+        // The refresh of the package list from the Updates tab.
+        Http::fake([self::BASE.'/nodes/pve/apt/update' => Http::response(['data' => 'UPID:pve:9'])]);
+        Livewire::test(\App\Livewire\DeviceDetail::class, ['selectedDeviceId' => $device->id])->call('refreshProxmoxPackages')->assertHasNoErrors();
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && str_ends_with($request->url(), '/nodes/pve/apt/update'));
+
+        // The API stops answering: the same alert as the errors of an agent.
+        Http::fake([self::BASE.'/cluster/resources' => Http::response('', 401)]);
+        ProxmoxService::poll($device->fresh());
+        $alerts = array_values(array_filter(\App\Support\SmartAlerts::for($device->fresh()), fn ($alert) => $alert['key'] === 'agent_errors'));
+        $this->assertCount(1, $alerts);
+        $this->assertStringContainsString('Proxmox: Proxmox refused the API token.', $alerts[0]['message']);
     }
 }

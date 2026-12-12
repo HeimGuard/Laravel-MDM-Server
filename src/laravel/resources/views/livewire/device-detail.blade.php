@@ -248,11 +248,10 @@
                 @if ($selectedDevice->isPingOnly)
                     @livewire('ping-monitor', ['deviceId' => $selectedDevice->id], key('ping-monitor' . $selectedDevice->id))
                     @include('partials.device.switch-ports', ['device' => $selectedDevice])
-                    {{-- A Proxmox host is shown like a host with an agent: the CPU and memory charts, then the Drives and Updates tabs (ProxmoxService). --}}
+                    {{-- A Proxmox host is shown like a host with an agent: the CPU and memory charts, the Drives, Services and Updates tabs, the events of the Security tab (ProxmoxService). --}}
                     @if (\App\Services\ProxmoxService::enabled($selectedDevice))
                         @livewire('device-metrics', ['selectedDeviceId' => $selectedDevice->id], key('device-metrics' . $selectedDevice->id))
                     @endif
-                    @livewire('proxmox-panel', ['deviceId' => $selectedDevice->id], key('proxmox-panel' . $selectedDevice->id))
                 @else
                     @livewire('device-metrics', ['selectedDeviceId' => $selectedDevice->id], key('device-metrics' . $selectedDevice->id))
                     {{-- The open ports of the host, the same card as of a ping-only device (the scan runs on another agent). --}}
@@ -369,6 +368,9 @@
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
                         <x-search-input class="flex-grow-1 min-w-0" x-model="search" />
                         <div class="ms-auto d-flex align-items-center gap-2 flex-shrink-0">
+                            @if ($selectedDevice->isPingOnly && \App\Services\ProxmoxService::enabled($selectedDevice))
+                                <x-button icon="fas fa-redo" loading="refreshProxmoxPackages" wire:click="refreshProxmoxPackages" title="{{ __('Asks the node to run apt update; the new list is read within ten minutes.') }}">{{ __('Refresh the package list') }}</x-button>
+                            @endif
                             @if ($updatesRunning)
                                 <div style="min-width: 14rem;">@include('partials.device.command-progress', ['command' => $updatesRunning])</div>
                             @elseif ($pendingUpdates > 0 && ! $selectedDevice->isPingOnly)

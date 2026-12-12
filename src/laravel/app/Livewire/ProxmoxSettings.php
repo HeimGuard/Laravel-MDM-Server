@@ -95,6 +95,10 @@ class ProxmoxSettings extends Component
 
         return view('livewire.proxmox-settings', [
             // The nodes it has read: with more than one the device says which one it is.
+            // The web interface of the host, for the steps of the token.
+            'uiUrl' => filter_var((string) $device->ping_address, FILTER_VALIDATE_IP) !== false
+                ? 'https://'.(str_contains((string) $device->ping_address, ':') ? '['.$device->ping_address.']' : $device->ping_address).':'.($this->port >= 1 && $this->port <= 65535 ? $this->port : ProxmoxService::DEFAULT_PORT).'/'
+                : null,
             'nodes' => array_keys(\App\Services\InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_node')),
         ]);
     }

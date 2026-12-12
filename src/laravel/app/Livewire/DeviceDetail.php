@@ -143,6 +143,21 @@ class DeviceDetail extends Component
         }
     }
 
+    /** A Proxmox host (read over its API): the node runs `apt update`, the new list of packages is read within ten minutes. */
+    public function refreshProxmoxPackages(): void
+    {
+        $device = Device::query()->where('kind', 'ping')->find($this->selectedDeviceId);
+        if ($device === null || ! \App\Services\ProxmoxService::enabled($device)) {
+            return;
+        }
+        try {
+            \App\Services\ProxmoxService::refreshHostUpdates($device);
+            Audit::device($device, 'settings', __('The package list of the Proxmox host is refreshed'));
+        } catch (\RuntimeException $e) {
+            $this->addError('update', $e->getMessage());
+        }
+    }
+
     /** The agent registers a key again with its next request (trust on first use). */
     public function resetDeviceKey()
     {

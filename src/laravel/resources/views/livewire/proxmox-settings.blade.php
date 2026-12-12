@@ -2,6 +2,26 @@
     <div class="row g-3">
         <div class="col-12 small text-body-secondary">{{ __('The server reads this Proxmox VE host over its API (HTTPS, port 8006): CPU, memory, storage, disks, available updates and the system tasks. Create an API token for it (Datacenter > Permissions > API Tokens) with the role PVEAuditor and, to refresh the package list from here, Sys.Modify. The server has to reach the host.') }}</div>
         <div class="col-12">
+            <details class="small border rounded p-2">
+                <summary class="fw-semibold">{{ __('How to create the API token') }}</summary>
+                <ol class="mb-2 mt-2 ps-3">
+                    <li>
+                        @if ($uiUrl)
+                            <a href="{{ $uiUrl }}" rel="noopener noreferrer" target="_blank">{{ __('Open the Proxmox web interface') }} <i class="fas fa-arrow-up-right-from-square"></i></a>
+                        @else
+                            {{ __('Open the Proxmox web interface') }}
+                        @endif
+                        {{ __('and sign in as an administrator.') }}
+                    </li>
+                    <li>{{ __('Datacenter > Permissions > Users > Add: a user for the monitoring, e.g. mdm in the realm Proxmox VE (mdm@pve).') }}</li>
+                    <li>{{ __('Datacenter > Permissions > Add > User Permission: path /, that user, role PVEAuditor, Propagate on. It reads CPU, memory, storage, disks, updates and tasks.') }}</li>
+                    <li>{{ __('To refresh the package list from the Updates tab, also give the user the privilege Sys.Modify: Datacenter > Permissions > Roles > Create, a role with the privileges of PVEAuditor and Sys.Modify, and use it instead of PVEAuditor.') }}</li>
+                    <li>{{ __('Datacenter > Permissions > API Tokens > Add: that user, Token ID e.g. monitor, Privilege Separation off. Copy the secret now: Proxmox shows it only once.') }}</li>
+                    <li>{{ __('Enter user@realm!tokenid (mdm@pve!monitor) and the secret below.') }}</li>
+                </ol>
+            </details>
+        </div>
+        <div class="col-12">
             <label class="form-label" for="proxmox-settings-token">{{ __('API token id') }}</label>
             <input autocomplete="off" class="form-control @error('tokenId') is-invalid @enderror" id="proxmox-settings-token" placeholder="mdm@pve!monitor" type="text" wire:model="tokenId">
             @error('tokenId') <div class="invalid-feedback">{{ $message }}</div> @enderror

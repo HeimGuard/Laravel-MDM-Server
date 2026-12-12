@@ -174,6 +174,7 @@ class ProxmoxService
             }
         } catch (RuntimeException $e) {
             Cache::put(self::stateKey($device), ['at' => now()->toIso8601String(), 'ok' => false, 'error' => $e->getMessage()], 86400);
+            self::reportErrors($device, [$e->getMessage()]);
             LiveUpdates::device($device->id, 'proxmox');
 
             return false;
@@ -184,6 +185,7 @@ class ProxmoxService
             $notes = self::pollSlow($device, $nodes);
         }
         $notes = array_merge($notes, self::pollTasks($device, $nodes));
+        self::reportErrors($device, $notes);
         Cache::put(self::stateKey($device), ['at' => now()->toIso8601String(), 'ok' => true, 'error' => null, 'notes' => array_values(array_unique($notes))], 86400);
         LiveUpdates::device($device->id, 'proxmox');
 
@@ -386,6 +388,16 @@ class ProxmoxService
         return $notes;
     }
 
+    /** The node of the device refreshes its package list (the button of the Updates tab). */
+    public static function refreshHostUpdates(Device $device): void
+    {
+        $node = self::hostNode($device, array_keys(InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_node')));
+        if ($node === null) {
+            throw new RuntimeException(__('Nothing was read from this host yet.'));
+        }
+        self::refreshUpdates($device, $node);
+    }
+
     /**
      * Asks a node to refresh its package list (`apt update`; the role needs Sys.Modify). The new list is read at the next poll.
      *
@@ -413,109 +425,16 @@ class ProxmoxService
         return 'proxmox-slow.'.$device->id;
     }
 
+    /** A failed read is an error of the device like one the agent logs: the same alert, with Clear. */
+    private static function reportErrors(Device $device, array $messages): void
+    {
+        $now = now()->getTimestamp();
+        $device->recordAgentErrors(array_map(fn ($message) => ['message' => 'Proxmox: '.$message, 'count' => 1, 'first' => $now, 'last' => $now], array_values(array_unique($messages))));
+    }
+
     private static function stateKey(Device $device): string
     {
         return 'proxmox-state.'.$device->id;
-    }
-
-    /**
-     * What the panel of the device shows, from what was stored: nodes with their latest values, guests, disks, updates, the latest events.
-     *
-     * @return array{nodes: array, guests: array, disks: array, updates: array, storages: array, events: \Illuminate\Support\Collection}
-     */
-    public static function overview(Device $device): array
-    {
-        $things = fn (string $key) => collect(InventoryService::snapshot($device->getMorphClass(), $device->id, $key))->map(fn (array $row, string $name) => ['name' => $name] + $row['data'])->values();
-        $nodes = $things('proxmox_node')->map(function (array $node) use ($device) {
-            $total = $device->latestValue('proxmox.node.mem.total', $node['name']);
-            $used = $device->latestValue('proxmox.node.mem.used', $node['name']);
-
-            return $node + [
-                'cpu' => $device->latestValue('proxmox.node.cpu', $node['name']),
-                'mem_pct' => $total ? round(($used ?? 0) / $total * 100, 1) : null,
-                'disk_pct' => $device->latestValue('proxmox.node.disk.used_pct', $node['name']),
-                'updates' => $device->latestValue('proxmox.updates', $node['name']),
-            ];
-        })->all();
-        $storages = $device->valueDefinitions()->where('key', 'proxmox.storage.used_pct')->orderBy('name')->get()
-            ->map(fn ($definition) => ['name' => $definition->name, 'used_pct' => $definition->last_value, 'at' => $definition->last_at])->all();
-
-        return [
-            'nodes' => $nodes,
-            'guests' => $things('proxmox_guest')->all(),
-            'disks' => $things('proxmox_disk')->all(),
-            'updates' => $things('proxmox_update')->all(),
-            'storages' => $storages,
-            'events' => SecurityEvent::query()->forDevice($device->id)->where('source_type', 'proxmox')->orderByDesc('occurred_at')->limit(15)->get(),
-        ];
-    }
-
-    /** The usage of one disk as the values of a host (DiskUsage): used %, free bytes and the size, named by the disk. */
-    private static function diskValues(string $name, float $used, float $total): array
-    {
-        $used = max(0, min($total, $used));
-
-        return [
-            ['key' => 'disk.used_pct', 'name' => mb_substr($name, 0, 128), 'value' => round($used / $total * 100, 1), 'unit' => '%'],
-            ['key' => 'disk.free_bytes', 'name' => mb_substr($name, 0, 128), 'value' => (int) ($total - $used), 'unit' => 'bytes'],
-            ['key' => 'disk.total_bytes', 'name' => mb_substr($name, 0, 128), 'value' => (int) $total, 'unit' => 'bytes'],
-        ];
-    }
-
-    /**
-     * The volumes of the node of this device as the drives of a host report them (the Drives tab): the root file system and the storages.
-     *
-     * @return array<int, array{FriendlyName: string, DriveLetter: string, DriveType: int, Size: int, SizeRemaining: int, PercentUsed: float}>
-     */
-    public static function drives(Device $device): array
-    {
-        $definitions = $device->valueDefinitions()->whereIn('key', ['disk.used_pct', 'disk.total_bytes'])->where('name', '!=', '')->orderBy('name')->get()->groupBy('name');
-        $drives = [];
-        foreach ($definitions as $name => $pair) {
-            $pct = $pair->firstWhere('key', 'disk.used_pct')?->last_value;
-            $total = $pair->firstWhere('key', 'disk.total_bytes')?->last_value;
-            if ($pct === null || $total === null || $total <= 0) {
-                continue;
-            }
-            $drives[] = ['FriendlyName' => $name === '/' ? 'Root filesystem' : 'Storage', 'DriveLetter' => (string) $name, 'DriveType' => 3, 'Size' => (int) $total,
-                'SizeRemaining' => (int) round($total * (1 - $pct / 100)), 'PercentUsed' => (float) round($pct)];
-        }
-
-        return $drives;
-    }
-
-    /**
-     * The physical disks of the node of this device as the agent reports the health of its disks (the Disk health of the Drives tab, the S.M.A.R.T. alert).
-     *
-     * @return array{error: ?string, disks: array<int, array>}|null null until the disks were read
-     */
-    public static function diskHealth(Device $device): ?array
-    {
-        $disks = InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_disk');
-        if ($disks === []) {
-            return null;
-        }
-        $host = self::hostNode($device, array_keys(InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_node')));
-        $list = [];
-        foreach ($disks as $row) {
-            $disk = $row['data'];
-            if ($host !== null && ($disk['node'] ?? $host) !== $host) {
-                continue;
-            }
-            $health = strtoupper((string) ($disk['health'] ?? ''));
-            $type = strtolower((string) ($disk['type'] ?? ''));
-            $list[] = [
-                'Device' => (string) ($disk['path'] ?? ''), 'Model' => (string) ($disk['model'] ?? ''), 'Serial' => (string) ($disk['serial'] ?? ''),
-                'Protocol' => $type === 'nvme' ? 'NVMe' : '', 'MediaType' => $type === 'hdd' ? 'HDD' : ($type === '' ? '' : 'SSD'), 'Size' => (int) ($disk['size'] ?? 0),
-                'Health' => in_array($health, ['PASSED', 'OK'], true) ? 'passed' : ($health === 'FAILED' ? 'failed' : 'unknown'),
-                'Temperature' => null, 'PowerOnHours' => null,
-                // Proxmox says how much life is left (100 = new).
-                'WearPercent' => isset($disk['wearout']) ? max(0, min(100, 100 - (int) $disk['wearout'])) : null,
-                'Reallocated' => null, 'Pending' => null, 'MediaErrors' => null, 'Standby' => false,
-            ];
-        }
-
-        return ['error' => null, 'disks' => $list];
     }
 
     /**
@@ -537,11 +456,5 @@ class ProxmoxService
         usort($rows, fn (array $a, array $b) => strcmp($a['Title'], $b['Title']));
 
         return $rows;
-    }
-
-    /** The device with an MDM agent that is a node of this Proxmox (the same host name): the upgrade of its packages is done there. */
-    public static function agentOf(string $node): ?Device
-    {
-        return Device::query()->where('kind', '!=', 'ping')->whereRaw('lower(name) = ?', [mb_strtolower($node)])->first();
     }
 }

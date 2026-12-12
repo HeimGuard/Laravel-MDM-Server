@@ -1,7 +1,9 @@
 # Proxmox VE
 
 A ping-only device can be a **Proxmox VE** host: its menu has **Proxmox** (next to **SNMP**, `Livewire\ProxmoxSettings`). Enter the API token
-(`user@realm!name` and its secret); the device page then has a card **Proxmox** (`Livewire\ProxmoxPanel`). Code: `App\Services\ProxmoxService`,
+(`user@realm!name` and its secret; the window has the steps to create the token and the permissions it needs, with a link to the web interface of the host). There is **no card of its own**: the host is
+shown like a host with an agent (the rule of [connectors.md](connectors.md)): the charts of CPU and memory in the overview, the Drives tab (the disks of the node, SMART health), the Updates tab (the packages, with **Refresh the package list**)
+and the system tasks as events of the Security tab. Failed reads are errors of the device, the same alert as the errors an agent logs (`Proxmox: ...`, with Clear). Virtual machines and containers are stored (inventory `proxmox_guest`) but not shown yet. Code: `App\Services\ProxmoxService`,
 `App\Jobs\PollProxmox` (one job per device, every minute from the scheduler `mdm:proxmox`).
 
 ## What is read
@@ -16,7 +18,7 @@ address** of the device. Read only; the token needs the role `PVEAuditor` (`Sys.
 | `GET /nodes/{node}/apt/update` (every 10 minutes) | inventory `proxmox_update` (`node:package`: from, to, priority) and the value `proxmox.updates` (count, name = the node) |
 | `GET /nodes/{node}/tasks?since=` (every minute; a day back at first) | events (`events`, `source_type` `proxmox`): `proxmox_task` and, when the status is not `OK`, `proxmox_task_failed`; one event per finished task (`data.upid` is its identity) |
 
-A permission the token lacks is shown under the card (`403 for /nodes/pve/disks/list`), the rest is still read. Nodes with a name Proxmox does not allow
+A permission the token lacks is an error of the device (`Proxmox: The API token has no permission for /nodes/pve/disks/list.`), the rest is still read. Nodes with a name Proxmox does not allow
 are ignored; at most 32 nodes, 300 guests, 100 storages, 500 packages.
 
 ## Updates
@@ -28,7 +30,7 @@ The integration is **the REST API only** (no SSH, no agent on the host).
 - **The upgrade itself is not a REST call.** The API has no endpoint that upgrades packages: the web interface of Proxmox does it in a console
   (`POST /nodes/{node}/termproxy` with `cmd=upgrade`, then a WebSocket to `vncwebsocket` that carries the terminal). Doing that from here needs a WebSocket client and the
   terminal protocol, which is not built and not checked against a real host yet (see the TODO). Until then the packages are upgraded in the Proxmox web interface, or by the MDM
-  agent when the node has one (the card links to a device with the name of the node).
+  agent when the node has one.
 
 ## Where the secret is
 

@@ -71,6 +71,7 @@ final class LivewireActions
                 'installUpdate' => $user,       // any signed-in user by design: no roles (installs software on the device)
                 'installAll' => $user,          // any signed-in user by design: no roles (installs all updates)
                 'installSection' => $user,      // the same for one source (its header button)
+                'refreshProxmoxPackages' => $user, // asks a Proxmox node for a new package list (apt update, the Updates tab)
                 'pullImage' => $user,           // any signed-in user by design: no roles (pulls an image, the owner recreates it)
                 'recreateContainer' => $user,   // any signed-in user by design: the container runs the image it was pulled to
                 'resetDeviceKey' => $admin,
@@ -147,12 +148,6 @@ final class LivewireActions
             ],
             L\PingSettings::class => [
                 'save' => $user,
-            ],
-            L\ProxmoxPanel::class => [
-                'refresh' => $ui,
-                'deviceChanged' => $ui,
-                'readNow' => $user,
-                'refreshUpdates' => $user,
             ],
             L\ProxmoxSettings::class => [
                 'save' => $user,
