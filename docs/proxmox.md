@@ -21,11 +21,14 @@ are ignored; at most 32 nodes, 300 guests, 100 storages, 500 packages.
 
 ## Updates
 
+The integration is **the REST API only** (no SSH, no agent on the host).
+
 - **The list** of the packages a node can upgrade is read (above) and shown.
 - **Refresh the package list** (`apt update`, `POST /nodes/{node}/apt/update`, the token needs `Sys.Modify`) is a button of the node.
-- **Upgrading the packages is not in the Proxmox API** (its web interface opens a shell for it). The upgrade is done by the **MDM agent on the node**
-  (Proxmox is Debian: `doUpdates` / `installUpdate` with apt, see [development.md](development.md#the-updates-of-a-device)): when a device of the portal has the name
-  of the node, the card links to it (*Install updates (agent)*).
+- **The upgrade itself is not a REST call.** The API has no endpoint that upgrades packages: the web interface of Proxmox does it in a console
+  (`POST /nodes/{node}/termproxy` with `cmd=upgrade`, then a WebSocket to `vncwebsocket` that carries the terminal). Doing that from here needs a WebSocket client and the
+  terminal protocol, which is not built and not checked against a real host yet (see the TODO). Until then the packages are upgraded in the Proxmox web interface, or by the MDM
+  agent when the node has one (the card links to a device with the name of the node).
 
 ## Where the secret is
 
@@ -33,6 +36,9 @@ The token secret is stored encrypted (`APP_KEY`, setting `proxmox.secret`), neve
 Proxmox itself: no agent ever gets it** (so the server has to reach the host: the same network, a VPN or a route).
 
 ## TODO
+
+0. **The upgrade through the API (`termproxy`).** Open the console the way the web interface does for *Upgrade* (`termproxy` with `cmd=upgrade`, the WebSocket of `vncwebsocket` with the ticket it returns), send nothing
+   but the confirmation, read the output as the result. To settle first on a real host: whether an API token may open it (else the ticket of a user), the role it needs (`Sys.Console`), and the protocol of the terminal.
 
 The common architecture of the connectors (server and agent side, `direct` and `relay` transport for TP-Link, SNMP and Proxmox) and the security audit of the
 mesh relay (the agent must not be able to steal the access of the devices it reads) are designed in [connectors.md](connectors.md). Today Proxmox is read **only
