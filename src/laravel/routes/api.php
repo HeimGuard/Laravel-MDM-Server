@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\FindingController;
 use App\Http\Controllers\Api\V1\ReadController;
 use Illuminate\Support\Facades\Route;
 
@@ -23,4 +24,9 @@ Route::prefix('v1')->name('api.v1.')->middleware(['auth:sanctum', 'throttle:120,
     Route::get('/alerts', 'alerts');
     Route::get('/sites', 'sites');
     Route::get('/neighbours', 'neighbours');
+});
+
+// The one write of the API: acknowledging open findings (docs/api.md), as the Security page does it.
+Route::prefix('v1')->name('api.v1.')->middleware(['auth:sanctum', 'throttle:30,1'])->group(function () {
+    Route::post('/findings/acknowledge', [FindingController::class, 'acknowledge'])->name('findings.acknowledge');
 });

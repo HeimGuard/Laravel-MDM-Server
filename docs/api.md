@@ -1,6 +1,6 @@
-# Read-only API (`/api/v1`)
+# API (`/api/v1`)
 
-For people and tools that read what the portal knows (Home Assistant, scripts, an AI assistant). It is **GET only** and has **no secrets**.
+For people and tools that read what the portal knows (Home Assistant, scripts, an AI assistant). It is **GET only**, except one write (acknowledging findings, below), and has **no secrets**.
 The signed endpoints of the agents (`/api/device/...`) are another thing, see [agent-api.md](agent-api.md).
 
 - **Token:** a token of a user (*Profile > API*), sent as `Authorization: Bearer <token>`. The token of a device is refused. Without a valid token the
@@ -27,9 +27,19 @@ The signed endpoints of the agents (`/api/device/...`) are another thing, see [a
 | `GET /api/v1/devices/{id}/script-runs` | runs of scripts: status and times (no script, no output) | |
 | `GET /api/v1/sites`, `GET /api/v1/neighbours` | the public addresses of the sites, the hosts seen in the networks | `site`, `network` (neighbours) |
 
+**Acknowledging findings** (the only write, 30 requests a minute): `POST /api/v1/findings/acknowledge` does what the *Acknowledge* button of the Security
+page does, as the user of the token (the same entry in the history of the device). The body is JSON: `ids` (concrete findings, up to 500) and/or
+`device_id` (one host), narrowed by `rule_id` and `severity`; **one of `ids` and `device_id` is required**, a rule or a severity alone is refused
+(422), as is a filter that matches more than 500 findings. Only open findings are touched (not resolved, acknowledged or stale). `dry_run: true`
+only counts them. Answer: `{"data": {"acknowledged": 12, "dry_run": false}}`.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"device_id": 28, "rule_id": 37}' https://mdm.example.com/api/v1/findings/acknowledge
+```
+
 ```bash
 curl -H "Authorization: Bearer $TOKEN" https://mdm.example.com/api/v1/devices?online=0
 ```
 
-Code: `routes/api.php` (`api.v1.*`), `app/Http/Controllers/Api/V1/ReadController.php`. A new field that may hold a secret is not added to a resource
+Code: `routes/api.php` (`api.v1.*`), `app/Http/Controllers/Api/V1/ReadController.php`, `FindingController.php` (the acknowledge). A new field that may hold a secret is not added to a resource
 without checking it; test: `tests/Feature/ReadApiTest.php`.
