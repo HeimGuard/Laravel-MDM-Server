@@ -967,6 +967,29 @@ class SwitchPortsTest extends TestCase
         $this->assertFalse(SwitchService::readDirect($switch));
     }
 
+    public function test_a_device_is_read_by_one_agent_and_the_next_one_takes_over_after_repeated_failures(): void
+    {
+        $switch = $this->switchDevice();
+        Cache::flush();
+        $first = $this->relay('1.50.1', 'first');
+        $second = $this->relay('1.50.1', 'second');
+        $reader = fn () => Device::pingAssignments()[$switch->id] ?? null;
+        $this->assertSame($first->id, $reader());
+
+        // The agent that fails three times in a row is passed over: the other agent reads it (never both).
+        for ($i = 0; $i < SwitchService::READ_FAILURES; $i++) {
+            SwitchService::record($first, [['id' => $switch->id, 'status' => 0, 'body' => null, 'error' => 'no answer']]);
+        }
+        $this->assertSame($second->id, $reader());
+        $this->assertSame([], array_column(Device::pingTargetsFor($first), 'id'));
+        $this->assertSame([$switch->id], array_column(Device::pingTargetsFor($second), 'id'));
+
+        // The one that read it stays the reader.
+        SwitchService::record($second, [['id' => $switch->id, 'status' => 200, 'body' => self::PAGE]]);
+        $this->assertSame($second->id, $reader());
+        $this->assertSame(2.0, $switch->latestValue('switch.ports.up'));
+    }
+
     public function test_the_snmp_client_encodes_a_request_and_reads_an_answer(): void
     {
         $request = bin2hex(\App\Services\SnmpClient::request(1, 'public', 1234, '1.3.6.1.2.1.2.2.1.8', 20));

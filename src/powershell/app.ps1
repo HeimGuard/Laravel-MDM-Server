@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.50.0'
+$AgentVersion = '1.50.1'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -6455,10 +6455,15 @@ function Invoke-SnmpWalk {
                 if ((Get-Date) -gt $Deadline) { throw 'The SNMP walk took too long' }
                 $requestId++
                 [byte[]]$packet = New-SnmpRequest -Version $Version -Community $Community -RequestId $requestId -Oid $current -Repetitions 20
-                [void]$client.Send($packet, $packet.Length)
-                [System.Net.IPEndPoint]$remote = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
-                try { [byte[]]$reply = $client.Receive([ref]$remote) }
-                catch [System.Net.Sockets.SocketException] { throw 'no answer from the device (the community, the version, or SNMP is not allowed from this agent)' }
+                # A slow device (a router on an ARM CPU) drops a request now and then: it is sent once more before the device counts as silent.
+                [byte[]]$reply = $null
+                for ($attempt = 0; $attempt -lt 2 -and $null -eq $reply; $attempt++) {
+                    [void]$client.Send($packet, $packet.Length)
+                    [System.Net.IPEndPoint]$remote = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
+                    try { $reply = $client.Receive([ref]$remote) }
+                    catch [System.Net.Sockets.SocketException] { $reply = $null }
+                }
+                if ($null -eq $reply) { throw 'no answer from the device (the community, the version, or SNMP is not allowed from this agent)' }
                 [hashtable]$answer = ConvertFrom-SnmpResponse -Bytes $reply -Version $Version
                 if ($answer.Id -ne $requestId) { continue }
                 if ($answer.Items.Count -eq 0) { break }
