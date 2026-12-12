@@ -170,6 +170,18 @@ class SecurityRule extends Model
             SecurityRules::urlList($this->definition['urls'] ?? null) ?? []);
     }
 
+    /**
+     * The ATT&CK techniques the rule detects (MITRE ATT&CK®, © The MITRE Corporation), as [id, url]: T1110.003 is
+     * attack.mitre.org/techniques/T1110/003/.
+     *
+     * @return list<array{id: string, url: string}>
+     */
+    public function getAttackAttribute(): array
+    {
+        return array_map(fn (string $id) => ['id' => $id, 'url' => 'https://attack.mitre.org/techniques/'.str_replace('.', '/', $id).'/'],
+            SecurityRules::attackList($this->definition['attack'] ?? null) ?? []);
+    }
+
     public function getIsParserAttribute(): bool
     {
         return $this->kind === 'parser';

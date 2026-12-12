@@ -1,6 +1,7 @@
 [
     {
         "key": "software.remote-access",
+        "attack": ["T1219"],
         "name": "Remote access tool installed",
         "description": "Remote access tools are a common way in: support scams, attackers who keep access after a break-in. Low when it is installed and does not run, medium when it runs as a service or daemon, high when it also is out of date or has no source of updates.",
         "severity": "low",
@@ -12,6 +13,7 @@
     },
     {
         "key": "software.remote-access-running",
+        "attack": ["T1219"],
         "name": "Remote access tool running",
         "description": "Remote access tools are a common way in: support scams, attackers who keep access after a break-in. Low when it is installed and does not run, medium when it runs as a service or daemon, high when it also is out of date or has no source of updates.",
         "severity": "medium",
@@ -23,6 +25,7 @@
     },
     {
         "key": "software.remote-access-running-outdated",
+        "attack": ["T1219"],
         "name": "Remote access tool running, out of date",
         "description": "Remote access tools are a common way in: support scams, attackers who keep access after a break-in. Low when it is installed and does not run, medium when it runs as a service or daemon, high when it also is out of date or has no source of updates.",
         "severity": "high",
@@ -34,6 +37,7 @@
     },
     {
         "key": "software.offensive-tools",
+        "attack": ["T1588.002"],
         "name": "Offensive security tool",
         "description": "Credential dumpers and attack frameworks have no place on a normal computer.",
         "severity": "critical",
@@ -45,6 +49,7 @@
     },
     {
         "key": "software.hacking-tools",
+        "attack": ["T1110.002"],
         "name": "Network or password cracking tool",
         "description": "Legitimate for administrators and security work, suspicious elsewhere. The packages of one tool are one finding; devices tagged developer, admin or security are allowed to have them (edit allow_tags to change that). netcat-openbsd is part of a base Ubuntu installation and is not reported.",
         "severity": "info",
@@ -67,6 +72,7 @@
     },
     {
         "key": "software.miners",
+        "attack": ["T1496"],
         "name": "Cryptocurrency miner",
         "description": "Miners burn the device's power and are often installed by malware.",
         "severity": "high",
@@ -137,6 +143,7 @@
     },
     {
         "key": "process.encoded-powershell",
+        "attack": ["T1059.001", "T1027"],
         "name": "PowerShell runs an encoded command",
         "description": "Base64-encoded commands hide what runs; malware and droppers use them a lot.",
         "severity": "high",
@@ -150,6 +157,7 @@
     },
     {
         "key": "process.download-cradle",
+        "attack": ["T1105", "T1059"],
         "name": "Script downloads and runs code",
         "description": "A command line that downloads code and runs it right away (download cradle).",
         "severity": "high",
@@ -165,6 +173,7 @@
     },
     {
         "key": "process.reverse-shell",
+        "attack": ["T1059"],
         "name": "Reverse shell",
         "description": "A shell connected to a remote host: someone controls the device from outside.",
         "severity": "critical",
@@ -180,6 +189,7 @@
     },
     {
         "key": "process.credential-dumping",
+        "attack": ["T1003"],
         "name": "Credential dumping",
         "description": "Tools and commands that read passwords and hashes from memory or the registry.",
         "severity": "critical",
@@ -194,6 +204,7 @@
     },
     {
         "key": "process.miner",
+        "attack": ["T1496"],
         "name": "Cryptocurrency miner running",
         "severity": "high",
         "platform": "any",
@@ -262,6 +273,7 @@
     },
     {
         "key": "listening.vnc",
+        "attack": ["T1021.005"],
         "name": "VNC open to the network",
         "severity": "medium",
         "platform": "any",
@@ -276,6 +288,7 @@
     },
     {
         "key": "startup.suspicious-windows",
+        "attack": ["T1547.001"],
         "name": "Suspicious startup item",
         "description": "Programs started with Windows from temporary folders, or through script hosts used by malware.",
         "severity": "medium",
@@ -291,6 +304,7 @@
     },
     {
         "key": "startup.download-linux",
+        "attack": ["T1053.003", "T1105"],
         "name": "Scheduled download and run",
         "description": "A cron job or unit that downloads code and pipes it to a shell.",
         "severity": "high",
@@ -316,6 +330,7 @@
     },
     {
         "key": "posture.firewall-windows",
+        "attack": ["T1686.003"],
         "name": "Firewall is off",
         "severity": "high",
         "platform": "windows",
@@ -326,6 +341,7 @@
     },
     {
         "key": "posture.firewall-linux",
+        "attack": ["T1686"],
         "name": "No firewall",
         "description": "No active firewall: ufw (ufw status), firewalld, or an nftables / iptables chain on the input hook with a drop / reject policy or rules. The rules Docker adds (DOCKER*, FORWARD) do not count.",
         "severity": "low",
@@ -337,6 +353,7 @@
     },
     {
         "key": "posture.antivirus",
+        "attack": ["T1685"],
         "name": "Antivirus is off",
         "severity": "critical",
         "platform": "windows",
@@ -370,6 +387,7 @@
     },
     {
         "key": "posture.smb1",
+        "attack": ["T1210"],
         "name": "SMBv1 is enabled",
         "description": "The protocol of WannaCry and NotPetya.",
         "severity": "high",
@@ -381,6 +399,7 @@
     },
     {
         "key": "posture.uac",
+        "attack": ["T1548.002"],
         "name": "User Account Control is off",
         "severity": "high",
         "platform": "windows",
@@ -390,6 +409,7 @@
     },
     {
         "key": "posture.guest",
+        "attack": ["T1078.001"],
         "name": "Guest account is enabled",
         "severity": "medium",
         "platform": "windows",
@@ -409,6 +429,7 @@
     },
     {
         "key": "posture.rdp-nla",
+        "attack": ["T1021.001"],
         "name": "Remote Desktop without Network Level Authentication",
         "description": "Without NLA anyone who reaches the port gets the sign-in screen (BlueKeep and brute force).",
         "severity": "high",
@@ -431,6 +452,7 @@
     },
     {
         "key": "posture.ssh-root-login",
+        "attack": ["T1021.004", "T1078.003"],
         "name": "SSH allows root to sign in with a password",
         "severity": "high",
         "platform": "linux",
@@ -441,6 +463,7 @@
     },
     {
         "key": "posture.ssh-password",
+        "attack": ["T1110", "T1021.004"],
         "name": "SSH accepts passwords",
         "description": "Password sign-ins can be brute-forced; keys cannot.",
         "severity": "low",
@@ -460,6 +483,7 @@
     },
     {
         "key": "events.brute-force",
+        "attack": ["T1110"],
         "name": "Brute force sign-in attempts",
         "description": "Many failed sign-ins of one account or from one address since the previous collection.",
         "severity": "high",
@@ -474,6 +498,7 @@
     },
     {
         "key": "events.log-cleared",
+        "attack": ["T1685.005"],
         "name": "Audit log was cleared",
         "description": "Attackers clear logs to hide what they did.",
         "severity": "high",
@@ -484,6 +509,7 @@
     },
     {
         "key": "events.admin-added",
+        "attack": ["T1098"],
         "name": "Account added to administrators",
         "severity": "medium",
         "platform": "any",
@@ -493,6 +519,7 @@
     },
     {
         "key": "events.account-created",
+        "attack": ["T1136"],
         "name": "Account created",
         "severity": "low",
         "platform": "any",
@@ -502,6 +529,7 @@
     },
     {
         "key": "events.service-installed",
+        "attack": ["T1543.003"],
         "name": "Service installed",
         "description": "Drivers and updates install services too: noisy, off by default.",
         "severity": "info",
@@ -523,6 +551,7 @@
     },
     {
         "key": "events.sudo-failed",
+        "attack": ["T1548.003"],
         "name": "Failed sudo",
         "severity": "medium",
         "platform": "linux",
@@ -535,6 +564,7 @@
     },
     {
         "key": "events.account-locked",
+        "attack": ["T1110"],
         "name": "Account locked out",
         "description": "Too many wrong passwords: someone guesses, or a stale password is still used somewhere.",
         "severity": "low",
@@ -545,6 +575,7 @@
     },
     {
         "key": "events.protection-disabled",
+        "attack": ["T1685"],
         "name": "Antivirus protection turned off",
         "description": "Malware turns real-time protection off before it does its work.",
         "severity": "high",
@@ -555,6 +586,7 @@
     },
     {
         "key": "events.task-created",
+        "attack": ["T1053.005"],
         "name": "Scheduled task created",
         "description": "Installers and updates create tasks too: noisy, off by default.",
         "severity": "info",
@@ -654,6 +686,7 @@
     },
     {
         "key": "portscan.remote-desktop",
+        "attack": ["T1021.001"],
         "name": "Remote desktop exposed",
         "description": "RDP and VNC reachable from the network are frequently brute-forced.",
         "severity": "medium",
@@ -665,6 +698,7 @@
     },
     {
         "key": "portscan.smb",
+        "attack": ["T1021.002"],
         "name": "SMB/NetBIOS exposed",
         "description": "File-sharing ports reachable from the network widen the attack surface.",
         "severity": "medium",

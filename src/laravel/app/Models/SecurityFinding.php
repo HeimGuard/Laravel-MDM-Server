@@ -176,6 +176,12 @@ class SecurityFinding extends Model
         return $this->rule?->urls ?? [];
     }
 
+    /** The ATT&CK techniques of the rule of the finding, as [id, url]. */
+    public function getAttackAttribute(): array
+    {
+        return $this->rule?->attack ?? [];
+    }
+
     /** The highest CVSS score of the CVEs of the finding (rules with "cves", feed with scores), else null. */
     public function getMaxCvssAttribute(): ?float
     {
