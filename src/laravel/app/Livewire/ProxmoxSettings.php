@@ -34,6 +34,8 @@ class ProxmoxSettings extends Component
     public function mount(int $deviceId): void
     {
         $device = Device::query()->where('kind', 'ping')->findOrFail($deviceId);
+        // A device that is read as a TP-Link switch is not a Proxmox host (the item is not in its menu).
+        abort_if((string) $device->switch_type === \App\Services\SwitchService::TPLINK, 404);
         $this->deviceId = $device->id;
         $reading = ProxmoxService::enabled($device);
         $this->tokenId = $reading ? (string) $device->proxmox_token_id : '';

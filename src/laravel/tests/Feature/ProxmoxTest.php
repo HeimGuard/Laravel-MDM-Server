@@ -253,4 +253,16 @@ class ProxmoxTest extends TestCase
         // Both nodes stay in the card, whatever the device is.
         $this->assertSame(10.0, $device->fresh()->latestValue('proxmox.node.cpu', 'a'));
     }
+
+    public function test_the_menu_item_is_not_offered_for_a_device_read_as_a_tplink_switch(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->host(false);
+
+        Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])->assertOk();
+        $this->assertStringContainsString("'proxmox-settings'", file_get_contents(resource_path('views/livewire/device-commands.blade.php')));
+
+        $device->forceFill(['switch_type' => 'tplink', 'switch_user' => 'admin', 'switch_password' => \App\Services\SwitchService::storePassword('x')])->save();
+        Livewire::test(ProxmoxSettings::class, ['deviceId' => $device->id])->assertNotFound();
+    }
 }
