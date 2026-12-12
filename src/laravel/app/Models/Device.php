@@ -1852,6 +1852,31 @@ class Device extends Model
         return ($this->attributes['kind'] ?? 'agent') === 'ping';
     }
 
+    /**
+     * The sources the device is connected through, one icon each next to its Online badge: the agent, the ping, and the integrations the server
+     * reads (TP-Link, SNMP, Proxmox). Each is [key, icon, title].
+     *
+     * @return list<array{0: string, 1: string, 2: string}>
+     */
+    public function getConnectedIntegrationsAttribute(): array
+    {
+        if (! $this->isPingOnly) {
+            return [['agent', 'fas fa-robot', __('Agent')]];
+        }
+
+        $sources = [['ping', 'fas fa-satellite-dish', __('Ping')]];
+        if (\App\Services\SwitchService::reads($this)) {
+            $sources[] = $this->switch_type === \App\Services\SwitchService::SNMP
+                ? ['snmp', 'fas fa-network-wired', 'SNMP']
+                : ['tplink', 'fas fa-ethernet', 'TP-Link'];
+        }
+        if (\App\Services\ProxmoxService::enabled($this)) {
+            $sources[] = ['proxmox', 'fas fa-server', 'Proxmox'];
+        }
+
+        return $sources;
+    }
+
     /** The agent that pings this ping-only device now (online, 1.10.0+, in its network). */
     public function pingRelay(): ?Device
     {

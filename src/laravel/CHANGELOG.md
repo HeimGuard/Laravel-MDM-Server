@@ -8,6 +8,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ## [Unreleased]
 
 ### Added
+- The Online badge of a device shows an icon for each source it is connected through: the agent, the ping, and the TP-Link, SNMP and Proxmox integrations.
 - Agent 1.50.1: an SNMP request that gets no answer is sent once more before the device counts as silent (a slow router drops requests). A device is read by one agent at a time: the one that read it last; one that fails three reads in a row (an SNMP community or login not allowed from its address) is passed over for 15 minutes and the next agent of the network reads it.
 - A TP-Link, SNMP or Proxmox device that an agent in its network can read is read only by that agent, also when the agent fails (the server reads only devices no agent can).
 - Proxmox: the uptime of the node is read from the API and shown in the header of the device like the uptime of a host with an agent. A ping device with the CPU and memory of an integration is laid out like a host with an agent: their charts first, no chart of the ping.
