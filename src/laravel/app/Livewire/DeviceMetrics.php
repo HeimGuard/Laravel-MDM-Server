@@ -97,6 +97,8 @@ class DeviceMetrics extends Component
             'memory' => $memory,
             'labels' => $labels,
             'latest' => $latest,
+            // A Proxmox host read over its API has no agent: the source says so.
+            'fromApi' => ($host = \App\Models\Device::query()->where('kind', 'ping')->find((int) $this->selectedDeviceId)) !== null && \App\Services\ProxmoxService::enabled($host),
             'from' => $start->format($format),
             'to' => $end->format($format),
         ]);

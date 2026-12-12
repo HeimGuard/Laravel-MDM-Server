@@ -11,6 +11,11 @@ First move TP-Link, SNMP and Proxmox into it, then add the next ones (a router, 
 2. **A connector is one class on the server and one function on the agent**, not a copy of the others. No new endpoint, no new command for a new connector.
 3. **The agent is a relay, not a vault.** It must not be able to keep or steal the access of the devices it reads (see *Security*).
 4. The result is stored only in the shapes of the [data model](data-model.md): values, inventory, events (a connector never adds a table or a column).
+5. **Every integration is shown the same, whatever the source.** A host read by the agent, over SNMP, TP-Link or the Proxmox API has the same pages: the CPU and memory charts of the
+   overview (values `cpu`, `memory.used`, `memory.total`), the **Drives** tab (volumes, and the disk health of the physical disks), the **Updates** tab (the available updates), the
+   ports card, the alerts and the events. A connector does not get a card of its own for what a host already shows: it maps what it reads onto the standard values, inventory and accessors
+   (`$device->drives`, `diskHealth`, `updates`), and only what has no standard place (VMs and containers of Proxmox, system tasks) has a section of its own. Where an action is not possible for a source (an update button of a
+   device without an agent), the row is shown without the button, never hidden. A test per connector checks that the pages of a device read through it show what the agent shows.
 
 ## Server side
 

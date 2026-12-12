@@ -5,14 +5,14 @@
         $pct = fn ($value) => $value === null ? '–' : number_format((float) $value, 1).' %';
         $tone = fn ($value) => $value === null ? '' : ($value >= 90 ? 'text-danger' : ($value >= 75 ? 'text-warning-emphasis' : ''));
     @endphp
-    <div class="card mt-3">
-        <div class="card-body">
-            <div class="d-flex align-items-center mb-2 gap-2">
-                <h2 class="h6 fw-semibold mb-0 me-auto"><i class="fas fa-server me-1"></i>{{ __('Proxmox') }}</h2>
+    {{-- The same card as Ping and Open ports above it. --}}
+    <div class="card card-body mt-3">
+            <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                <span class="fw-semibold me-auto">{{ __('Proxmox') }}</span>
                 @if ($state !== null)
                     <span class="small {{ $state['ok'] ? 'text-body-secondary' : 'text-danger' }}" title="{{ $state['at'] }}">{{ $state['ok'] ? __('Read :time', ['time' => \Illuminate\Support\Carbon::parse($state['at'])->diffForHumans()]) : $state['error'] }}</span>
                 @endif
-                <x-button icon="fas fa-sync" loading="readNow" wire:click="readNow">{{ __('Read now') }}</x-button>
+                <x-button variant="outline-secondary" icon="fas fa-sync" loading="readNow" class="text-nowrap" wire:click="readNow">{{ __('Read now') }}</x-button>
             </div>
             @if ($message)
                 <x-notice :type="$failed ? 'danger' : 'info'">{{ $message }}</x-notice>
@@ -121,7 +121,6 @@
                     @endforeach
                 </ul>
             @endif
-        </div>
     </div>
 @endif
 </div>

@@ -81,10 +81,10 @@ class ProxmoxService
     }
 
     /** Turns reading on (the secret is kept when null) or off (no token id). */
-    public static function set(Device $device, ?string $tokenId, ?string $secret, int $port = self::DEFAULT_PORT, bool $verify = false): void
+    public static function set(Device $device, ?string $tokenId, ?string $secret, int $port = self::DEFAULT_PORT, bool $verify = false, ?string $node = null): void
     {
         if ($tokenId === null) {
-            $device->forceFill(['proxmox_token_id' => null, 'proxmox_secret' => null, 'proxmox_port' => null, 'proxmox_verify' => null])->save();
+            $device->forceFill(['proxmox_token_id' => null, 'proxmox_secret' => null, 'proxmox_port' => null, 'proxmox_verify' => null, 'proxmox_node' => null])->save();
             self::forget($device);
 
             return;
@@ -94,6 +94,7 @@ class ProxmoxService
             'proxmox_secret' => $secret === null ? $device->proxmox_secret : self::storeSecret($secret),
             'proxmox_port' => $port === self::DEFAULT_PORT ? null : $port,
             'proxmox_verify' => $verify ? '1' : null,
+            'proxmox_node' => $node !== null && self::name($node) !== null ? $node : null,
         ])->save();
         Cache::forget(self::slowKey($device));
     }
@@ -190,6 +191,20 @@ class ProxmoxService
     }
 
     /**
+     * The node this device is: the one set in its window, else the only one, else the first by name. Its CPU, memory and disks are stored
+     * as the values of any host (cpu, memory.used, memory.total, disk.*), so the charts of the overview and the Drives tab work as for a host with an agent.
+     *
+     * @param  array<int, string>  $nodes
+     */
+    public static function hostNode(Device $device, array $nodes): ?string
+    {
+        sort($nodes);
+        $set = (string) $device->proxmox_node;
+
+        return in_array($set, $nodes, true) ? $set : ($nodes[0] ?? null);
+    }
+
+    /**
      * The nodes, the guests and the storages of /cluster/resources: values and inventory.
      *
      * @return array<int, string> the names of the nodes that are online
@@ -201,6 +216,9 @@ class ProxmoxService
         $nodes = [];
         $guests = [];
         $storages = 0;
+        $hostNode = self::hostNode($device, array_values(array_filter(array_map(fn ($row) => is_array($row) && ($row['type'] ?? '') === 'node' ? self::name($row['node'] ?? null) : null, $rows))));
+        // The device is this node: its numbers are the ones of a host (see hostNode).
+        $host = [];
         foreach ($rows as $row) {
             if (! is_array($row)) {
                 continue;
@@ -215,6 +233,14 @@ class ProxmoxService
                 $nodes[] = [$name, ['status' => $up ? 'online' : 'offline', 'cpus' => (int) ($row['maxcpu'] ?? 0), 'memory' => (int) ($row['maxmem'] ?? 0), 'disk' => (int) ($row['maxdisk'] ?? 0)]];
                 if ($up) {
                     $online[] = $name;
+                    if ($name === $hostNode) {
+                        $host[] = ['key' => 'cpu', 'value' => round(((float) ($row['cpu'] ?? 0)) * 100, 2), 'unit' => '%'];
+                        $host[] = ['key' => 'memory.used', 'value' => (float) ($row['mem'] ?? 0), 'unit' => 'bytes'];
+                        $host[] = ['key' => 'memory.total', 'value' => (float) ($row['maxmem'] ?? 0), 'unit' => 'bytes'];
+                        if ((float) ($row['maxdisk'] ?? 0) > 0) {
+                            array_push($host, ...self::diskValues('/', (float) ($row['disk'] ?? 0), (float) $row['maxdisk']));
+                        }
+                    }
                     $values[] = ['key' => 'proxmox.node.cpu', 'name' => $name, 'value' => round(((float) ($row['cpu'] ?? 0)) * 100, 1), 'unit' => '%'];
                     $values[] = ['key' => 'proxmox.node.mem.used', 'name' => $name, 'value' => (float) ($row['mem'] ?? 0), 'unit' => 'B'];
                     $values[] = ['key' => 'proxmox.node.mem.total', 'name' => $name, 'value' => (float) ($row['maxmem'] ?? 0), 'unit' => 'B'];
@@ -239,6 +265,9 @@ class ProxmoxService
                 $node = self::name($row['node'] ?? null);
                 if ($storage !== null && $node !== null && ($row['status'] ?? 'available') === 'available') {
                     $storages++;
+                    if ($node === $hostNode) {
+                        array_push($host, ...self::diskValues($storage, (float) ($row['disk'] ?? 0), (float) $row['maxdisk']));
+                    }
                     $values[] = ['key' => 'proxmox.storage.used_pct', 'name' => $node.'/'.$storage, 'value' => round(((float) ($row['disk'] ?? 0)) / (float) $row['maxdisk'] * 100, 1), 'unit' => '%'];
                 }
             }
@@ -252,7 +281,7 @@ class ProxmoxService
             }
             InventoryService::apply($type, $device->id, $key, $upsert, [], true);
         }
-        ValueRecorder::record($type, $device->id, $values);
+        ValueRecorder::record($type, $device->id, array_merge($values, $host));
 
         return $online;
     }
@@ -419,6 +448,95 @@ class ProxmoxService
             'storages' => $storages,
             'events' => SecurityEvent::query()->forDevice($device->id)->where('source_type', 'proxmox')->orderByDesc('occurred_at')->limit(15)->get(),
         ];
+    }
+
+    /** The usage of one disk as the values of a host (DiskUsage): used %, free bytes and the size, named by the disk. */
+    private static function diskValues(string $name, float $used, float $total): array
+    {
+        $used = max(0, min($total, $used));
+
+        return [
+            ['key' => 'disk.used_pct', 'name' => mb_substr($name, 0, 128), 'value' => round($used / $total * 100, 1), 'unit' => '%'],
+            ['key' => 'disk.free_bytes', 'name' => mb_substr($name, 0, 128), 'value' => (int) ($total - $used), 'unit' => 'bytes'],
+            ['key' => 'disk.total_bytes', 'name' => mb_substr($name, 0, 128), 'value' => (int) $total, 'unit' => 'bytes'],
+        ];
+    }
+
+    /**
+     * The volumes of the node of this device as the drives of a host report them (the Drives tab): the root file system and the storages.
+     *
+     * @return array<int, array{FriendlyName: string, DriveLetter: string, DriveType: int, Size: int, SizeRemaining: int, PercentUsed: float}>
+     */
+    public static function drives(Device $device): array
+    {
+        $definitions = $device->valueDefinitions()->whereIn('key', ['disk.used_pct', 'disk.total_bytes'])->where('name', '!=', '')->orderBy('name')->get()->groupBy('name');
+        $drives = [];
+        foreach ($definitions as $name => $pair) {
+            $pct = $pair->firstWhere('key', 'disk.used_pct')?->last_value;
+            $total = $pair->firstWhere('key', 'disk.total_bytes')?->last_value;
+            if ($pct === null || $total === null || $total <= 0) {
+                continue;
+            }
+            $drives[] = ['FriendlyName' => $name === '/' ? 'Root filesystem' : 'Storage', 'DriveLetter' => (string) $name, 'DriveType' => 3, 'Size' => (int) $total,
+                'SizeRemaining' => (int) round($total * (1 - $pct / 100)), 'PercentUsed' => (float) round($pct)];
+        }
+
+        return $drives;
+    }
+
+    /**
+     * The physical disks of the node of this device as the agent reports the health of its disks (the Disk health of the Drives tab, the S.M.A.R.T. alert).
+     *
+     * @return array{error: ?string, disks: array<int, array>}|null null until the disks were read
+     */
+    public static function diskHealth(Device $device): ?array
+    {
+        $disks = InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_disk');
+        if ($disks === []) {
+            return null;
+        }
+        $host = self::hostNode($device, array_keys(InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_node')));
+        $list = [];
+        foreach ($disks as $row) {
+            $disk = $row['data'];
+            if ($host !== null && ($disk['node'] ?? $host) !== $host) {
+                continue;
+            }
+            $health = strtoupper((string) ($disk['health'] ?? ''));
+            $type = strtolower((string) ($disk['type'] ?? ''));
+            $list[] = [
+                'Device' => (string) ($disk['path'] ?? ''), 'Model' => (string) ($disk['model'] ?? ''), 'Serial' => (string) ($disk['serial'] ?? ''),
+                'Protocol' => $type === 'nvme' ? 'NVMe' : '', 'MediaType' => $type === 'hdd' ? 'HDD' : ($type === '' ? '' : 'SSD'), 'Size' => (int) ($disk['size'] ?? 0),
+                'Health' => in_array($health, ['PASSED', 'OK'], true) ? 'passed' : ($health === 'FAILED' ? 'failed' : 'unknown'),
+                'Temperature' => null, 'PowerOnHours' => null,
+                // Proxmox says how much life is left (100 = new).
+                'WearPercent' => isset($disk['wearout']) ? max(0, min(100, 100 - (int) $disk['wearout'])) : null,
+                'Reallocated' => null, 'Pending' => null, 'MediaErrors' => null, 'Standby' => false,
+            ];
+        }
+
+        return ['error' => null, 'disks' => $list];
+    }
+
+    /**
+     * The packages the node of this device can upgrade as the list of the Updates tab of a Linux host (the rows of the apt of an agent: Title is "name version").
+     *
+     * @return array<int, array{Title: string, Status: string}>
+     */
+    public static function updates(Device $device): array
+    {
+        $host = self::hostNode($device, array_keys(InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_node')));
+        $rows = [];
+        foreach (InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_update') as $row) {
+            $update = $row['data'];
+            if ($host !== null && ($update['node'] ?? $host) !== $host) {
+                continue;
+            }
+            $rows[] = ['Title' => trim((string) ($update['package'] ?? '').' '.(string) ($update['to'] ?? '')), 'Status' => 'installable'];
+        }
+        usort($rows, fn (array $a, array $b) => strcmp($a['Title'], $b['Title']));
+
+        return $rows;
     }
 
     /** The device with an MDM agent that is a node of this Proxmox (the same host name): the upgrade of its packages is done there. */

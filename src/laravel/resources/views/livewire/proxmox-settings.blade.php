@@ -22,6 +22,18 @@
                 <label class="form-check-label" for="proxmox-settings-verify">{{ __('Check the certificate') }}</label>
             </div>
         </div>
+        @if (count($nodes) > 1)
+            <div class="col-12">
+                <label class="form-label" for="proxmox-settings-node">{{ __('This device is the node') }}</label>
+                <select class="form-select" id="proxmox-settings-node" wire:model="node">
+                    <option value="">{{ __('The first one') }}</option>
+                    @foreach ($nodes as $name)
+                        <option value="{{ $name }}">{{ $name }}</option>
+                    @endforeach
+                </select>
+                <div class="form-text">{{ __('The cluster has several nodes: the charts, the drives and the updates of this device are the ones of this node.') }}</div>
+            </div>
+        @endif
         <div class="col-12 small text-body-secondary">{{ __('Proxmox has a self-signed certificate by default: leave the check off until it has a valid one. The secret is stored encrypted and never shown again. Leave the token id empty to stop reading this host.') }}</div>
     </div>
     <div class="d-flex justify-content-end gap-2 border-top pt-3 mt-4">

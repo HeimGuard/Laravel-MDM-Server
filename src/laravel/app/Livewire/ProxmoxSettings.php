@@ -28,6 +28,9 @@ class ProxmoxSettings extends Component
 
     public bool $verify = false;
 
+    /** Which node of the cluster this device is (empty: the only node, else the first). */
+    public string $node = '';
+
     public function mount(int $deviceId): void
     {
         $device = Device::query()->where('kind', 'ping')->findOrFail($deviceId);
@@ -37,6 +40,7 @@ class ProxmoxSettings extends Component
         $this->hasSecret = $reading;
         $this->port = $reading ? ((int) $device->proxmox_port ?: ProxmoxService::DEFAULT_PORT) : ProxmoxService::DEFAULT_PORT;
         $this->verify = $reading && (string) $device->proxmox_verify === '1';
+        $this->node = $reading ? (string) $device->proxmox_node : '';
     }
 
     public function save(): void
@@ -70,7 +74,7 @@ class ProxmoxSettings extends Component
 
             return;
         }
-        ProxmoxService::set($device, $tokenId, $secret, $this->port, $this->verify);
+        ProxmoxService::set($device, $tokenId, $secret, $this->port, $this->verify, $this->node !== '' ? $this->node : null);
         $this->changed($device);
         $this->dispatch('closeModal');
     }
@@ -85,6 +89,11 @@ class ProxmoxSettings extends Component
 
     public function render()
     {
-        return view('livewire.proxmox-settings');
+        $device = Device::query()->where('kind', 'ping')->findOrFail($this->deviceId);
+
+        return view('livewire.proxmox-settings', [
+            // The nodes it has read: with more than one the device says which one it is.
+            'nodes' => array_keys(\App\Services\InventoryService::snapshot($device->getMorphClass(), $device->id, 'proxmox_node')),
+        ]);
     }
 }

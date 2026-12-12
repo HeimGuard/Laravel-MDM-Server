@@ -204,4 +204,53 @@ class ProxmoxTest extends TestCase
             ->assertDontSee('pve-manager')
             ->call('readNow')->assertSee('pve-manager')->assertSee('Samsung')->assertSee('local-lvm')->assertSee('vzdump 100');
     }
+
+    public function test_the_host_is_shown_like_a_host_with_an_agent(): void
+    {
+        $device = $this->host();
+        $this->fakeApi();
+        Cache::flush();
+
+        ProxmoxService::poll($device);
+        $device = $device->fresh();
+
+        // The charts of the overview read the values of any host.
+        $latest = \App\Support\DeviceUsage::latest($device->id);
+        $this->assertSame(25.0, $latest->cpu);
+        $this->assertSame(25.0, $latest->memory_percent);
+        // The Drives tab: the root file system and the storages of the node.
+        $drives = $device->drives;
+        $this->assertEqualsCanonicalizing(['/', 'local-lvm'], array_column($drives, 'DriveLetter'));
+        $root = collect($drives)->firstWhere('DriveLetter', '/');
+        $this->assertSame(100, $root['Size']);
+        $this->assertSame(20.0, $root['PercentUsed']);
+        // Disk health as an agent reports it.
+        $health = $device->diskHealth;
+        $this->assertSame('passed', $health['disks'][0]['Health']);
+        $this->assertSame('SSD', $health['disks'][0]['MediaType']);
+        $this->assertSame(3, $health['disks'][0]['WearPercent']);
+        $this->assertTrue($device->showDiskHealth);
+        $this->assertFalse($device->diskHealthProblem);
+        // The Updates tab: the apt list, installable, with nothing to press (no agent).
+        $this->assertSame([['Title' => 'pve-manager 8.2', 'Status' => 'installable']], $device->updates);
+        $this->assertNull($device->updateTarget('os', $device->updates[0]));
+    }
+
+    public function test_a_cluster_device_is_the_node_it_is_set_to(): void
+    {
+        $device = $this->host();
+        $rows = [
+            ['type' => 'node', 'node' => 'a', 'status' => 'online', 'cpu' => 0.1, 'maxcpu' => 4, 'mem' => 1, 'maxmem' => 4, 'disk' => 1, 'maxdisk' => 10],
+            ['type' => 'node', 'node' => 'b', 'status' => 'online', 'cpu' => 0.5, 'maxcpu' => 4, 'mem' => 2, 'maxmem' => 4, 'disk' => 5, 'maxdisk' => 10],
+        ];
+
+        ProxmoxService::storeResources($device, $rows);
+        $this->assertSame(10.0, $device->fresh()->latestValue('cpu'));
+
+        ProxmoxService::set($device->fresh(), 'mdm@pve!monitor', null, 8006, false, 'b');
+        ProxmoxService::storeResources($device->fresh(), $rows);
+        $this->assertSame(50.0, $device->fresh()->latestValue('cpu'));
+        // Both nodes stay in the card, whatever the device is.
+        $this->assertSame(10.0, $device->fresh()->latestValue('proxmox.node.cpu', 'a'));
+    }
 }

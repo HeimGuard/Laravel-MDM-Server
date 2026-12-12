@@ -2,7 +2,9 @@
     @include('partials.chart-section-header', [
         'icon' => 'fas fa-chart-line',
         'title' => e(__('Performance')),
-        'subtitle' => e($latest ? __('Every 30 s by the agent, last :time', ['time' => $latest->created_at->diffForHumans()]) : __('No data yet: the agent sends it every 30 s')),
+        'subtitle' => e($fromApi
+            ? ($latest ? __('Every minute from the Proxmox API, last :time', ['time' => $latest->created_at->diffForHumans()]) : __('No data yet: the server reads the Proxmox API every minute'))
+            : ($latest ? __('Every 30 s by the agent, last :time', ['time' => $latest->created_at->diffForHumans()]) : __('No data yet: the agent sends it every 30 s'))),
         'ranges' => array_keys(\App\Livewire\DeviceMetrics::RANGES),
         'range' => $range,
     ])

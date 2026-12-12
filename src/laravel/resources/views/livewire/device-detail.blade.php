@@ -248,6 +248,10 @@
                 @if ($selectedDevice->isPingOnly)
                     @livewire('ping-monitor', ['deviceId' => $selectedDevice->id], key('ping-monitor' . $selectedDevice->id))
                     @include('partials.device.switch-ports', ['device' => $selectedDevice])
+                    {{-- A Proxmox host is shown like a host with an agent: the CPU and memory charts, then the Drives and Updates tabs (ProxmoxService). --}}
+                    @if (\App\Services\ProxmoxService::enabled($selectedDevice))
+                        @livewire('device-metrics', ['selectedDeviceId' => $selectedDevice->id], key('device-metrics' . $selectedDevice->id))
+                    @endif
                     @livewire('proxmox-panel', ['deviceId' => $selectedDevice->id], key('proxmox-panel' . $selectedDevice->id))
                 @else
                     @livewire('device-metrics', ['selectedDeviceId' => $selectedDevice->id], key('device-metrics' . $selectedDevice->id))
@@ -367,7 +371,7 @@
                         <div class="ms-auto d-flex align-items-center gap-2 flex-shrink-0">
                             @if ($updatesRunning)
                                 <div style="min-width: 14rem;">@include('partials.device.command-progress', ['command' => $updatesRunning])</div>
-                            @elseif ($pendingUpdates > 0)
+                            @elseif ($pendingUpdates > 0 && ! $selectedDevice->isPingOnly)
                                 <x-button icon="fas fa-download" tone="primary" wire:click="installAll" wire:loading.attr="disabled" wire:target="installAll" :disabled="$selectedDevice->offline">{{ __('Install all (:count)', ['count' => $pendingUpdates]) }}</x-button>
                             @endif
                         </div>
@@ -375,15 +379,15 @@
                     @error('update')
                         <x-notice type="danger">{{ $message }}</x-notice>
                     @enderror
-                    @unless ($selectedDevice->commandTracking)
+                    @unless ($selectedDevice->commandTracking || $selectedDevice->isPingOnly)
                         <p class="small text-body-secondary">{{ __('Updating single packages needs agent :version or newer.', ['version' => \App\Models\Device::TRACKING_VERSION]) }}</p>
                     @endunless
                     @if (count($selectedDevice->updates) > 0)
                         <div class="mb-3" x-show="!search || @js($osSearch).some(text => text.includes(search.toLowerCase()))">
                         <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
-                        <h6 class="mb-0">{{ $selectedDevice->platform === 'linux' ? __('Operating system (APT)') : __('Operating system (Windows Update)') }}</h6>
+                        <h6 class="mb-0">{{ $selectedDevice->platform === 'linux' || $selectedDevice->isPingOnly ? __('Operating system (APT)') : __('Operating system (Windows Update)') }}</h6>
                         {{-- Only with something to install now: phased, held back and waiting for a restart cannot be. --}}
-                        @if (count($selectedDevice->installableUpdates) > 0)
+                        @if (count($selectedDevice->installableUpdates) > 0 && ! $selectedDevice->isPingOnly)
                         <x-button icon="fas fa-download" tone="primary" compact wire:click="installSection('os')" wire:loading.attr="disabled" :disabled="$selectedDevice->offline || $updatesRunning" title="{{ __('Install all') }}" aria-label="{{ __('Install all') }}">{{ __('Install all') }}</x-button>
                         @endif
                         </div>

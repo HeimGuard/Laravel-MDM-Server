@@ -1039,6 +1039,11 @@ class Device extends Model
 
     public function getDrivesAttribute($value)
     {
+        // A Proxmox host read over its API: the root file system and the storages of its node.
+        if ($this->isPingOnly && \App\Services\ProxmoxService::enabled($this)) {
+            return \App\Services\ProxmoxService::drives($this);
+        }
+
         if ($this->data === []) {
             return [];
         }
@@ -1204,6 +1209,11 @@ class Device extends Model
      */
     public function getUpdatesAttribute()
     {
+        // A Proxmox host read over its API: the packages of its node, listed like the apt of a host with an agent (no button: there is no agent to run it).
+        if ($this->isPingOnly && \App\Services\ProxmoxService::enabled($this)) {
+            return \App\Services\ProxmoxService::updates($this);
+        }
+
         if (! isset($this->data->os_updates)) {
             return [];
         }
@@ -2289,6 +2299,11 @@ class Device extends Model
     /** Null until the agent reported disk health (agents before 1.2.0). */
     public function getDiskHealthAttribute(): ?array
     {
+        // A Proxmox host read over its API: the physical disks of its node (SMART health of the API).
+        if ($this->isPingOnly && \App\Services\ProxmoxService::enabled($this)) {
+            return \App\Services\ProxmoxService::diskHealth($this);
+        }
+
         if (! isset($this->data->disk_health)) {
             return null;
         }
