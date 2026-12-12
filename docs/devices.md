@@ -20,7 +20,7 @@ NAS or Raspberry Pi that is always on:
    server sees, the first `X-Forwarded-For` hop behind a proxy).
 3. The relay gets a `wake` command with the MAC addresses and the broadcast addresses (the network's
    own one and `255.255.255.255`) in its signed command response. It checks them again and sends the
-   packet to UDP ports 9 and 7, from the interface with an address in that network (agents 1.13.3+:
+   packet to UDP ports 9 and 7, from every interface with an address in that network (agents 1.49.1+: all of them and once through the default route; before only the first) (agents 1.13.3+:
    bound to its address, on Linux also to the interface), not the one of the default route (Docker,
    VPN, a second card); the command says which interface it used. The command is the relay's (its history shows it); the woken device
    shows it like its other commands, with a progress bar.

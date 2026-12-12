@@ -7809,14 +7809,18 @@ function Sync-PortScan {
 }
 
 function Get-WakeInterfaces {
-    # The local interfaces in the networks of the broadcast addresses (network broadcast => name and
-    # address), so each packet leaves on the interface of its network, not the default route's.
+    # The local interfaces in the networks of the broadcast addresses (network broadcast => list of
+    # name and address), so each packet leaves on the interfaces of its network, not the default
+    # route's. All of them, not the first: a Docker host or a bridge has more interfaces with an
+    # address in the same network, and the first one is not always the cable the PC is on.
     param ([System.Net.IPAddress[]]$Broadcasts)
 
     $found = @{}
     foreach ($network in Get-LocalNetworks) {
-        if ($Broadcasts -contains $network.Broadcast -and -not $found.ContainsKey("$($network.Broadcast)")) {
-            $found["$($network.Broadcast)"] = @{ Name = $network.Name; Address = $network.Address }
+        if ($Broadcasts -contains $network.Broadcast) {
+            $key = "$($network.Broadcast)"
+            if (-not $found.ContainsKey($key)) { $found[$key] = @() }
+            $found[$key] += @{ Name = $network.Name; Address = $network.Address }
         }
     }
     return $found
@@ -7824,9 +7828,10 @@ function Get-WakeInterfaces {
 
 function Send-MagicPacket {
     # Wake-on-LAN for a device in this network: 6 x 0xFF and 16 x its MAC, as UDP broadcast to
-    # ports 9 and 7. Each network's packets leave on the interface with an address in it (bound to
-    # that address, on Linux also to the interface), together with 255.255.255.255; without such an
-    # interface they go through the default route. Returns the interfaces used.
+    # ports 9 and 7. The packets leave on every interface with an address in the network (bound to
+    # that address, on Linux also to the interface), together with 255.255.255.255, and once more
+    # through the default route (a bound send that the system drops must not be the only one; the
+    # network card ignores a repeated packet). Returns the interfaces used (agents 1.49.1+).
     param (
         [string[]]
         $Macs,
@@ -7841,44 +7846,48 @@ function Send-MagicPacket {
         })
     $limited = [System.Net.IPAddress]::Broadcast
     $interfaces = Get-WakeInterfaces -Broadcasts $Broadcasts
-    # One send per interface (its network's broadcast and 255.255.255.255), the rest unbound.
-    $routes = @(foreach ($broadcast in $Broadcasts | Where-Object { -not $_.Equals($limited) }) {
-            $interface = $interfaces["$broadcast"]
-            if ($interface) { @{ Interface = $interface; Targets = @($broadcast, $limited) } }
-        })
-    $unbound = @($Broadcasts | Where-Object { -not $interfaces.ContainsKey("$_") -or $_.Equals($limited) })
-    if ($routes.Count -gt 0) {
-        # 255.255.255.255 goes out with the bound ones.
-        $unbound = @($unbound | Where-Object { -not $_.Equals($limited) })
+    $routes = @()
+    foreach ($broadcast in $Broadcasts | Where-Object { -not $_.Equals($limited) }) {
+        foreach ($interface in @($interfaces["$broadcast"])) {
+            if ($interface) { $routes += @{ Interface = $interface; Targets = @($broadcast, $limited) } }
+        }
     }
-    if ($unbound.Count -gt 0) { $routes += @{ Interface = $null; Targets = $unbound } }
+    # The default route always, with every broadcast address.
+    $routes += @{ Interface = $null; Targets = @($Broadcasts) }
 
     $used = @()
     foreach ($route in $routes) {
-        $client = if ($route.Interface) {
-            New-Object System.Net.Sockets.UdpClient (New-Object System.Net.IPEndPoint($route.Interface.Address, 0))
-        } else {
-            New-Object System.Net.Sockets.UdpClient
-        }
         try {
-            $client.EnableBroadcast = $true
-            if ($route.Interface -and $OnLinux) {
-                # SO_BINDTODEVICE (the agent runs as root): 255.255.255.255 too leaves on it.
-                try { $client.Client.SetRawSocketOption(1, 25, [System.Text.Encoding]::ASCII.GetBytes("$($route.Interface.Name)`0")) } catch { }
+            $client = if ($route.Interface) {
+                New-Object System.Net.Sockets.UdpClient (New-Object System.Net.IPEndPoint($route.Interface.Address, 0))
+            } else {
+                New-Object System.Net.Sockets.UdpClient
             }
-            foreach ($packet in $packets) {
-                foreach ($target in $route.Targets) {
-                    foreach ($port in 9, 7) {
-                        [void]$client.Send($packet, $packet.Length, (New-Object System.Net.IPEndPoint($target, $port)))
+            try {
+                $client.EnableBroadcast = $true
+                if ($route.Interface -and $OnLinux) {
+                    # SO_BINDTODEVICE (the agent runs as root): 255.255.255.255 too leaves on it.
+                    try { $client.Client.SetRawSocketOption(1, 25, [System.Text.Encoding]::ASCII.GetBytes("$($route.Interface.Name)`0")) } catch { }
+                }
+                foreach ($packet in $packets) {
+                    foreach ($target in $route.Targets) {
+                        foreach ($port in 9, 7) {
+                            [void]$client.Send($packet, $packet.Length, (New-Object System.Net.IPEndPoint($target, $port)))
+                        }
                     }
                 }
             }
+            finally {
+                $client.Close()
+            }
+            $used += if ($route.Interface) { "$($route.Interface.Name) ($($route.Interface.Address))" } else { "the default route ($($route.Targets -join ', '))" }
         }
-        finally {
-            $client.Close()
+        catch {
+            # One interface that cannot send (down, no route) must not stop the others.
+            Write-AgentLog "Magic packet not sent via $(if ($route.Interface) { $route.Interface.Name } else { 'the default route' }): $($_.Exception.Message)"
         }
-        $used += if ($route.Interface) { "$($route.Interface.Name) ($($route.Interface.Address))" } else { "the default route ($($route.Targets -join ', '))" }
     }
+    if ($used.Count -eq 0) { throw 'The magic packet could not be sent on any interface' }
     return $used
 }
 
