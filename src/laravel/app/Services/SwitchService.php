@@ -27,6 +27,11 @@ use Throwable;
  */
 class SwitchService
 {
+    /** Failed reads in a row after which the agent is passed over for this device, and for how long. */
+    public const READ_FAILURES = 3;
+
+    public const READ_SKIP_SECONDS = 900;
+
     /** Agents from this version make the requests of a probe. */
     public const VERSION = '1.37.0';
 
@@ -572,19 +577,47 @@ class SwitchService
             $device = Device::query()->where('kind', 'ping')->find($id);
             // A Proxmox host the agent reads for the server (its probe has bodies of API calls, not a page or SNMP).
             if ($device !== null && ProxmoxService::enabled($device) && ! self::reads($device)) {
-                ProxmoxService::ingest($device, $probe) && $taken++;
+                $read = ProxmoxService::ingest($device, $probe);
+                $read && $taken++;
+                self::readResult($device, $relay, $read);
 
                 continue;
             }
             if ($device === null) {
                 continue;
             }
-            if (self::apply($device, is_string($probe['body'] ?? null) ? $probe['body'] : null, $probe['version'] ?? null)) {
-                $taken++;
-            }
+            $read = self::apply($device, is_string($probe['body'] ?? null) ? $probe['body'] : null, $probe['version'] ?? null);
+            $read && $taken++;
+            self::readResult($device, $relay, $read);
         }
 
         return $taken;
+    }
+
+    /**
+     * Which agent reads a device is remembered: the one that read it last stays its reader (Device::pingAssignments), and one that fails
+     * READ_FAILURES times in a row (the community or the login is not allowed from its address, a firewall) is passed over for READ_SKIP_SECONDS,
+     * then the next agent of the network reads it. Still one reader at a time, never two.
+     */
+    public static function readResult(Device $device, Device $relay, bool $read): void
+    {
+        $fails = 'read-fails.'.$device->id.'.'.$relay->id;
+        if ($read) {
+            Cache::forget($fails);
+            Cache::forget('read-skip.'.$device->id.'.'.$relay->id);
+            Cache::put('read-relay.'.$device->id, $relay->id, now()->addDays(30));
+
+            return;
+        }
+        $count = (int) Cache::get($fails, 0) + 1;
+        Cache::put($fails, $count, now()->addHour());
+        if ($count >= self::READ_FAILURES) {
+            Cache::forget($fails);
+            Cache::put('read-skip.'.$device->id.'.'.$relay->id, true, now()->addSeconds(self::READ_SKIP_SECONDS));
+            if (Cache::get('read-relay.'.$device->id) === $relay->id) {
+                Cache::forget('read-relay.'.$device->id);
+            }
+        }
     }
 
     /**

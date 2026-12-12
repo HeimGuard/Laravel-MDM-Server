@@ -108,3 +108,7 @@ The mesh agents run on machines the portal does not control. A relay needs the r
 2. `relay` transport and the `Invoke-LanProbe` dispatcher with `http` and `snmp` handlers (the existing behaviour, same answers; agent minor version).
 3. TP-Link and SNMP as connectors (the settings modals of `SnmpSettings` / `TplinkSettings` replaced by the generic one), their `direct` transport (HTTP: `Http`; SNMP: the PHP codec).
 4. The `tcp` step and Proxmox through the agent without the token on it (needs the stream channel of item 2 of the audit).
+
+## One reader, with failover
+
+A device is read by exactly one agent at a time (`Device::pingAssignments`): the one that read it last (`read-relay.<id>`, set by `SwitchService::readResult`). An agent whose reads fail `READ_FAILURES` (3) times in a row is passed over for `READ_SKIP_SECONDS` (15 min) when another agent of the network can take over; the server reads it itself only when no agent can. Adding a device never moves a working reader.
