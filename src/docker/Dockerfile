@@ -63,8 +63,8 @@ FROM php AS runtime
 # pgloader: copies an SQLite database into PostgreSQL once, when DB_CONNECTION is changed to pgsql (entrypoint).
 # rsyslog: receives syslog from other servers and devices (UDP/TCP 5514), see docs/server.md.
 # postgresql18-client: pg_dump for System > Backup with PostgreSQL (pg_dump refuses a server newer than itself, 18.7 failed with a 17 client, and a newer client dumps older servers; without it the backup
-# job failed with "pg_dump: not found").
-RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog \
+# job failed with "pg_dump: not found"). zip: System > Backup zips the dump with the `zip` command (exit code 127 without it).
+RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog zip \
     && apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/v3.23/main postgresql18-client \
     && adduser -D -H -u 1000 -s /sbin/nologin app \
     && mkdir -p /run/nginx /var/lib/nginx/tmp /var/log/nginx \
