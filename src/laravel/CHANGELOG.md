@@ -7,7 +7,11 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+### Changed
+- The list of containers in the Docker tab is sorted by name (stopped containers are no longer first).
+
 ### Added
+- Agent 1.52.0: Docker updates behave like the other updates. Pulls and recreations run one at a time in a queue (a second *Pull* from *Install all* was refused with "Already pulling ...", now it waits and shows its place), and *Recreate* pulls the image again when it is no longer on the device instead of failing. Not run: `pwsh` is not available where this was written.
 - The Updates tab of a device has the same **Refresh** button for every source (it was *Refresh the package list*, only for Proxmox): an agent reads its updates again (`apt update` included), a Proxmox node runs `apt update`; nothing is installed.
 - Agent 1.51.0: the `checkUpdates` command reads only the update lists again (no disk health or security collection) and reports at once; the Refresh button sends it (agents older than 1.51.0 get a `sync`). Not run: `pwsh` is not available where this was written.
 - The Online badge of a device shows an icon for each source it is connected through: the agent, the ping, and the TP-Link, SNMP and Proxmox integrations.

@@ -654,7 +654,7 @@
                                     @php
                                         $logImages = \App\Support\SecurityScanner::policy()['sources']['docker.logs'] ?? [];
                                     @endphp
-                                    @foreach (collect($docker['containers'])->sortBy(fn ($c) => [($c['State'] ?? '') === 'running' ? 1 : 0, $c['Name'] ?? '']) as $container)
+                                    @foreach (collect($docker['containers'])->sortBy(fn ($c) => mb_strtolower($c['Name'] ?? '')) as $container)
                                         @php
                                             $state = $container['State'] ?? 'unknown';
                                             $color = match (true) {
