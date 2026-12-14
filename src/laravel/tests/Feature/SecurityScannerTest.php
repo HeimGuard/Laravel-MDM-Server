@@ -527,6 +527,20 @@ class SecurityScannerTest extends TestCase
         $this->assertSame('40 failed sign-ins of Administrator from 203.0.113.7', $bruteForce->fresh()->message);
     }
 
+    public function test_a_finding_of_a_program_that_is_no_longer_installed_is_resolved(): void
+    {
+        // The finding of a program stayed open after the program was uninstalled (vim of server-git): the scan after the removal must close it (AnyDesk is gone too, so two).
+        $device = $this->device();
+        $this->send($device, $this->inventory());
+        $this->assertContains('software.winrar-cve-2023-38831', $this->openKeys($device));
+
+        $this->assertCounts(['resolved' => 2], $this->send($device, $this->inventory([
+            'software' => [['Name' => '7-Zip 24.09 (x64)', 'Version' => '24.09', 'Source' => 'registry']],
+        ])));
+        $this->assertNotContains('software.winrar-cve-2023-38831', $this->openKeys($device));
+        $this->assertNotNull(SecurityFinding::query()->whereHas('rule', fn ($q) => $q->where('key', 'software.winrar-cve-2023-38831'))->first()->resolved_at);
+    }
+
     public function test_only_what_changed_is_sent_and_every_collection_is_checked(): void
     {
         $device = $this->device();

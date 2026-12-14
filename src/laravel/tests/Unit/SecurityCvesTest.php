@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Support\DpkgVersion;
 use App\Support\SecurityCves;
+use App\Support\SecurityRules;
 use PHPUnit\Framework\TestCase;
 
 /** A1, A2, A4: the CVEs of a package one at a time, from the distribution's word before the project's. */
@@ -441,5 +442,58 @@ class SecurityCvesTest extends TestCase
         $this->assertSame('not_triaged', SecurityCves::affecting([$cve], ['Candidate' => '2:8.2.3995-1ubuntu2.36'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status'], 'the same build is no update');
         // A build without a security revision stays judged by the ranges.
         $this->assertSame('no_fix', SecurityCves::affecting([$cve], ['Version' => '2:8.2.3995-1'] + $vim, 'jammy', 'ubuntu')['CVE-2022-0128']['status']);
+    }
+
+    public function test_windows_software_is_update_available_only_when_the_device_offers_the_update(): void
+    {
+        // Docker Desktop 4.102.0 (registry): the NVD fixes it in 4.103.0, but winget lists no update for it - it was "update available" with no update to install.
+        $cve = $this->cve('CVE-2026-9', [[null, '4.103.0', null]]);
+        $docker = ['Name' => 'Docker Desktop', 'Version' => '4.102.0', 'Source' => 'registry'];
+
+        $none = SecurityCves::affecting([$cve], $docker, null);
+        $this->assertSame('no_source', $none['CVE-2026-9']['status']);
+        $this->assertSame('4.103.0', $none['CVE-2026-9']['fixed']);
+        $this->assertStringContainsString('No update of this software is offered', SecurityCves::remediation([$docker], $none));
+        $this->assertSame('update_available', SecurityCves::affecting([$cve], ['Candidate' => '4.104.0'] + $docker, null)['CVE-2026-9']['status']);
+        $this->assertSame('no_source', SecurityCves::affecting([$cve], ['Candidate' => '4.102.5'] + $docker, null)['CVE-2026-9']['status'], 'an offer that is still vulnerable fixes nothing');
+        $this->assertSame('no_source', SecurityCves::affecting([$cve], ['Source' => 'registry (user)', 'Candidate' => '4.102.0'] + $docker, null)['CVE-2026-9']['status'], 'the same version is no update');
+        // Only the end that is included is known: there is no fixed version at all.
+        $this->assertSame('no_fix', SecurityCves::affecting([$this->cve('CVE-2026-8', [[null, null, '4.102.0']])], $docker, null)['CVE-2026-8']['status']);
+        // The other sources keep their meaning (a portable program is replaced by a fixed one).
+        $this->assertSame('update_available', SecurityCves::affecting([$cve], ['Source' => 'portable'] + $docker, null)['CVE-2026-9']['status']);
+    }
+
+    public function test_winget_offers_are_the_candidates_of_the_programs_of_windows(): void
+    {
+        $offered = SecurityRules::offeredPackages([
+            ['Id' => 'Rem0o.FanControl', 'Version' => '288', 'Avaliable' => '289', 'Source' => 'winget'],
+            ['Id' => 'Docker.DockerDesktop', 'Version' => '4.102.0', 'Avaliable' => '4.103.0', 'Source' => 'winget'],
+            ['Id' => 'Broken', 'Version' => '1'],
+        ]);
+        $this->assertSame(['rem0o.fancontrol' => '289', 'fancontrol' => '289', 'docker.dockerdesktop' => '4.103.0', 'dockerdesktop' => '4.103.0'], $offered);
+
+        $items = SecurityRules::withOfferedPackages([
+            ['Name' => 'FanControl', 'Version' => '288', 'Source' => 'registry'],
+            ['Name' => 'Docker Desktop', 'Version' => '4.102.0', 'Source' => 'registry'],
+            ['Name' => 'fancontrol', 'Version' => '288', 'Source' => 'dpkg'],
+        ], $offered);
+        $this->assertSame('289', $items[0]['Candidate']);
+        $this->assertArrayNotHasKey('Candidate', $items[1], 'no row of winget for it');
+        $this->assertArrayNotHasKey('Candidate', $items[2], 'a package of dpkg is judged by apt');
+    }
+
+    public function test_python_of_windows_is_judged_by_the_version_of_the_project(): void
+    {
+        $items = SecurityRules::withProjectVersion([
+            ['Name' => 'Python 3.11.9 (64-bit)', 'Version' => '3.11.9150.0', 'Source' => 'registry (user)'],
+            ['Name' => 'Python 3.12.10 (64-bit)', 'Version' => '3.12.10150.0', 'Source' => 'registry'],
+            ['Name' => 'Python Launcher', 'Version' => '3.15.3150.0', 'Source' => 'registry'],
+            ['Name' => 'python3.12', 'Version' => '3.12.3-1ubuntu0.18', 'Source' => 'dpkg'],
+        ]);
+        $this->assertSame(['3.11.9', '3.12.10', '3.15.3150.0', '3.12.3-1ubuntu0.18'], array_column($items, 'Version'));
+        // 3.11.9 is below the fix in 3.11.10 (as 3.11.9150 was not).
+        $cve = $this->cve('CVE-2026-7', [[null, '3.11.10', null]]);
+        $this->assertSame(['CVE-2026-7'], $this->ids(SecurityCves::affecting([$cve], $items[0], null)));
+        $this->assertSame([], $this->ids(SecurityCves::affecting([$cve], ['Version' => '3.11.9150.0'] + $items[0], null)), 'the raw version hid the CVE');
     }
 }

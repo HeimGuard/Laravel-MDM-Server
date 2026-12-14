@@ -512,6 +512,77 @@ class SecurityRules
         }, $items);
     }
 
+    /**
+     * The versions winget offers (the `package_update` rows: Id "Rem0o.FanControl", Avaliable "289") by lower case name: the Id and its
+     * last part (the registry lists the program as "FanControl").
+     *
+     * @param  iterable<array<string, mixed>>  $rows
+     * @return array<string, string>
+     */
+    public static function offeredPackages(iterable $rows): array
+    {
+        $offered = [];
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            $id = strtolower(trim((string) ($row['Id'] ?? '')));
+            $available = trim((string) ($row['Avaliable'] ?? $row['Available'] ?? ''));
+            if ($id === '' || $available === '') {
+                continue;
+            }
+            $offered[$id] = $available;
+            $last = str_contains($id, '.') ? substr($id, strrpos($id, '.') + 1) : $id;
+            if ($last !== '' && ! isset($offered[$last])) {
+                $offered[$last] = $available;
+            }
+        }
+
+        return $offered;
+    }
+
+    /**
+     * The software of Windows with the version winget offers as its candidate (what makes a finding "update available").
+     *
+     * @param  array<int, array>  $items
+     * @param  array<string, string>  $offered  from offeredPackages
+     * @return array<int, array>
+     */
+    public static function withOfferedPackages(array $items, array $offered): array
+    {
+        if ($offered === []) {
+            return $items;
+        }
+
+        return array_map(function ($item) use ($offered) {
+            if (! is_array($item) || ! SecurityCves::isWindowsSoftware($item) || trim((string) ($item['Candidate'] ?? '')) !== '') {
+                return $item;
+            }
+            $candidate = $offered[strtolower(trim((string) ($item['Name'] ?? '')))] ?? null;
+
+            return $candidate !== null ? array_merge($item, ['Candidate' => $candidate]) : $item;
+        }, $items);
+    }
+
+    /**
+     * The version of Python as the project writes it. The installer of Python for Windows writes "3.11.9150.0" into the registry for 3.11.9
+     * (the third part is the patch level * 1000 + 150 for a final release): compared as 3.11.9150 it is above every fix of the 3.11 line
+     * (3.11.10 ...), so no CVE of Python 3.11 was ever found on a Windows PC.
+     *
+     * @param  array<int, array>  $items
+     * @return array<int, array>
+     */
+    public static function withProjectVersion(array $items): array
+    {
+        return array_map(function ($item) {
+            if (! is_array($item) || ! str_starts_with(strtolower((string) ($item['Source'] ?? '')), 'registry')
+                || ! preg_match('/^python \d+\.\d+(?!\d)/i', trim((string) ($item['Name'] ?? '')))
+                || ! preg_match('/^(\d+\.\d+)\.(\d{4,5})\.\d+$/', trim((string) ($item['Version'] ?? '')), $m)) {
+                return $item;
+            }
+
+            return array_merge($item, ['Version' => $m[1].'.'.intdiv((int) $m[2], 1000)]);
+        }, $items);
+    }
+
     /** What tells the item apart from the other items of its source (one finding per item). */
     public static function fingerprint(array $rule, ?array $item): string
     {
