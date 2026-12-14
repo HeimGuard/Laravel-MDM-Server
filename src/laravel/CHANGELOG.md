@@ -7,7 +7,11 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+### Changed
+- The list of containers in the Docker tab is sorted by name (stopped containers are no longer first).
+
 ### Added
+- Agent 1.52.0: Docker updates behave like the other updates. Pulls and recreations run one at a time in a queue (a second *Pull* from *Install all* was refused with "Already pulling ...", now it waits and shows its place), and *Recreate* pulls the image again when it is no longer on the device instead of failing. Not run: `pwsh` is not available where this was written.
 - The Updates tab of a device has the same **Refresh** button for every source (it was *Refresh the package list*, only for Proxmox): an agent reads its updates again (`apt update` included), a Proxmox node runs `apt update`; nothing is installed.
 - Agent 1.51.0: the `checkUpdates` command reads only the update lists again (no disk health or security collection) and reports at once; the Refresh button sends it (agents older than 1.51.0 get a `sync`). Not run: `pwsh` is not available where this was written.
 - The Online badge of a device shows an icon for each source it is connected through: the agent, the ping, and the TP-Link, SNMP and Proxmox integrations.
@@ -21,7 +25,9 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - Agent 1.49.0: watch probe. Every 5 minutes the agent asks the policy for `watch` (the software of the open findings and the system) and, when there is any, reads just those packages again in an idle-priority job with the readers of the hourly collection (`Get-SoftwareItems -Source -Names`: dpkg, rpm, flatpak, registry, appx, docker; portable programs only when the file is gone; snap is left to the hourly collection). A difference goes to the server as a partial delta, so a finding closes or opens within minutes. The hourly collection is unchanged. Not run: `pwsh` is not available where this was written.
 
 ### Fixed
-- System → Backup failed with `Zipping of ... failed (exit code 127)`: the `zip` command was not in the Docker image.
+- Security: Python of Windows (registry version `3.11.9150.0`) is judged as the Python it is (3.11.9): as 3.11.9150 it was above every fix of its line, so no CVE of it was found. The Docker rule of the feed is the engine only (`docker-ce`, `docker.io`, `moby-engine`): Docker Desktop 4.x was judged by the versions of the engine (8 CVEs of 2018-2021).
+- Security: a CVE of a program of Windows (registry, appx, winget) was "update available" (button Update, advice "update the software") although the device was offered no update: it is "update available" only when winget lists a newer version of it that is not vulnerable, otherwise it is "no update source" (a fixed version is known: install it from the vendor) or "no fix available yet" (none is known).
+- Docker image: a background job that ran longer than 90 s (a step of the rules feed, a security collection) was handed to a second worker by the database queue and failed with "has been attempted too many times", which aborted the feed sync: `DB_QUEUE_RETRY_AFTER` is 1860 s (longer than the longest job). System → Backup now has the `zip` command, fixing `Zipping of ... failed (exit code 127)`.
 - Agent 1.49.1: Wake-on-LAN sent from a Linux relay (a Docker host) did not wake a Windows PC that a Windows laptop woke. The magic packet now leaves on every interface with an address in the network (it was the first one, often a bridge or the wrong card) and once more through the default route; an interface that cannot send no longer stops the others. Not run: `pwsh` is not available where this was written.
 
 ### Changed

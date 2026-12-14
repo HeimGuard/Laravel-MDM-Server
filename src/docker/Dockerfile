@@ -63,7 +63,8 @@ FROM php AS runtime
 # pgloader: copies an SQLite database into PostgreSQL once, when DB_CONNECTION is changed to pgsql (entrypoint).
 # rsyslog: receives syslog from other servers and devices (UDP/TCP 5514), see docs/server.md.
 # postgresql18-client: pg_dump for System > Backup with PostgreSQL (pg_dump refuses a server newer than itself, 18.7 failed with a 17 client, and a newer client dumps older servers; without it the backup
-# job failed with "pg_dump: not found"). zip: System > Backup zips the dump with the `zip` command (exit code 127 without it).
+# job failed with "pg_dump: not found").
+# zip: System > Backup zips the dump; busybox has no zip (exit code 127 without it).
 RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog zip \
     && apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/v3.23/main postgresql18-client \
     && adduser -D -H -u 1000 -s /sbin/nologin app \
@@ -93,12 +94,15 @@ RUN rm -rf tests .env .env.example phpunit.xml \
 
 USER app
 
+# DB_QUEUE_RETRY_AFTER: seconds before a reserved job of the database queue is handed to another worker; it must be longer than the longest
+# job timeout (RescanSecurity 1800 s), the default 90 s ran the 300 s steps of the feed twice ("has been attempted too many times").
 ENV APP_NAME=HeimGuard \
     APP_ENV=production \
     APP_DEBUG=false \
     REVERB_ENABLED=true \
     SCHEDULER_ENABLED=true \
     QUEUE_ENABLED=true \
+    DB_QUEUE_RETRY_AFTER=1860 \
     SYSLOG_ENABLED=true
 
 VOLUME ["/var/www/storage"]

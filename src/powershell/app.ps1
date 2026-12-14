@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.51.0'
+$AgentVersion = '1.52.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -7068,6 +7068,46 @@ function Sync-DockerPull {
     }
 }
 
+function Add-DockerQueue {
+    # Docker tasks (pull, recreate) run one at a time, in the order they came. Returns true when the task has to wait
+    # (another one runs or is queued before it), false when it started at once.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Kind,
+        [Parameter(Mandatory = $true)]
+        $CommandId,
+        [Parameter(Mandatory = $true)]
+        [string]
+        $Image,
+        [string]
+        $Container = ''
+    )
+
+    if ($null -eq $script:DockerQueue) { $script:DockerQueue = [System.Collections.Generic.List[hashtable]]::new() }
+    [bool]$busy = [bool]$script:DockerPullJob -or [bool]$script:DockerRecreateJob -or $script:DockerQueue.Count -gt 0
+    $script:DockerQueue.Add(@{ Kind = $Kind; Id = $CommandId; Image = $Image; Container = $Container })
+    Start-NextDockerTask
+    return $busy
+}
+
+function Start-NextDockerTask {
+    # Starts the first waiting docker task when none runs.
+    if ($null -eq $script:DockerQueue -or $script:DockerQueue.Count -eq 0) { return }
+    if ($script:DockerPullJob -or $script:DockerRecreateJob) { return }
+
+    [hashtable]$task = $script:DockerQueue[0]
+    $script:DockerQueue.RemoveAt(0)
+    if ($task.Kind -eq 'pull') {
+        Start-DockerPull -CommandId $task.Id -Image $task.Image
+        [void](Send-CommandStatus -Id $task.Id -Status running -Progress 0 -Message "Pulling $($task.Image)")
+    }
+    else {
+        Start-DockerRecreate -CommandId $task.Id -Container $task.Container -Image $task.Image
+        [void](Send-CommandStatus -Id $task.Id -Status running -Progress 0 -Message "Recreating $($task.Container)")
+    }
+}
+
 function Test-DockerContainerOnHost {
     # True when a container of this device is named $Container and runs $Image (docker ps, any state). Checked again here.
     param (
@@ -7232,6 +7272,12 @@ function Invoke-DockerRecreate {
 
     $found = @(docker inspect $Container 2>$null)
     if ($LASTEXITCODE -ne 0 -or $found.Count -eq 0) { throw "No container $Container on this device" }
+    # The pulled image can be gone (pruned, or pulled on another host of a shared daemon): pull it again before the container is touched.
+    $local = @(docker image inspect --format '{{.Id}}' $Image 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $local.Count -eq 0) {
+        $fetched = @(docker pull $Image 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw "the image $Image is not on this device and docker pull failed: $(($fetched | Select-Object -Last 1))" }
+    }
     $inspect = ($found -join "`n" | ConvertFrom-Json)[0]
     $refusal = Get-DockerRecreateRefusal -Inspect $inspect
     if ($refusal) { throw "$Container is not recreated by the agent: $refusal" }
@@ -8807,17 +8853,14 @@ function Invoke-DeviceCommand {
                 [void](Send-CommandStatus -Id $Id -Status failed -Message 'Docker actions are off on this device (docker_actions in the approved config)')
                 return
             }
-            if ($script:DockerPullJob) {
-                [void](Send-CommandStatus -Id $Id -Status failed -Message "Already pulling $($script:DockerPull.Image)")
-                return
-            }
             $image = "$($Params.image)"
             if (-not (Test-DockerImageOnHost -Image $image)) {
                 [void](Send-CommandStatus -Id $Id -Status failed -Message "Refused by the agent: $image is not the image of a container on this device")
                 return
             }
-            Start-DockerPull -CommandId $Id -Image $image
-            [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message "Pulling $image")
+            # Docker work is done one at a time (Install all sends a pull per image): the next ones wait in the queue.
+            [bool]$waits = Add-DockerQueue -Kind 'pull' -CommandId $Id -Image $image
+            [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message $(if ($waits) { "Waiting for the Docker task before: pull $image" } else { "Pulling $image" }))
         }
         'recreateContainer' {
             # The second step of a container update: the container runs the image it was pulled to. Only with docker_actions on,
@@ -8826,18 +8869,14 @@ function Invoke-DeviceCommand {
                 [void](Send-CommandStatus -Id $Id -Status failed -Message 'Docker actions are off on this device (docker_actions in the approved config)')
                 return
             }
-            if ($script:DockerRecreateJob) {
-                [void](Send-CommandStatus -Id $Id -Status failed -Message "Already recreating $($script:DockerRecreate.Container)")
-                return
-            }
             $container = "$($Params.container)"
             $image = "$($Params.image)"
             if (-not (Test-DockerContainerOnHost -Container $container -Image $image)) {
                 [void](Send-CommandStatus -Id $Id -Status failed -Message "Refused by the agent: $container does not run $image on this device")
                 return
             }
-            Start-DockerRecreate -CommandId $Id -Container $container -Image $image
-            [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message "Recreating $container")
+            [bool]$waits = Add-DockerQueue -Kind 'recreate' -CommandId $Id -Image $image -Container $container
+            [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message $(if ($waits) { "Waiting for the Docker task before: recreate $container" } else { "Recreating $container" }))
         }
         'pingNow' {
             # Sync of a ping-only device: pinged now. Only an address the server gave this agent
@@ -9641,6 +9680,7 @@ function Start-Agent {
             Sync-PortScan
             Sync-DockerPull
             Sync-DockerRecreate
+            Start-NextDockerTask
             Sync-UpdateProgress
             if (Complete-UpdateJob) {
                 # Show what is left right away instead of the pre-update list for 6 hours.

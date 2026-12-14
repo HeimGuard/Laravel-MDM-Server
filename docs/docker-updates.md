@@ -10,6 +10,13 @@ what makes it a real update.
    Watchtower does it. The other containers of a stack are not touched (no `docker compose` command: a stack is not
    recreated as a whole).
 
+## Queue (agents 1.52.0+)
+
+Docker tasks run **one at a time** on the agent, in the order they arrive (`Add-DockerQueue`, `Start-NextDockerTask`): *Install all*
+sends one pull per image, the later ones show *Waiting for the Docker task before: ...* and start when the one before ends.
+Before 1.52.0 a second task failed with "Already pulling ...". A recreate whose image is no longer on the device (pruned since the
+pull) pulls it again before the container is touched.
+
 ## How the agent recreates one container
 
 Only with `docker_actions` on in the approved config (the same rule as the pull).

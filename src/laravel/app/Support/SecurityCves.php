@@ -304,7 +304,27 @@ class SecurityCves
             return ['status' => 'no_fix', 'fixed' => $fixed];
         }
 
+        // Software of Windows (registry, appx, winget) has an update only when the device says so (a winget row: Candidate). The version the NVD
+        // fixes it in is not an update the device can install: without an offer the vendor's fixed build is to be installed by hand ("no update
+        // source"), and with no fixed version known there is no fix at all - never "update available" for an update nobody offers.
+        if (self::isWindowsSoftware($item)) {
+            $candidate = trim((string) ($item['Candidate'] ?? ''));
+            if ($candidate !== '' && SecurityRules::versionOrder($candidate, $version) > 0 && ! self::inRanges($cve['ranges'] ?? [], $candidate, $order)) {
+                return ['status' => 'update_available', 'fixed' => $fixed];
+            }
+
+            return ['status' => $fixed !== null ? 'no_source' : 'no_fix', 'fixed' => $fixed];
+        }
+
         return ['status' => 'update_available', 'fixed' => $fixed];
+    }
+
+    /** Software the inventory of Windows lists: the registry (also of a user), an appx package, a winget package. */
+    public static function isWindowsSoftware(array $item): bool
+    {
+        $source = strtolower(trim((string) ($item['Source'] ?? '')));
+
+        return str_starts_with($source, 'registry') || in_array($source, ['appx', 'winget', 'msi'], true);
     }
 
     /**
@@ -505,12 +525,18 @@ class SecurityCves
         }
         if (in_array('no_source', $statuses, true) && ! in_array('modified', $statuses, true)) {
             $fixed = array_values(array_unique(array_filter(array_column(array_filter($affecting, fn ($cve) => ($cve['status'] ?? '') === 'no_source'), 'fixed'))));
-            $lines[] = 'The package is not from any repository, so apt never updates it'
-                .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
-                .'check whether the repository of the vendor is missing - a vendor repository (Docker, Microsoft, Zabbix) is often lost in an upgrade to a new release of the distribution '
-                .'(look in /etc/apt/sources.list.d for *.distUpgrade / *.save, or add it again with the codename of the current release), then sudo apt update && sudo apt install --only-upgrade '
-                .($names !== '' ? $names : '<package>').'. '
-                .'Without a repository install a current version by hand from the vendor, or uninstall the package if it is not needed.';
+            if (self::isWindowsSoftware($first)) {
+                $lines[] = 'No update of this software is offered on the device (winget, Windows Update)'
+                    .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
+                    .'install a current version from the vendor, or uninstall it if it is not needed.';
+            } else {
+                $lines[] = 'The package is not from any repository, so apt never updates it'
+                    .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
+                    .'check whether the repository of the vendor is missing - a vendor repository (Docker, Microsoft, Zabbix) is often lost in an upgrade to a new release of the distribution '
+                    .'(look in /etc/apt/sources.list.d for *.distUpgrade / *.save, or add it again with the codename of the current release), then sudo apt update && sudo apt install --only-upgrade '
+                    .($names !== '' ? $names : '<package>').'. '
+                    .'Without a repository install a current version by hand from the vendor, or uninstall the package if it is not needed.';
+            }
         }
         if (in_array('no_fix', $statuses, true) && $source === 'snap') {
             $name = (string) ($first['Name'] ?? '');
