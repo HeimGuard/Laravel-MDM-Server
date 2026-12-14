@@ -25,6 +25,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - Agent 1.49.0: watch probe. Every 5 minutes the agent asks the policy for `watch` (the software of the open findings and the system) and, when there is any, reads just those packages again in an idle-priority job with the readers of the hourly collection (`Get-SoftwareItems -Source -Names`: dpkg, rpm, flatpak, registry, appx, docker; portable programs only when the file is gone; snap is left to the hourly collection). A difference goes to the server as a partial delta, so a finding closes or opens within minutes. The hourly collection is unchanged. Not run: `pwsh` is not available where this was written.
 
 ### Fixed
+- Docker image: a background job that ran longer than 90 s (a step of the rules feed, a security collection) was handed to a second worker by the database queue and failed with "has been attempted too many times", which aborted the feed sync: `DB_QUEUE_RETRY_AFTER` is 1860 s (longer than the longest job). The image has `zip`, so the archive of System > Backup no longer fails with exit code 127.
 - Agent 1.49.1: Wake-on-LAN sent from a Linux relay (a Docker host) did not wake a Windows PC that a Windows laptop woke. The magic packet now leaves on every interface with an address in the network (it was the first one, often a bridge or the wrong card) and once more through the default route; an interface that cannot send no longer stops the others. Not run: `pwsh` is not available where this was written.
 
 ### Changed
