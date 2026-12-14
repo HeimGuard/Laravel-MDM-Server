@@ -451,7 +451,7 @@ class SecurityScanner
             $mark = [$plan['token'].($active ? '' : '!'), $states[$plan['source']] ?? ''];
             // The CVEs of a package are judged with the updates the device offers: a new list of updates is a new state for these rules.
             if (isset($plan['rule']->definition['cves'])) {
-                $offeredState ??= md5(json_encode(SecurityRules::offeredVersions(self::offeredUpdates($device))));
+                $offeredState ??= md5(json_encode([SecurityRules::offeredVersions(self::offeredUpdates($device)), $device->platform === 'windows' ? SecurityRules::offeredPackages($device->apps_packages_updates) : []]));
                 $mark[1] .= '+'.$offeredState;
             }
             $before = $previous[$plan['id']] ?? null;
@@ -692,7 +692,8 @@ class SecurityScanner
         $os = SecurityInventory::query()->where('device_id', $device->id)->first()?->items('os')[0] ?? null;
 
         return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null,
-            'updates' => SecurityRules::offeredVersions(self::offeredUpdates($device))];
+            'updates' => SecurityRules::offeredVersions(self::offeredUpdates($device)),
+            'packages' => $device->platform === 'windows' ? SecurityRules::offeredPackages($device->apps_packages_updates) : []];
     }
 
     /** @return array<int, array> the apt updates the device offers (the `os_update` rows of the report; none for a device that is not on dpkg) */
@@ -722,6 +723,13 @@ class SecurityScanner
         // What the device offers (the list of updates) is the candidate of a package whose agent sent none.
         if (($definition['source'] ?? null) === 'software' && ! empty($context['updates'])) {
             $items = SecurityRules::withOffered($items, $context['updates']);
+        }
+        if (($definition['source'] ?? null) === 'software') {
+            $items = SecurityRules::withProjectVersion($items);
+        }
+        // What winget offers is the candidate of a program of Windows: without it a CVE is not "update available".
+        if (($definition['source'] ?? null) === 'software' && ! empty($context['packages'])) {
+            $items = SecurityRules::withOfferedPackages($items, $context['packages']);
         }
         $matching = SecurityRules::matching($definition, $items);
         // A rule with "cves" says what it found by itself (the "message" of the feed counts the CVEs for servers that do not judge them one by one).
