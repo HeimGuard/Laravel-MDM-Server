@@ -64,7 +64,7 @@ FROM php AS runtime
 # rsyslog: receives syslog from other servers and devices (UDP/TCP 5514), see docs/server.md.
 # postgresql18-client: pg_dump for System > Backup with PostgreSQL (pg_dump refuses a server newer than itself, 18.7 failed with a 17 client, and a newer client dumps older servers; without it the backup
 # job failed with "pg_dump: not found").
-# zip: the archive of System > Backup (the job failed with "Zipping of ... failed (exit code 127)": busybox has no zip).
+# zip: System > Backup zips the dump; busybox has no zip (exit code 127 without it).
 RUN apk add --no-cache nginx php84-fpm supervisor pgloader rsyslog zip \
     && apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/v3.23/main postgresql18-client \
     && adduser -D -H -u 1000 -s /sbin/nologin app \
