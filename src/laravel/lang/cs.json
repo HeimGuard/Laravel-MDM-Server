@@ -967,6 +967,7 @@
     "Pulls a newer image of a container when the portal asks; the owner then recreates the container.": "Na žádost portálu stáhne novější image kontejneru; kontejner pak znovu vytvoří vlastník.",
     "pull on request": "stažení na žádost",
     "A newer image is published for this tag in the registry. Install pulls it and recreates the container.": "Pro tento tag je v registru novější image. Instalace ho stáhne a kontejner znovu vytvoří.",
+    "Recreate failed": "Obnovení selhalo",
     "Install": "Instalovat",
     "Pulls the newer image (unless it is on the device already) and recreates the container on it.": "Stáhne novější image (pokud už na zařízení není) a znovu vytvoří kontejner na něm.",
     "Unknown": "Neznámé",

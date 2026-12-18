@@ -16,6 +16,13 @@ what makes it a real update.
 one: the recreation failed or was not sent), *Install* sends only the recreation (`Device::containerInstallCall`). *Install all* and
 the alert do the same per container.
 
+**A pull is used up** once the container was recreated on it (a recreation of that container and image that `succeeded` after the
+pull, `Device::pullCommandOf($image, $container)`): a newer image of the same tag then needs a new pull. **A recreation the chain missed**
+(refused while another command of the container was active, a restart of the server between the two) is sent by the next report
+(`Device::recreatePending`, from `ProcessDeviceReport`) unless the last recreation of the container failed since the pull: the
+row shows why (*Recreate failed*), *Install* tries again. The recreated container keeps the network aliases (the name of a compose
+service; agents 1.52.3+).
+
 ## The name of the image (agents 1.52.1+)
 
 `docker ps` shows the **ID** of the image instead of its name once the tag points to another image (right after the pull), so the

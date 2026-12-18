@@ -967,6 +967,7 @@
     "Pulls a newer image of a container when the portal asks; the owner then recreates the container.": "Descarga una imagen más reciente de un contenedor cuando lo pide el portal; luego el propietario recrea el contenedor.",
     "pull on request": "descarga bajo petición",
     "A newer image is published for this tag in the registry. Install pulls it and recreates the container.": "Hay una imagen más reciente publicada para esta etiqueta en el registro. Instalar la descarga y recrea el contenedor.",
+    "Recreate failed": "Falló la recreación",
     "Install": "Instalar",
     "Pulls the newer image (unless it is on the device already) and recreates the container on it.": "Descarga la imagen más reciente (si aún no está en el dispositivo) y recrea el contenedor con ella.",
     "Unknown": "Desconocido",

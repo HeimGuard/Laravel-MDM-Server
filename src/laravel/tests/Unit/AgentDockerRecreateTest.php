@@ -70,6 +70,19 @@ JSON;
         $this->assertSame(['nginx', '-g', 'daemon off;'], array_slice($args, $image + 1));
     }
 
+    public function test_the_network_aliases_of_a_compose_service_are_kept(): void
+    {
+        $inspect = json_decode(self::INSPECT, true);
+        $inspect[0]['NetworkSettings']['Networks']['mynet']['Aliases'] = ['web', 'shop-web', substr($inspect[0]['Id'], 0, 12)];
+        $out = $this->pwsh('[ordered]@{ args = @(Get-DockerCreateArgs -Inspect $inspect -Name "web" -Image "nginx:1.27") } | ConvertTo-Json -Depth 5 -Compress', json_encode($inspect));
+        $args = $out['args'];
+
+        $this->assertSame('web', $args[array_search('--network-alias', $args) + 1]);
+        $this->assertContains('shop-web', $args);
+        // The short ID is docker's own alias.
+        $this->assertNotContains(substr($inspect[0]['Id'], 0, 12), $args);
+    }
+
     public function test_an_entrypoint_is_the_program_and_the_rest_comes_first_in_the_command(): void
     {
         $inspect = json_decode(self::INSPECT, true);

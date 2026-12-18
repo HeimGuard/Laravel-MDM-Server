@@ -463,6 +463,10 @@
                                                 {{-- The image is on the device, the container still runs the old one (the recreation failed or is yet to come): Install only recreates. --}}
                                                 <x-status-label icon="fas fa-redo" title="{{ __('The image is pulled. The container runs the old image until it is recreated.') }}" tone="warning">{{ __('Pulled, recreate pending') }}</x-status-label>
                                             @endif
+                                            @if ($recreate && $recreate->status === 'failed')
+                                                {{-- Why the last recreation did not work (the old container is back under its name). --}}
+                                                <x-status-label icon="fas fa-exclamation-triangle" tone="danger" title="{{ $recreate->displayMessage }}">{{ __('Recreate failed') }}</x-status-label>
+                                            @endif
                                             @if ($selectedDevice->dockerActionsOn)
                                                 <x-button icon="fas fa-download" tone="primary" compact class="text-nowrap" title="{{ __('Pulls the newer image (unless it is on the device already) and recreates the container on it.') }}" aria-label="{{ __('Install') }}"
                                                     wire:click="installContainer({{ \Illuminate\Support\Js::from($container['Name'] ?? '') }}, {{ \Illuminate\Support\Js::from($container['Image'] ?? '') }})" wire:loading.attr="disabled" :disabled="$selectedDevice->offline">{{ __('Install') }}</x-button>

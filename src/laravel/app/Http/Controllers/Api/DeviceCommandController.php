@@ -68,7 +68,7 @@ class DeviceCommandController extends Controller
             // What failed on a device is also in the server log (the command keeps the first 1000 bytes of it, the log more).
             // Installing a container update is a pull and a recreation: the recreation follows the pull that succeeded.
             if ($status === 'succeeded' && $deviceCommand->command === 'pullContainerImage' && is_string($deviceCommand->params['image'] ?? null)) {
-                $device->recreateAfterPull($deviceCommand->params['image']);
+                rescue(fn () => $device->recreateAfterPull($deviceCommand->params['image']));
             }
             if ($status === 'failed') {
                 Log::warning("Command {$deviceCommand->command} ({$deviceCommand->id}) failed on device {$device->id} ({$device->displayName}, agent {$device->agent_version}): ".(is_string($message) && $message !== '' ? mb_strcut($message, 0, 4000) : 'no reason given'));

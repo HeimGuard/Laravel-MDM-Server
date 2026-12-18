@@ -113,7 +113,7 @@ class DeviceDetailService
      */
     public static function containerUpdateRow(Device $device, array $container): array
     {
-        $pull = $device->dockerActionsOn ? $device->pullCommandOf($container['Image'] ?? '') : null;
+        $pull = $device->dockerActionsOn ? $device->pullCommandOf($container['Image'] ?? '', $container['Name'] ?? '') : null;
         $recreate = $pull && ! $pull->active && $pull->status === 'succeeded' ? $device->recreateCommandOf($container['Name'] ?? '') : null;
         $busy = ($pull && $pull->active) || ($recreate && $recreate->active);
         $waits = fn ($command) => $command && $command->active && ($command->status !== 'running' || str_starts_with((string) $command->displayMessage, 'Waiting'));

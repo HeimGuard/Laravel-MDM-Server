@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.52.2'
+$AgentVersion = '1.52.3'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -7213,6 +7213,12 @@ function Get-DockerCreateArgs {
     $networks = (Get-DockerList $Inspect.NetworkSettings.Networks.PSObject.Properties.Name)
     $first = if ($networks.Count -gt 0) { $networks[0] } elseif ($hostConfig.NetworkMode) { [string]$hostConfig.NetworkMode } else { 'default' }
     if ($first -ne 'default') { $flags.AddRange([string[]]@('--network', $first)) }
+    # The aliases of the network (the name of a compose service): other containers reach this one by them. The short ID is added by docker itself.
+    if ($networks.Count -gt 0) {
+        foreach ($alias in (Get-DockerList $Inspect.NetworkSettings.Networks.$first.Aliases)) {
+            if ("$alias" -and -not ([string]$Inspect.Id).StartsWith("$alias")) { $flags.AddRange([string[]]@('--network-alias', [string]$alias)) }
+        }
+    }
 
     foreach ($property in (Get-DockerList $hostConfig.PortBindings.PSObject.Properties)) {
         $containerPort = $property.Name
@@ -7337,7 +7343,12 @@ function Invoke-DockerRecreate {
         throw "docker create failed: $(($created | Select-Object -Last 1))"
     }
     foreach ($network in $extraNetworks) {
-        docker network connect $network $name 2>&1 | Out-Null
+        [System.Collections.Generic.List[string]]$connectArgs = @('network', 'connect')
+        foreach ($alias in (Get-DockerList $inspect.NetworkSettings.Networks.$network.Aliases)) {
+            if ("$alias" -and -not ([string]$inspect.Id).StartsWith("$alias")) { $connectArgs.AddRange([string[]]@('--alias', [string]$alias)) }
+        }
+        $connectArgs.AddRange([string[]]@($network, $name))
+        docker @connectArgs 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Restore-DockerContainer -Name $name -Backup $backup -WasRunning $wasRunning
             throw "could not connect $name to the network $network"
