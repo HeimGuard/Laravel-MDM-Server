@@ -1386,8 +1386,7 @@ class Device extends Model
     {
         $calls = match (true) {
             $section === 'os' => collect($this->updates)->map(fn ($row) => ['installUpdate', $this->updateTarget('os', (array) $row)]),
-            $section === 'docker' => collect($this->pullableContainerUpdates())->reject(fn ($row) => $this->pullCommandOf((string) ($row['Image'] ?? ''))?->status === 'succeeded')
-                ->map(fn ($row) => ['pullContainerImage', ['image' => (string) ($row['Image'] ?? '')]]),
+            $section === 'docker' => collect($this->pullableContainerUpdates())->map(fn ($row) => $this->containerInstallCall((array) $row)),
             default => collect($this->appUpdateGroups()[$group] ?? [])->map(fn ($row) => ['installUpdate', $this->updateTarget('app', (array) $row)])
                 ->when($group === 'powershell', fn ($calls) => $calls->merge(collect($this->moduleUpdates)->map(fn ($row) => ['installUpdate', $this->updateTarget('module', (array) $row)]))),
         };
@@ -1417,13 +1416,51 @@ class Device extends Model
             $refusal = $this->commandRefusal('doUpdates') ?? __('Already on its way.');
         }
         foreach ($this->pullableContainerUpdates() as $container) {
-            $image = (string) ($container['Image'] ?? '');
-            if ($image !== '' && $this->pullCommandOf($image)?->status !== 'succeeded' && ! $this->issueCommand('pullContainerImage', ['image' => $image], $user)) {
-                $refusal ??= $this->commandRefusal('pullContainerImage', ['image' => $image]) ?? __('Already on its way.');
+            [$command, $params] = $this->containerInstallCall((array) $container);
+            if ($params !== ['image' => ''] && ! $this->issueCommand($command, $params, $user)) {
+                $refusal ??= $this->commandRefusal($command, $params) ?? __('Already on its way.');
             }
         }
 
         return $refusal;
+    }
+
+    /**
+     * What installing the update of a container is, in two steps: the pull (pullContainerImage) and the recreation (recreateContainer).
+     * The image of the last pull is on the device already (pulled, recreation pending or failed): only the recreation is left.
+     *
+     * @return array{0: string, 1: array<string, string>}
+     */
+    public function containerInstallCall(array $container): array
+    {
+        $image = (string) ($container['Image'] ?? '');
+        if ($image !== '' && $this->pullCommandOf($image)?->status === 'succeeded') {
+            return ['recreateContainer', ['container' => (string) ($container['Name'] ?? ''), 'image' => $image]];
+        }
+
+        return ['pullContainerImage', ['image' => $image]];
+    }
+
+    /** Installs the update of one container: the pull, or only the recreation when the image is pulled already. Returns the reason it did not start, or null. */
+    public function installContainer(string $container, string $image, ?User $user = null): ?string
+    {
+        [$command, $params] = $this->containerInstallCall(['Name' => $container, 'Image' => $image]);
+
+        return $this->issueCommand($command, $params, $user) ? null : ($this->commandRefusal($command, $params) ?? __('Already on its way.'));
+    }
+
+    /**
+     * The second step after a pull that succeeded: every container of the device that runs the pulled image is recreated on it
+     * (one recreateContainer each, the agent runs them one at a time). Called when the agent reports the pull.
+     */
+    public function recreateAfterPull(string $image): void
+    {
+        foreach (collect($this->docker['containers'] ?? [])->where('Image', $image) as $container) {
+            $name = (string) ($container['Name'] ?? '');
+            if ($name !== '') {
+                $this->issueCommand('recreateContainer', ['container' => $name, 'image' => $image]);
+            }
+        }
     }
 
     /**

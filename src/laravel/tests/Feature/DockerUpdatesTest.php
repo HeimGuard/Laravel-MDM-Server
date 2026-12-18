@@ -85,11 +85,27 @@ class DockerUpdatesTest extends TestCase
         $this->assertNull($device->installSection('docker', null, $user));
         $this->assertSame(1, DeviceCommand::query()->where('command', 'pullContainerImage')->count());
 
-        // Pulled, but the container still runs the old image: the update stays, and no second pull is queued.
+        // Pulled, but the container still runs the old image: the update stays, no second pull is queued, only the recreation.
         DeviceCommand::query()->where('command', 'pullContainerImage')->update(['status' => 'succeeded']);
         $this->assertSame(1, count($device->fresh()->pullableContainerUpdates()));
         $this->assertNull($device->fresh()->installSection('docker', null, $user));
         $this->assertSame(1, DeviceCommand::query()->where('command', 'pullContainerImage')->count());
+        $this->assertSame(['container' => 'web', 'image' => 'nginx:1.25'], DeviceCommand::query()->where('command', 'recreateContainer')->sole()->params);
+    }
+
+    public function test_installing_a_container_pulls_and_the_recreation_follows_the_pull(): void
+    {
+        $device = $this->device('on', [$this->container()]);
+        $user = User::factory()->create();
+
+        $this->assertNull($device->installContainer('web', 'nginx:1.25', $user));
+        $this->assertSame(0, DeviceCommand::query()->where('command', 'recreateContainer')->count());
+
+        // The agent reports the pull as done: the container is recreated on it, once.
+        DeviceCommand::query()->where('command', 'pullContainerImage')->update(['status' => 'succeeded']);
+        $device->fresh()->recreateAfterPull('nginx:1.25');
+        $device->fresh()->recreateAfterPull('nginx:1.25');
+        $this->assertSame(1, DeviceCommand::query()->where('command', 'recreateContainer')->count());
     }
     public function test_a_recreate_needs_a_pulled_image_and_a_container_that_runs_it(): void
     {

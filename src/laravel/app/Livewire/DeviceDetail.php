@@ -114,24 +114,12 @@ class DeviceDetail extends Component
         }
     }
 
-    /** Recreates a container on the image it was pulled to (the second step of a container update). */
-    public function recreateContainer(string $container, string $image): void
+    /** Installs the update of a container: pulls the newer image, then recreates the container on it (only the recreation when the image is pulled already). */
+    public function installContainer(string $container, string $image): void
     {
         $device = Device::find($this->selectedDeviceId);
-        if ($device && ! $device->issueCommand('recreateContainer', ['container' => $container, 'image' => $image], auth()->user())) {
-            $this->addError('update', $device->commandRefusal('recreateContainer', ['container' => $container, 'image' => $image]) ?? __('Already on its way.'));
-        }
-    }
-
-    /** Pulls the newer image of a container of the device (pullContainerImage). The owner recreates the container afterwards. */
-    public function pullImage(string $image): void
-    {
-        $device = Device::find($this->selectedDeviceId);
-        if ($device === null) {
-            return;
-        }
-        if (! $device->issueCommand('pullContainerImage', ['image' => $image], auth()->user())) {
-            $this->addError('update', $device->commandRefusal('pullContainerImage', ['image' => $image]) ?? __('Already on its way.'));
+        if ($device && ($reason = $device->installContainer($container, $image, auth()->user()))) {
+            $this->addError('update', $reason);
         }
     }
 

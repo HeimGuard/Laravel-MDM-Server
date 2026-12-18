@@ -10,6 +10,20 @@ what makes it a real update.
    Watchtower does it. The other containers of a stack are not touched (no `docker compose` command: a stack is not
    recreated as a whole).
 
+**One button, *Install*.** The row of a container has no separate *Recreate*: *Install* sends the pull and, when the agent reports it
+`succeeded`, the server sends the recreation of every container that runs the image (`Device::recreateAfterPull`, called by
+`DeviceCommandController::result`). When the image is pulled already (the last pull `succeeded`, the container still runs the old
+one: the recreation failed or was not sent), *Install* sends only the recreation (`Device::containerInstallCall`). *Install all* and
+the alert do the same per container.
+
+## The name of the image (agents 1.52.1+)
+
+`docker ps` shows the **ID** of the image instead of its name once the tag points to another image (right after the pull), so the
+agent reads the name a container was created from with `docker inspect` (`Get-DockerContainerRefs`: `Config.Image`) for the report,
+the update check and the checks of both commands. Before 1.52.1 the recreation was refused with "$container does not run $image on
+this device" after every pull. A container whose image ID differs from the one its tag has now reports `ImageUpdate` true, so the row
+stays an update until it is recreated.
+
 ## Queue (agents 1.52.0+)
 
 Docker tasks run **one at a time** on the agent, in the order they arrive (`Add-DockerQueue`, `Start-NextDockerTask`): *Install all*

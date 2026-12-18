@@ -513,29 +513,30 @@
                                         @php
                                             $pull = $selectedDevice->dockerActionsOn ? $selectedDevice->pullCommandOf($container['Image'] ?? '') : null;
                                             $recreate = $pull && ! $pull->active && $pull->status === 'succeeded' ? $selectedDevice->recreateCommandOf($container['Name'] ?? '') : null;
-                                            // The blue text only where no button (Pull, Recreate) is shown: the button says the same.
-                                            $actionButton = $selectedDevice->dockerActionsOn && ! ($pull && $pull->active) && ! ($recreate && $recreate->active);
+                                            $busy = ($pull && $pull->active) || ($recreate && $recreate->active);
+                                            // The blue text only where no button is shown: the button says the same.
+                                            $actionButton = $selectedDevice->dockerActionsOn && ! $busy;
                                         @endphp
                                         @unless ($actionButton)
-                                            <x-status-label icon="fas fa-arrow-up" tone="info" title="{{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}">{{ __('Image update available') }}</x-status-label>
+                                            @unless ($busy)
+                                                <x-status-label icon="fas fa-arrow-up" tone="info" title="{{ __('A newer image is published for this tag in the registry. Install pulls it and recreates the container.') }}">{{ __('Image update available') }}</x-status-label>
+                                            @endunless
                                         @endunless
                                         @if ($pull && $pull->active && $pull->status === 'running')
                                             <x-status-label spinner title="{{ $pull->label }} · {{ $pull->displayMessage ?: __('Installing now') }}" tone="primary">{{ __('Installing') }}</x-status-label>
                                         @elseif ($pull && $pull->active)
                                             <x-status-label icon="far fa-clock" title="{{ $pull->label }} · {{ $pull->statusLabel }}">{{ __('Queued') }}</x-status-label>
-                                        @elseif ($pull && $pull->status === 'succeeded')
-                                            {{-- Pulled is not running: the container runs the old image until it is recreated (the update stays). --}}
-                                            <x-status-label icon="fas fa-redo" title="{{ __('The image is pulled. The container runs the old image until it is recreated.') }}" tone="warning">{{ __('Pulled, recreate pending') }}</x-status-label>
-                                            @if ($recreate && $recreate->active)
-                                                <x-status-label spinner title="{{ $recreate->label }} · {{ $recreate->statusLabel }}" tone="primary">{{ __('Recreating') }}</x-status-label>
-                                            @elseif ($selectedDevice->dockerActionsOn)
-                                                {{-- The second step: the container runs the pulled image. The update is done when the next report shows it. --}}
-                                                <x-button icon="fas fa-redo" tone="primary" compact class="text-nowrap" title="{{ __('Recreates the container on the pulled image.') }}" aria-label="{{ __('Recreate') }}"
-                                                    wire:click="recreateContainer({{ \Illuminate\Support\Js::from($container['Name'] ?? '') }}, {{ \Illuminate\Support\Js::from($container['Image'] ?? '') }})" wire:loading.attr="disabled" :disabled="$selectedDevice->offline">{{ __('Recreate') }}</x-button>
+                                        @elseif ($recreate && $recreate->active)
+                                            <x-status-label spinner title="{{ $recreate->label }} · {{ $recreate->statusLabel }}" tone="primary">{{ __('Recreating') }}</x-status-label>
+                                        @else
+                                            @if ($pull && $pull->status === 'succeeded')
+                                                {{-- The image is on the device, the container still runs the old one (the recreation failed or is yet to come): Install only recreates. --}}
+                                                <x-status-label icon="fas fa-redo" title="{{ __('The image is pulled. The container runs the old image until it is recreated.') }}" tone="warning">{{ __('Pulled, recreate pending') }}</x-status-label>
                                             @endif
-                                        @elseif ($selectedDevice->dockerActionsOn)
-                                            <x-button icon="fas fa-download" tone="primary" compact class="text-nowrap" title="{{ __('Pulls the newer image; then recreate the container to run it.') }}" aria-label="{{ __('Pull the newer image') }}"
-                                                wire:click="pullImage({{ \Illuminate\Support\Js::from($container['Image'] ?? '') }})" wire:loading.attr="disabled" :disabled="$selectedDevice->offline">{{ __('Pull the newer image') }}</x-button>
+                                            @if ($selectedDevice->dockerActionsOn)
+                                                <x-button icon="fas fa-download" tone="primary" compact class="text-nowrap" title="{{ __('Pulls the newer image (unless it is on the device already) and recreates the container on it.') }}" aria-label="{{ __('Install') }}"
+                                                    wire:click="installContainer({{ \Illuminate\Support\Js::from($container['Name'] ?? '') }}, {{ \Illuminate\Support\Js::from($container['Image'] ?? '') }})" wire:loading.attr="disabled" :disabled="$selectedDevice->offline">{{ __('Install') }}</x-button>
+                                            @endif
                                         @endif
                                     </span>
                                 </li>
@@ -686,7 +687,7 @@
                                                         @endif
                                                         <div class="small text-body-secondary">{{ $container['Image'] ?? '' }}
                                                             @if (($container['ImageUpdate'] ?? null) === true)
-                                                                <i class="fas fa-arrow-up text-info ms-1" title="{{ __('Image update available') }}: {{ __('A newer image is published for this tag in the registry. Pull it and recreate the container to update.') }}" aria-label="{{ __('Image update available') }}"></i>
+                                                                <i class="fas fa-arrow-up text-info ms-1" title="{{ __('Image update available') }}: {{ __('A newer image is published for this tag in the registry. Install pulls it and recreates the container.') }}" aria-label="{{ __('Image update available') }}"></i>
                                                             @endif
                                                         </div>
                                                     </div>
