@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.52.1'
+$AgentVersion = '1.52.2'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -7096,9 +7096,15 @@ function Sync-DockerPull {
     }
 }
 
+function Test-UpdateBusy {
+    # True while any update source works: the update job (OS, apps, modules), a docker pull or a docker recreation. All of them
+    # share ONE queue ($script:UpdateQueue): what comes while one runs, or while others wait, waits behind it.
+    return [bool]($script:UpdateJob -or $script:DockerPullJob -or $script:DockerRecreateJob)
+}
+
 function Add-DockerQueue {
-    # Docker tasks (pull, recreate) run one at a time, in the order they came. Returns true when the task has to wait
-    # (another one runs or is queued before it), false when it started at once.
+    # A docker task (pull, recreate) goes into the queue of all updates and runs when the ones before it are done. Returns true
+    # when the task has to wait (something runs or is queued before it), false when it started at once.
     param (
         [Parameter(Mandatory = $true)]
         [string]
@@ -7112,27 +7118,28 @@ function Add-DockerQueue {
         $Container = ''
     )
 
-    if ($null -eq $script:DockerQueue) { $script:DockerQueue = [System.Collections.Generic.List[hashtable]]::new() }
-    [bool]$busy = [bool]$script:DockerPullJob -or [bool]$script:DockerRecreateJob -or $script:DockerQueue.Count -gt 0
-    $script:DockerQueue.Add(@{ Kind = $Kind; Id = $CommandId; Image = $Image; Container = $Container })
-    Start-NextDockerTask
+    [bool]$busy = (Test-UpdateBusy) -or $script:UpdateQueue.Count -gt 0
+    $script:UpdateQueue.Enqueue(@{ Id = $CommandId; Params = $null; Kind = $Kind; Image = $Image; Container = $Container })
+    Save-CommandState
+    Start-NextUpdate
     return $busy
 }
 
-function Start-NextDockerTask {
-    # Starts the first waiting docker task when none runs.
-    if ($null -eq $script:DockerQueue -or $script:DockerQueue.Count -eq 0) { return }
-    if ($script:DockerPullJob -or $script:DockerRecreateJob) { return }
+function Start-DockerTask {
+    # Starts a docker task taken from the queue (Start-NextUpdate).
+    param (
+        [Parameter(Mandatory = $true)]
+        [hashtable]
+        $Task
+    )
 
-    [hashtable]$task = $script:DockerQueue[0]
-    $script:DockerQueue.RemoveAt(0)
-    if ($task.Kind -eq 'pull') {
-        Start-DockerPull -CommandId $task.Id -Image $task.Image
-        [void](Send-CommandStatus -Id $task.Id -Status running -Progress 0 -Message "Pulling $($task.Image)")
+    if ($Task.Kind -eq 'pull') {
+        Start-DockerPull -CommandId $Task.Id -Image $Task.Image
+        [void](Send-CommandStatus -Id $Task.Id -Status running -Progress 0 -Message "Pulling $($Task.Image)")
     }
     else {
-        Start-DockerRecreate -CommandId $task.Id -Container $task.Container -Image $task.Image
-        [void](Send-CommandStatus -Id $task.Id -Status running -Progress 0 -Message "Recreating $($task.Container)")
+        Start-DockerRecreate -CommandId $Task.Id -Container $Task.Container -Image $Task.Image
+        [void](Send-CommandStatus -Id $Task.Id -Status running -Progress 0 -Message "Recreating $($Task.Container)")
     }
 }
 
@@ -7976,7 +7983,7 @@ function Save-CommandState {
     # after the agent restarts (it restarts itself when an update replaced its PowerShell).
     $state = @{
         running = if ($script:UpdateJob) { @{ id = $script:UpdateCommandId } } else { $null }
-        queue = @($script:UpdateQueue.ToArray() | ForEach-Object { @{ id = $_.Id; params = $_.Params } })
+        queue = @($script:UpdateQueue.ToArray() | ForEach-Object { @{ id = $_.Id; params = $_.Params; kind = $_.Kind; image = $_.Image; container = $_.Container } })
         deferred_agent_update = $script:DeferredAgentUpdate
     }
     try {
@@ -8013,6 +8020,15 @@ function Restore-CommandState {
     Remove-Item -Path $resultPath -Force -ErrorAction SilentlyContinue
     foreach ($item in @($state.queue)) {
         if (-not $item) { continue }
+        if ($item.kind -eq 'pull' -or $item.kind -eq 'recreate') {
+            # A docker task: checked again as when it came (the device may have changed since).
+            [string]$dockerImage = "$($item.image)"
+            [string]$dockerContainer = "$($item.container)"
+            [bool]$valid = (Get-DockerActionsLevel) -eq 'on' -and $(if ($item.kind -eq 'pull') { Test-DockerImageOnHost -Image $dockerImage } else { Test-DockerContainerOnHost -Container $dockerContainer -Image $dockerImage })
+            if (-not $valid) { [void](Send-CommandStatus -Id $item.id -Status failed -Message 'Not run: the agent restarted and the container or its image is not on this device anymore'); continue }
+            $script:UpdateQueue.Enqueue(@{ Id = $item.id; Params = $null; Kind = "$($item.kind)"; Image = $dockerImage; Container = $dockerContainer })
+            continue
+        }
         $params = $null
         if ($item.params) {
             try { $params = Test-UpdateParams -Params $item.params } catch { [void](Send-CommandStatus -Id $item.id -Status failed -Message "Refused by the agent: $($_.Exception.Message)"); continue }
@@ -8710,13 +8726,19 @@ function Complete-UpdateJob {
 }
 
 function Start-NextUpdate {
-    # Updates run one after another: the next queued one, then a waiting agent update.
-    if ($script:UpdateJob) {
+    # Every update source (OS, apps, modules, docker) shares this queue and runs one after another: the next queued one, then
+    # a waiting agent update.
+    if (Test-UpdateBusy) {
         return
     }
     if ($script:UpdateQueue.Count -gt 0) {
         $next = $script:UpdateQueue.Dequeue()
-        Start-UpdateJob -CommandId $next.Id -Params $next.Params
+        if ($next.Kind -eq 'pull' -or $next.Kind -eq 'recreate') {
+            Start-DockerTask -Task $next
+        }
+        else {
+            Start-UpdateJob -CommandId $next.Id -Params $next.Params
+        }
         return
     }
     if ($script:DeferredAgentUpdate) {
@@ -8787,7 +8809,7 @@ function Invoke-DeviceCommand {
     switch ($Command) {
         'updateAgent' {
             # Replacing the agent ends the update job: the agent update waits for it.
-            if ($script:UpdateJob) {
+            if (Test-UpdateBusy) {
                 $script:DeferredAgentUpdate = $Id
                 Save-CommandState
                 [void](Send-CommandStatus -Id $Id -Status running -Message 'Waiting for the updates to finish')
@@ -8823,7 +8845,7 @@ function Invoke-DeviceCommand {
                     return
                 }
             }
-            if ($script:UpdateJob) {
+            if ((Test-UpdateBusy) -or $script:UpdateQueue.Count -gt 0) {
                 if (-not $Id -and -not $updateParams) {
                     Write-AgentLog 'Updates are already being installed, command ignored'
                     return
@@ -9709,7 +9731,7 @@ function Start-Agent {
             Sync-PortScan
             Sync-DockerPull
             Sync-DockerRecreate
-            Start-NextDockerTask
+            Start-NextUpdate
             Sync-UpdateProgress
             if (Complete-UpdateJob) {
                 # Show what is left right away instead of the pre-update list for 6 hours.

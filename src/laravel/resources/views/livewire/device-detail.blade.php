@@ -522,10 +522,15 @@
                                                 <x-status-label icon="fas fa-arrow-up" tone="info" title="{{ __('A newer image is published for this tag in the registry. Install pulls it and recreates the container.') }}">{{ __('Image update available') }}</x-status-label>
                                             @endunless
                                         @endunless
-                                        @if ($pull && $pull->active && $pull->status === 'running')
-                                            <x-status-label spinner title="{{ $pull->label }} · {{ $pull->displayMessage ?: __('Installing now') }}" tone="primary">{{ __('Installing') }}</x-status-label>
+                                        {{-- The agent has one queue for all updates: a task that waits for the ones before it says so ("Waiting for ...") and is Queued, like the other rows. --}}
+                                        @php
+                                            $pullWaits = $pull && $pull->active && ($pull->status !== 'running' || str_starts_with((string) $pull->displayMessage, 'Waiting'));
+                                            $recreateWaits = $recreate && $recreate->active && ($recreate->status !== 'running' || str_starts_with((string) $recreate->displayMessage, 'Waiting'));
+                                        @endphp
+                                        @if ($pullWaits || ($recreateWaits && ! ($pull && $pull->active)))
+                                            <x-status-label icon="far fa-clock" title="{{ ($pullWaits ? $pull : $recreate)->label }} · {{ ($pullWaits ? $pull : $recreate)->statusLabel }}">{{ __('Queued') }}</x-status-label>
                                         @elseif ($pull && $pull->active)
-                                            <x-status-label icon="far fa-clock" title="{{ $pull->label }} · {{ $pull->statusLabel }}">{{ __('Queued') }}</x-status-label>
+                                            <x-status-label spinner title="{{ $pull->label }} · {{ $pull->displayMessage ?: __('Installing now') }}" tone="primary">{{ __('Installing') }}</x-status-label>
                                         @elseif ($recreate && $recreate->active)
                                             <x-status-label spinner title="{{ $recreate->label }} · {{ $recreate->statusLabel }}" tone="primary">{{ __('Recreating') }}</x-status-label>
                                         @else

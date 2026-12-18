@@ -12,6 +12,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - The list of containers in the Docker tab is sorted by name (stopped containers are no longer first).
 
 ### Fixed
+- Agent 1.52.2: Docker updates run in the same queue as all other updates. A pull or recreation no longer starts beside an APT / Winget installation (several updates at once); it waits and shows *Queued* like the other rows. Not run: `pwsh` is not available where this was written.
 - Agent 1.52.1: *Recreate* of a container was refused ("does not run <image> on this device") right after the pull. `docker ps` shows the ID of the image instead of its name once the tag points to a newer image, so the agent no longer found the container. It now reads the image name from `docker inspect`, and a container that runs an older image than its tag keeps showing as an update (until it is recreated). Not run: `pwsh` is not available where this was written.
 
 ### Added
