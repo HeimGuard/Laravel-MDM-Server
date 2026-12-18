@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.52.3'
+$AgentVersion = '1.52.4'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -4838,7 +4838,7 @@ function Invoke-MdmApi {
         $Body,
         [string]
         $Token,
-        # Compress a body over 1 KB (Content-Encoding: gzip). The signature covers the compressed
+        # Compress a body over 1 KB (X-MDM-Encoding: gzip). The signature covers the compressed
         # bytes, the server checks it before it inflates anything.
         [switch]
         $Gzip,
@@ -4882,7 +4882,9 @@ function Invoke-MdmApi {
         if ($bytes.Length -gt 0) {
             $request.Content = New-Object System.Net.Http.ByteArrayContent(, $bytes)
             $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
-            if ($gzipped) { $request.Content.Headers.ContentEncoding.Add('gzip') }
+            # Not Content-Encoding: a WAF in front of the server may restrict that header (CRS rule 920450), and nothing in between
+            # inflates the body anyway. The server reads either header (agents before 1.52.4 send Content-Encoding).
+            if ($gzipped) { $request.Headers.Add('X-MDM-Encoding', 'gzip') }
         }
 
         try {
@@ -6605,6 +6607,27 @@ function Invoke-LanProbe {
     return $result
 }
 
+function ConvertTo-ProbeAnswer {
+    # The answer of Invoke-LanProbe as it goes to the server (agents 1.52.4+): the page of a router or switch is HTML, which a web
+    # application firewall in front of the server takes for XSS or injection, so the bodies are sent as base64 (encoding = base64).
+    param (
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Answer
+    )
+
+    [hashtable]$coded = $Answer.Clone()
+    if ($coded['body'] -is [string]) { $coded['body'] = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([string]$coded['body'])) }
+    if ($coded.ContainsKey('bodies')) {
+        $coded['bodies'] = @(@($coded['bodies']) | ForEach-Object {
+                [hashtable]$row = $_.Clone()
+                if ($row['body'] -is [string]) { $row['body'] = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([string]$row['body'])) }
+                $row
+            })
+    }
+    $coded['encoding'] = 'base64'
+    return $coded
+}
+
 function Invoke-Pings {
     # Pings the targets (@{ Id; Address }) at once and returns id => @{ Up; Rtt; Via }. A target in
     # the network of a local interface is pinged from that interface (the system ping: -I on Linux,
@@ -6690,7 +6713,7 @@ function Send-PingResults {
     if ($null -eq $script:ProbeAt) { $script:ProbeAt = @{} }
     $probes = @($script:PingTargets | Where-Object { $_.Probe -and $pings[$_.Id].Up -and ((Get-UnixTime) - [long]$script:ProbeAt["$($_.Id)"]) -ge 60 } | Select-Object -First 4 | ForEach-Object {
             $script:ProbeAt["$($_.Id)"] = Get-UnixTime
-            Invoke-LanProbe -Target $_
+            ConvertTo-ProbeAnswer -Answer (Invoke-LanProbe -Target $_)
         })
     $body = @{ results = $results }
     if ($probes.Count -gt 0) { $body['probes'] = $probes }
@@ -8961,7 +8984,7 @@ function Invoke-DeviceCommand {
                 if ($null -eq $script:ProbeAt) { $script:ProbeAt = @{} }
                 $script:ProbeAt["$($target.Id)"] = Get-UnixTime
                 [hashtable]$read = Invoke-LanProbe -Target $target
-                $body['probes'] = @($read)
+                $body['probes'] = @(ConvertTo-ProbeAnswer -Answer $read)
                 if ($read.error -or $null -eq $read.body) {
                     $readFailed = $true
                     $note = "reading it failed: $(if ($read.error) { $read.error } else { 'no answer' })"
