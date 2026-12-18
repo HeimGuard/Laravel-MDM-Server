@@ -163,8 +163,27 @@ class Page extends Component
     {
         $portScanEnabled = PortScanResult::enabled();
 
+        $map = NetworkMap::build();
+        $devices = collect($map['nodes'])->where('kind', 'device');
+
         return view('livewire.networks.page', [
-            'map' => NetworkMap::build(),
+            'map' => $map,
+            'counts' => collect($map['nodes'])->reject(fn ($node) => $node['kind'] === 'site' && $node['state'] === 'down')->countBy('kind'),
+            'kinds' => [
+                'lan' => ['icon' => 'fas fa-ethernet', 'label' => __('LAN'), 'tone' => 'primary'],
+                'mixed' => ['icon' => 'fas fa-ethernet', 'label' => __('LAN + Wi-Fi'), 'tone' => 'primary'],
+                'wifi' => ['icon' => 'fas fa-wifi', 'label' => __('Wi-Fi'), 'tone' => 'purple'],
+                'cellular' => ['icon' => 'fas fa-signal', 'label' => __('Mobile'), 'tone' => 'primary'],
+                'vpn' => ['icon' => 'fas fa-shield-alt', 'label' => __('VPN'), 'tone' => 'info'],
+            ],
+            'isolated' => $devices->where('isolated', true)->values(),
+            'unknownCount' => collect($map['networks'])->sum(fn ($network) => count($network['unknown'])),
+            // The networks with unknown devices, the most first (the tile and the banner).
+            'unknownBy' => collect($map['networks'])->filter(fn ($network) => $network['unknown'])->sortByDesc(fn ($network) => count($network['unknown']))->values(),
+            'sites' => collect($map['nodes'])->where('kind', 'site'),
+            'devices' => $devices,
+            'online' => $devices->where('state', 'up')->count(),
+            'admin' => auth()->user()?->can('is-system-admin'),
             'discovery' => NetworkNeighbour::enabled(),
             'portScanEnabled' => $portScanEnabled,
             'ignored' => NetworkNeighbour::query()->whereNotNull('ignored_at')->latest('last_seen_at')->limit(50)->get(),

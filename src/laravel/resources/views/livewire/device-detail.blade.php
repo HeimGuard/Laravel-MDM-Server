@@ -1,51 +1,5 @@
 {{-- Polls faster while a command is on its way (install buttons, history). data-keep-tab: see tabs-state.js. --}}
 <div data-keep-tab>
-    @php
-        $moduleUpdates = $selectedDevice->moduleUpdates;
-        $containerUpdates = $selectedDevice->containerUpdates();
-        $hasUpdates = count($selectedDevice->updates) > 0 || count($selectedDevice->apps_packages_updates) > 0 || count($moduleUpdates) > 0 || count($containerUpdates) > 0;
-        // Phased and held back updates cannot be installed now, they do not raise a warning.
-        $pendingUpdates = count($selectedDevice->installableUpdates) + count($selectedDevice->apps_packages_updates) + count($moduleUpdates) + count($selectedDevice->pullableContainerUpdates());
-        $power = $selectedDevice->batteryLevel;
-        $pluggedIn = $selectedDevice->pluggedIn;
-        $services = $selectedDevice->services;
-        $failedServices = collect($services)->where('State', '!=', 'running')->count();
-        $docker = $selectedDevice->docker;
-        $stoppedContainers = collect($docker['containers'] ?? [])->where('State', '!=', 'running')->count();
-        $diskHealth = $selectedDevice->showDiskHealth ? $selectedDevice->diskHealth : null;
-        // Latest run of each script on this device.
-        $scriptRuns = $selectedDevice->scriptRuns()->with('script')
-            ->whereIn('id', \App\Models\ScriptRun::query()->selectRaw('max(id)')->where('device_id', $selectedDevice->id)->groupBy('script_id'))
-            ->latest('id')->get();
-        $failedScripts = $scriptRuns->whereIn('status', ['failed', 'error', 'rejected'])->count();
-        // Security inventory (agents 1.17.0+) and the scanner's findings that need attention.
-        // Any device: with an inventory, events (logs of the agent, syslog) or findings (a ping-only device has no inventory).
-        $hasSecurity = $selectedDevice->securityInventory()->exists()
-            || $selectedDevice->sendsSyslog
-            || \App\Models\SecurityEvent::query()->forDevice($selectedDevice->id)->exists();
-        $securityFindings = $selectedDevice->securityFindings()->active()->get();
-        $securitySevere = $securityFindings->whereIn('severity', ['critical', 'high'])->count();
-        // The tab from the URL (?tab=), or the first one this device has.
-        $tabs = array_keys(array_filter([
-            // Alerts, the ping monitor and the metrics of every device.
-            'overview' => true,
-            // Volumes and the health of the disks under them.
-            'drives' => !empty($selectedDevice->drives) || $diskHealth !== null,
-            'updates' => $hasUpdates,
-            'networks' => count($selectedDevice->networks) > 0,
-            'services' => count($services) > 0,
-            'docker' => $docker !== null,
-            'scripts' => $scriptRuns->isNotEmpty(),
-            'security' => $hasSecurity || $securityFindings->isNotEmpty(),
-            // Always, also of a ping-only device: its pings, wakes and port scans (empty until the first).
-            'history' => true,
-            'agent' => ! $selectedDevice->isPingOnly,
-        ]));
-        $updatesRunning = \App\Models\Device::findActive($activeCommands, 'doUpdates');
-        // Disk health was a tab of its own (old links: ?tab=health).
-        $tab = $tab === 'health' ? 'drives' : $tab;
-        $activeTab = in_array($tab, $tabs, true) ? $tab : ($tabs[0] ?? null);
-    @endphp
 
     <div class="card">
         <div class="card-body position-relative">
@@ -303,18 +257,7 @@
                     @endif
                     @if (count($diskHealth['disks']) > 0)
                         <div class="row g-3">
-                            @foreach ($diskHealth['disks'] as $disk)
-                                @php
-                                    $health = $disk['Health'] ?? 'unknown';
-                                    $values = array_filter([
-                                        __('Temperature') => isset($disk['Temperature']) ? $disk['Temperature'] . ' °C' : null,
-                                        __('Power on') => isset($disk['PowerOnHours']) ? __(':hours h (:days days)', ['hours' => number_format($disk['PowerOnHours'], 0, ',', ' '), 'days' => intdiv((int) $disk['PowerOnHours'], 24)]) : null,
-                                        __('Wear') => isset($disk['WearPercent']) ? $disk['WearPercent'] . ' %' : null,
-                                        __('Reallocated sectors') => $disk['Reallocated'] ?? null,
-                                        __('Pending sectors') => $disk['Pending'] ?? null,
-                                        __('Media errors') => $disk['MediaErrors'] ?? null,
-                                    ], fn ($value) => $value !== null);
-                                @endphp
+                            @foreach ($diskCards as ['disk' => $disk, 'health' => $health, 'values' => $values])
                                 <div class="col-12 col-md-6" wire:key="disk-{{ $loop->index }}">
                                     <div class="card h-100">
                                         <div class="card-body">
@@ -358,13 +301,6 @@
             @endif
 
             @if ($hasUpdates)
-                @php
-                    // Lowercase search text per row, for the client-side filter.
-                    $osSearch = array_map(fn ($update) => strtolower($update['Title'] ?? ''), $selectedDevice->updates);
-                    $appSearch = array_map(fn ($update) => strtolower(($update['Id'] ?? '') . ' ' . ($update['Source'] ?? '')), $selectedDevice->apps_packages_updates);
-                    $moduleSearch = array_map(fn ($module) => strtolower(($module['Name'] ?? '') . ' ' . ($module['Edition'] ?? '') . ' ' . ($module['User'] ?? '')), $moduleUpdates);
-                    $containerSearch = array_map(fn ($container) => strtolower(($container['Name'] ?? '') . ' ' . ($container['Image'] ?? '')), $containerUpdates);
-                @endphp
                 <div aria-labelledby="updates-tab" class="tab-pane fade {{ $activeTab === 'updates' ? 'show active' : '' }}" id="updates-tab-pane" role="tabpanel" tabindex="0" x-data="{ search: '' }">
                     @if ($activeTab === 'updates')
                     @if ($selectedDevice->data->os_updates_error ?? null)
@@ -501,7 +437,7 @@
                         @endif
                         </div>
                         <ul class="list-group">
-                            @foreach ($containerUpdates as $containerIndex => $container)
+                            @foreach ($containerRows as $containerIndex => ['container' => $container, 'pull' => $pull, 'recreate' => $recreate, 'busy' => $busy, 'actionButton' => $actionButton, 'pullWaits' => $pullWaits, 'recreateWaits' => $recreateWaits])
                                 {{-- The Pull button only when docker_actions is on in the approved config (agents 1.47.0+). Otherwise the owner pulls the image and recreates the container. --}}
                                 <li class="list-group-item d-flex align-items-center gap-2" wire:key="container-update-{{ $containerIndex }}" x-show="!search || @js($containerSearch[$containerIndex]).includes(search.toLowerCase())">
                                     <span class="flex-grow-1 min-w-0">
@@ -510,23 +446,12 @@
                                     </span>
                                     <span class="d-flex align-items-center gap-2 flex-shrink-0">
                                         {{-- The same states as a row of the updates: Queued, Installing, Done (its pullContainerImage, also from Install all). --}}
-                                        @php
-                                            $pull = $selectedDevice->dockerActionsOn ? $selectedDevice->pullCommandOf($container['Image'] ?? '') : null;
-                                            $recreate = $pull && ! $pull->active && $pull->status === 'succeeded' ? $selectedDevice->recreateCommandOf($container['Name'] ?? '') : null;
-                                            $busy = ($pull && $pull->active) || ($recreate && $recreate->active);
-                                            // The blue text only where no button is shown: the button says the same.
-                                            $actionButton = $selectedDevice->dockerActionsOn && ! $busy;
-                                        @endphp
                                         @unless ($actionButton)
                                             @unless ($busy)
                                                 <x-status-label icon="fas fa-arrow-up" tone="info" title="{{ __('A newer image is published for this tag in the registry. Install pulls it and recreates the container.') }}">{{ __('Image update available') }}</x-status-label>
                                             @endunless
                                         @endunless
                                         {{-- The agent has one queue for all updates: a task that waits for the ones before it says so ("Waiting for ...") and is Queued, like the other rows. --}}
-                                        @php
-                                            $pullWaits = $pull && $pull->active && ($pull->status !== 'running' || str_starts_with((string) $pull->displayMessage, 'Waiting'));
-                                            $recreateWaits = $recreate && $recreate->active && ($recreate->status !== 'running' || str_starts_with((string) $recreate->displayMessage, 'Waiting'));
-                                        @endphp
                                         @if ($pullWaits || ($recreateWaits && ! ($pull && $pull->active)))
                                             <x-status-label icon="far fa-clock" title="{{ ($pullWaits ? $pull : $recreate)->label }} · {{ ($pullWaits ? $pull : $recreate)->statusLabel }}">{{ __('Queued') }}</x-status-label>
                                         @elseif ($pull && $pull->active)
@@ -657,23 +582,7 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    @php
-                                        $logImages = \App\Support\SecurityScanner::policy()['sources']['docker.logs'] ?? [];
-                                    @endphp
-                                    @foreach (collect($docker['containers'])->sortBy(fn ($c) => mb_strtolower($c['Name'] ?? '')) as $container)
-                                        @php
-                                            $state = $container['State'] ?? 'unknown';
-                                            $color = match (true) {
-                                                $state === 'running' && ($container['Health'] ?? null) === 'unhealthy' => 'danger',
-                                                $state === 'running' => 'success',
-                                                in_array($state, ['restarting', 'paused'], true) => 'warning',
-                                                $state === 'dead' => 'danger',
-                                                default => 'secondary',
-                                            };
-                                            $published = \App\Services\DockerPortsService::published($container['Ports'] ?? '');
-                                            $beats = $containerBeats[$container['Name'] ?? ''] ?? [];
-                                            $icons = \App\Services\DockerIconService::urls((string) ($container['Image'] ?? ''));
-                                        @endphp
+                                    @foreach ($dockerRows as ['container' => $container, 'state' => $state, 'color' => $color, 'published' => $published, 'beats' => $beats, 'icons' => $icons])
                                         <tr wire:key="container-{{ $loop->index }}" x-show="!search || @js(strtolower(($container['Name'] ?? '') . ' ' . ($container['Image'] ?? '') . ' ' . implode(' ', $published) . ' ' . $state)).includes(search.toLowerCase())">
                                             <td class="text-break">
                                                 <div class="d-flex align-items-center gap-2">
@@ -766,25 +675,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                @foreach ($history as ['activity' => $activity, 'command' => $command])
-                                    @php
-                                        $action = $activity->data['action'] ?? null;
-                                        $icon = $command?->icon ?? match ($action) {
-                                            'cancel' => 'fas fa-ban',
-                                            'rename' => 'fas fa-pen',
-                                            'tags' => 'fas fa-tags',
-                                            'delete' => 'fas fa-trash',
-                                            'create' => 'fas fa-plus',
-                                            'reset-key' => 'fas fa-key',
-                                            'settings' => 'fas fa-sliders-h',
-                                            'alerts' => 'far fa-bell',
-                                            'dismiss' => 'fas fa-eye-slash',
-                                            'acknowledge', 'reopen' => 'fas fa-shield-alt',
-                                            'command' => 'fas fa-terminal',
-                                            default => 'fas fa-history',
-                                        };
-                                        $relayId = $activity->data['relay'] ?? ($command && $command->device_id !== $selectedDevice->id ? $command->device_id : null);
-                                    @endphp
+                                @foreach ($historyRows as ['activity' => $activity, 'command' => $command, 'icon' => $icon, 'relayId' => $relayId])
                                     <tr wire:key="history-{{ $activity->id }}">
                                         <td class="text-break" style="min-width: 9rem;">
                                             <i class="{{ $icon }} fa-fw text-body-secondary me-1"></i>{{ $command?->label ?? $activity->lang_text }}
@@ -818,11 +709,7 @@
             @unless ($selectedDevice->isPingOnly)
             <div aria-labelledby="agent-tab" class="tab-pane fade {{ $activeTab === 'agent' ? 'show active' : '' }}" id="agent-tab-pane" role="tabpanel" tabindex="0">
                 @if ($activeTab === 'agent')
-                @php
-                    $lastReport = $selectedDevice->last_http_at ?? $selectedDevice->updated_at;
-                    // Three cards: what runs, how it talks to the server, how the talk is protected.
-                    $row = 'd-flex justify-content-between align-items-center gap-3 py-2 border-top';
-                @endphp
+                @php $row = 'd-flex justify-content-between align-items-center gap-3 py-2 border-top'; @endphp
                 <div class="row g-3">
                     <div class="col-12 col-md-6">
                         <div class="card card-body h-100">

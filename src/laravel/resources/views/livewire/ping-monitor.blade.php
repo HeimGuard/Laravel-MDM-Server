@@ -3,17 +3,6 @@
     $format = fn ($value, $unit) => $value === null ? '–' : rtrim(rtrim(number_format($value, $unit === '%' ? 2 : 1, '.', ''), '0'), '.').' '.$unit;
     $uptimeColor = fn ($value) => $value === null ? '' : ($value >= 99 ? 'text-success' : ($value >= 95 ? 'text-warning-emphasis' : 'text-danger'));
 @endphp
-@php
-    // The top of the response time chart: a round value above the highest point.
-    $peak = max(1, (float) $max * 1.15);
-    $step = 10 ** floor(log10($peak));
-    $top = collect([1, 2, 5, 10])->map(fn ($m) => $m * $step)->first(fn ($v) => $v >= $peak);
-    $noRelay = '<span title="'.e(__('It needs an online agent 1.10.0+ in its network that does not run on a battery, or one chosen in its ping settings (another subnet).')).'">'.e(__('No agents available to send ping')).'</span>';
-    $checkedBy = $relay ? e(__('Every 30 s by :relay', ['relay' => $relay->displayName])) : $noRelay;
-    // The MAC and its vendor are in the Ping card below.
-    $subtitle = $checkedBy;
-    $vendor = $device->ping_mac ? \App\Support\MacVendor::lookup($device->ping_mac) : null;
-@endphp
 {{-- Uptime Kuma style monitor of a ping-only device, laid out like the performance of an agent. --}}
 <div class="mt-4">
     {{-- A host with the CPU and memory of an integration has their charts instead (device-detail); the ping is the card below and the bar of the last checks. --}}
@@ -22,7 +11,7 @@
         'icon' => 'fas fa-network-wired',
         'tone' => 'success',
         'title' => e(__('Ping')).' · <span class="font-monospace">'.e($device->ping_address).'</span>',
-        'subtitle' => $subtitle,
+        'subtitle' => $checkedBy,
         'ranges' => array_keys(\App\Livewire\PingMonitor::RANGES),
         'range' => $range,
     ])

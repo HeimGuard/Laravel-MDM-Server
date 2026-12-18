@@ -29,7 +29,12 @@ class ApiController extends Controller
     {
         return view('system.api.index', [
             'layout' => config('boilerplate.layouts.system'),
-            'routes' => $this->apiRoutes(),
+            'routes' => array_map(fn ($route) => $route + ['Color' => match ($route['Method']) {
+                'POST' => 'success',
+                'PUT' => 'warning',
+                'DELETE' => 'danger',
+                default => 'info',
+            }], $this->apiRoutes()),
         ]);
     }
 

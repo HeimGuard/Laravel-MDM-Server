@@ -1,22 +1,4 @@
 {{-- The networks of the fleet: the map (App\Support\NetworkMap, drawn by resources/js/network-map.js) and the list. --}}
-@php
-    $counts = collect($map['nodes'])->reject(fn ($node) => $node['kind'] === 'site' && $node['state'] === 'down')->countBy('kind');
-    $kinds = [
-        'lan' => ['icon' => 'fas fa-ethernet', 'label' => __('LAN'), 'tone' => 'primary'],
-        'mixed' => ['icon' => 'fas fa-ethernet', 'label' => __('LAN + Wi-Fi'), 'tone' => 'primary'],
-        'wifi' => ['icon' => 'fas fa-wifi', 'label' => __('Wi-Fi'), 'tone' => 'purple'],
-        'cellular' => ['icon' => 'fas fa-signal', 'label' => __('Mobile'), 'tone' => 'primary'],
-        'vpn' => ['icon' => 'fas fa-shield-alt', 'label' => __('VPN'), 'tone' => 'info'],
-    ];
-    $isolated = collect($map['nodes'])->where('kind', 'device')->where('isolated', true)->values();
-    $unknownCount = collect($map['networks'])->sum(fn ($network) => count($network['unknown']));
-    // The networks with unknown devices, the most first (the tile and the banner).
-    $unknownBy = collect($map['networks'])->filter(fn ($network) => $network['unknown'])->sortByDesc(fn ($network) => count($network['unknown']))->values();
-    $sites = collect($map['nodes'])->where('kind', 'site');
-    $devices = collect($map['nodes'])->where('kind', 'device');
-    $online = $devices->where('state', 'up')->count();
-    $admin = auth()->user()?->can('is-system-admin');
-@endphp
 <div>
     <div class="container-fluid px-3 px-lg-4">
         <x-boilerplate::breadcrumb class="hide-mobile mb-2" :items="['' => __('Networks')]" />

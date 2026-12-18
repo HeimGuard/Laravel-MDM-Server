@@ -1,18 +1,3 @@
-@php
-    $hasData = ! empty($selectedDevice->data);
-    // All commands are in the menu (the alerts above offer Install all and Restart when needed).
-    $menuCommands = [
-        'doUpdates' => ['icon' => 'fas fa-sync', 'label' => $pendingUpdates > 0 ? trans_choice('Install :count update|Install :count updates', $pendingUpdates, ['count' => $pendingUpdates]) : __('Install updates'), 'confirm' => null],
-        'restart' => ['icon' => 'fas fa-redo', 'label' => __('Restart'), 'confirm' => __('Restart :device now? Unsaved work of its users is lost.', ['device' => $selectedDevice->displayName])],
-        'turnOff' => ['icon' => 'fas fa-power-off', 'label' => __('Turn off'), 'confirm' => __('Turn off :device? It can only be started again on site (or with Wake-on-LAN).', ['device' => $selectedDevice->displayName])],
-    ];
-    // Wake beside the menu of every device a magic packet can wake (not virtual machines), disabled
-    // with the reason while it cannot (online, no relay in its network, …).
-    $canWake = $selectedDevice->isPingOnly || ($hasData && $selectedDevice->virtualization === null);
-    // Sync collects updates, packages and disk health again now instead of on the next schedule.
-    $syncRunning = $hasData && ! $selectedDevice->offline && ! $selectedDevice->isPingOnly ? \App\Models\Device::findActive($active, 'sync') : null;
-    $syncRefusal = $hasData && ! $selectedDevice->offline && ! $selectedDevice->isPingOnly && ! $syncRunning ? $selectedDevice->commandRefusal('sync') : null;
-@endphp
 {{-- Reloads when the device reports (live updates over Reverb), e.g. the progress of a command.
      Wake, Sync and the menu sit in the top right corner of the device card (position-relative). --}}
 <div>
@@ -243,21 +228,8 @@
         {{-- The device's commands on their way, and the wakes / pings other agents do for it (like a restart, with a progress bar). --}}
         <div class="vstack gap-2 mt-3">
             @foreach ($onItsWay as $command)
-                @php
-                    $relay = $command->device_id !== $selectedDevice->id ? $command->device?->displayName : null;
-                    $note = match (true) {
-                        $relay === null => null,
-                        in_array($command->status, ['queued', 'sent'], true) => $command->command === 'wake'
-                            ? __('waiting for :relay to send the magic packet', ['relay' => $relay])
-                            : __('waiting for :relay', ['relay' => $relay]),
-                        // Sent (agents before 1.13.2 are done then): the device is waited for; the
-                        // interface and addresses are in the history.
-                        $command->command === 'wake' => __('Magic packet sent by :relay, waiting for the device to come online', ['relay' => $relay]),
-                        default => __('through :relay', ['relay' => $relay]),
-                    };
-                @endphp
                 <div class="d-flex align-items-center gap-2" wire:key="active-command-{{ $command->id }}">
-                    <div class="flex-grow-1 min-w-0">@include('partials.device.command-progress', ['command' => $command, 'note' => $note])</div>
+                    <div class="flex-grow-1 min-w-0">@include('partials.device.command-progress', ['command' => $command, 'note' => $relayNotes[$command->id] ?? null])</div>
                     @if (! $command->active)
                         {{-- A wake of an agent before 1.13.2: done on its side, the device is waited for. --}}
                     @elseif ($command->status === 'queued')

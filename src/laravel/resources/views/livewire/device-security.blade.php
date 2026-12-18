@@ -1,36 +1,7 @@
 @use('App\Models\Device')
 {{-- Findings of the scanner, then the inventory they come from (one list at a time). --}}
 <div x-data="{ search: '' }">
-    @php
-        $posture = array_filter($inventory?->data['posture'] ?? [], fn ($value) => $value !== null);
-        $lists = [
-            'posture' => [__('Settings'), count($posture)],
-            'listening' => [__('Open ports'), count($inventory?->data['listening'] ?? [])],
-            'os' => [__('Operating system'), count($inventory?->data['os'] ?? [])],
-            'admins' => [__('Administrators'), count($inventory?->data['admins'] ?? [])],
-            'startup' => [__('Startup'), count($inventory?->data['startup'] ?? [])],
-            'software' => [__('Software'), count($inventory?->data['software'] ?? [])],
-            'processes' => [__('Processes'), count($inventory?->data['processes'] ?? [])],
-        ];
-        $columns = [
-            'listening' => ['Protocol', 'Address', 'Port', 'Process'],
-            'os' => ['Name', 'Version', 'Kernel'],
-            'admins' => ['Name', 'Source', 'Enabled'],
-            'startup' => ['Name', 'Location', 'Command'],
-            'software' => ['Name', 'Version', 'Publisher', 'Source'],
-            'processes' => ['Name', 'User', 'Path', 'CommandLine'],
-        ];
-        // Ports a scan from another host reached (the Open ports card of the overview): those the agent lists get a mark,
-        // those it does not list are added (a host without an agent has only these).
-        $outside = collect($scan?->ports ?? [])->keyBy(fn ($port) => (int) $port['port']);
-        $listening = $inventory?->data['listening'] ?? [];
-        $known = collect($listening)->map(fn ($item) => (int) ($item['Port'] ?? 0))->all();
-        $onlyOutside = $outside->reject(fn ($port, $number) => in_array($number, $known, true))
-            ->map(fn ($port) => ['Protocol' => 'tcp', 'Address' => '', 'Port' => $port['port'], 'Process' => $port['service'] ?? '', 'outsideOnly' => true])->values()->all();
-        $listening = array_merge($listening, $onlyOutside);
-        $lists['listening'][1] = count($listening);
-        $yesNo = fn ($value) => is_bool($value) ? ($value ? __('Yes') : __('No')) : $value;
-    @endphp
+    @php $yesNo = fn ($value) => is_bool($value) ? ($value ? __('Yes') : __('No')) : $value; @endphp
 
     @if ($remediateError ?? null)
     <x-notice type="danger">{{ $remediateError }}</x-notice>

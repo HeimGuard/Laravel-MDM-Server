@@ -7,6 +7,7 @@ use App\Support\PingUsage;
 use Carbon\CarbonInterface;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
+use App\Support\MacVendor;
 use Livewire\Component;
 
 /**
@@ -77,15 +78,26 @@ class PingMonitor extends Component
         $format = $hours <= 24 ? 'H:i' : 'j. n. H:i';
         $labels = array_map(fn ($i) => $since->copy()->addSeconds((int) (($i + 1) * $bucketSeconds))->format($format), range(0, self::BUCKETS - 1));
 
+        $max = max(1, (float) max(array_filter($points, fn ($point) => $point !== null) ?: [1]));
+        // The top of the response time chart: a round value above the highest point.
+        $peak = max(1, $max * 1.15);
+        $step = 10 ** floor(log10($peak));
+        $relay = $device->pingRelay();
+        $noRelay = '<span title="'.e(__('It needs an online agent 1.10.0+ in its network that does not run on a battery, or one chosen in its ping settings (another subnet).')).'">'.e(__('No agents available to send ping')).'</span>';
+
         return view('livewire.ping-monitor', [
+            'top' => collect([1, 2, 5, 10])->map(fn ($m) => $m * $step)->first(fn ($v) => $v >= $peak),
+            'checkedBy' => $relay ? e(__('Every 30 s by :relay', ['relay' => $relay->displayName])) : $noRelay,
+            // The MAC and its vendor are in the Ping card below.
+            'vendor' => $device->ping_mac ? MacVendor::lookup($device->ping_mac) : null,
             'labels' => $labels,
             'device' => $device,
             'hostMetrics' => $device->hasHostMetrics,
-            'relay' => $device->pingRelay(),
+            'relay' => $relay,
             'portScan' => $device->portScanState(),
             'points' => $points,
             'downs' => array_map(fn ($bucket) => $bucket['down'], $buckets),
-            'max' => max(1, (float) max(array_filter($points, fn ($point) => $point !== null) ?: [1])),
+            'max' => $max,
             'from' => $since,
             'stats' => [
                 'current' => $device->offline ? null : $device->ping_rtt,
