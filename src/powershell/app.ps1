@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.52.3'
+$AgentVersion = '1.53.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -4826,6 +4826,42 @@ function Send-AgentErrors {
     }
 }
 
+function Protect-RequestBytes {
+    # The body of a request, sealed for the server (agents 1.53.0+): a random AES-256-GCM key encrypts it (nonce 12 B | cipher | tag 16 B), and
+    # the key is encrypted with the pinned server key (RSA-OAEP, SHA-1) and goes in the X-MDM-Key header. The signature covers the sealed
+    # bytes. Nothing between the agent and the server (a proxy, a web application firewall) reads the body, the server key opens it.
+    # Without AES-GCM in this PowerShell the body stays as it is (TLS only). Returns @{ Bytes; Key } (Key is empty when not sealed).
+    param (
+        [byte[]]$Bytes
+    )
+
+    [hashtable]$sealed = @{ Bytes = $Bytes; Key = '' }
+    if ($null -eq $script:ServerRsa -or $Bytes.Length -eq 0 -or -not ('System.Security.Cryptography.AesGcm' -as [type])) {
+        return $sealed
+    }
+    try {
+        [byte[]]$aesKey = New-Object byte[] 32
+        [byte[]]$nonce = New-Object byte[] 12
+        $random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $random.GetBytes($aesKey); $random.GetBytes($nonce) } finally { $random.Dispose() }
+        [byte[]]$cipher = New-Object byte[] $Bytes.Length
+        [byte[]]$tag = New-Object byte[] 16
+        $aes = [System.Security.Cryptography.AesGcm]::new($aesKey)
+        try { $aes.Encrypt($nonce, $Bytes, $cipher, $tag) } finally { $aes.Dispose() }
+        [byte[]]$out = New-Object byte[] (12 + $cipher.Length + 16)
+        [Array]::Copy($nonce, 0, $out, 0, 12)
+        [Array]::Copy($cipher, 0, $out, 12, $cipher.Length)
+        [Array]::Copy($tag, 0, $out, 12 + $cipher.Length, 16)
+        $sealed.Key = [Convert]::ToBase64String($script:ServerRsa.Encrypt($aesKey, [System.Security.Cryptography.RSAEncryptionPadding]::OaepSHA1))
+        $sealed.Bytes = $out
+    }
+    catch {
+        # Sent as it is rather than not at all.
+        $sealed = @{ Bytes = $Bytes; Key = '' }
+    }
+    return $sealed
+}
+
 function Invoke-MdmApi {
     # Signed request with the device key; the response must be signed with the pinned server key
     # for this very request (its nonce), otherwise it is rejected before anything reads it.
@@ -4838,7 +4874,7 @@ function Invoke-MdmApi {
         $Body,
         [string]
         $Token,
-        # Compress a body over 1 KB (Content-Encoding: gzip). The signature covers the compressed
+        # Compress a body over 1 KB (X-MDM-Encoding: gzip). The signature covers the compressed
         # bytes, the server checks it before it inflates anything.
         [switch]
         $Gzip,
@@ -4868,6 +4904,10 @@ function Invoke-MdmApi {
             $gzipped = $true
         }
     }
+    [string]$sealedKey = ''
+    $sealed = Protect-RequestBytes -Bytes $bytes
+    $bytes = $sealed.Bytes
+    $sealedKey = "$($sealed.Key)"
     $bodyHash = Get-Sha256Hex -Bytes $bytes
 
     for ($attempt = 1; ; $attempt++) {
@@ -4881,8 +4921,17 @@ function Invoke-MdmApi {
         $request.Headers.Add('X-MDM-Signature', (New-DeviceSignature -Context 'MDM1-REQ' -Message "$method`n/api/$Path`n$timestamp`n$nonce`n$bodyHash"))
         if ($bytes.Length -gt 0) {
             $request.Content = New-Object System.Net.Http.ByteArrayContent(, $bytes)
-            $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
-            if ($gzipped) { $request.Content.Headers.ContentEncoding.Add('gzip') }
+            if ($sealedKey -ne '') { $request.Headers.Add('X-MDM-Key', $sealedKey) }
+            # Sealed or gzipped bytes are not JSON: labelled so, a WAF does not try to parse them (CRS 200002 REQBODY_ERROR).
+            if ($sealedKey -ne '' -or $gzipped) {
+                $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/octet-stream')
+            }
+            else {
+                $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
+            }
+            # Not Content-Encoding: a WAF in front of the server may restrict that header (CRS rule 920450), and nothing in between
+            # inflates the body anyway. The server reads either header (agents before 1.53.0 send Content-Encoding).
+            if ($gzipped) { $request.Headers.Add('X-MDM-Encoding', 'gzip') }
         }
 
         try {

@@ -44,6 +44,16 @@ trait SignsDeviceRequests
     {
         // options.raw: a body that is not JSON of $data (compressed by the agent).
         $body = $options['raw'] ?? json_encode($data);
+        $sealedKey = null;
+        if ($options['seal'] ?? false) {
+            // As an agent 1.53.0+ sends it: AES-256-GCM (nonce | cipher | tag) under a random key that the server key (RSA-OAEP) opens.
+            $aes = random_bytes(32);
+            $nonce12 = random_bytes(12);
+            $cipher = openssl_encrypt($body, 'aes-256-gcm', $aes, OPENSSL_RAW_DATA, $nonce12, $tag);
+            openssl_public_encrypt($aes, $wrapped, Signing::publicKeyPem(Signing::publicKey()), OPENSSL_PKCS1_OAEP_PADDING);
+            $body = $nonce12.$cipher.$tag;
+            $sealedKey = base64_encode($wrapped);
+        }
         $timestamp = (string) ($options['timestamp'] ?? time());
         $nonce = $this->lastNonce = $options['nonce'] ?? bin2hex(random_bytes(16));
         $message = implode("\n", ['MDM1-REQ', strtoupper($method), parse_url($uri, PHP_URL_PATH), $timestamp, $nonce, hash('sha256', $body)]);
@@ -58,6 +68,10 @@ trait SignsDeviceRequests
         ];
         if ($token !== null) {
             $server['HTTP_AUTHORIZATION'] = 'Bearer '.$token;
+        }
+        if ($sealedKey !== null) {
+            $server['CONTENT_TYPE'] = 'application/octet-stream';
+            $server['HTTP_X_MDM_KEY'] = $sealedKey;
         }
         $server += $options['server'] ?? [];
 

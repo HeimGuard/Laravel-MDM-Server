@@ -64,7 +64,7 @@ trait SimulatesSecurityAgent
      *
      * @return TestResponse the last response
      */
-    protected function agentSend(string $token, array $inventory, array $logs = [], ?string $collectionId = null, array $cursors = [], bool $gzip = false)
+    protected function agentSend(string $token, array $inventory, array $logs = [], ?string $collectionId = null, array $cursors = [], bool $gzip = false, bool $seal = false)
     {
         $whole = [];
         for ($attempt = 0; $attempt < 2; $attempt++) {
@@ -72,7 +72,8 @@ trait SimulatesSecurityAgent
             $body = ['collection_id' => $collectionId ?? (string) Str::uuid(), 'sources' => $sources, 'logs' => $logs] + ($cursors === [] ? [] : ['cursors' => $cursors]);
             $this->lastCollection = $body;
             // Compressed before it is signed: the signature covers the bytes that are sent.
-            $options = $gzip ? ['raw' => gzencode(json_encode($body), 6), 'server' => ['HTTP_CONTENT_ENCODING' => 'gzip']] : [];
+            $options = $gzip ? ['raw' => gzencode(json_encode($body), 6), 'server' => ['HTTP_X_MDM_ENCODING' => 'gzip']] : [];
+            $options['seal'] = $seal;
             $response = $this->signedJson('POST', '/api/device/security', $body, $token, $options);
             if ($response->status() === 409) {
                 $whole = $response->json('resync');

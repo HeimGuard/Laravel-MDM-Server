@@ -29,7 +29,8 @@ class DeviceSecurityController extends Controller
         abort_unless($device->signsRequests, 403);
         $raw = $request->getContent();
         abort_if(strlen($raw) > SecurityInbox::MAX_BYTES, 413);
-        $gzip = strtolower((string) $request->header('Content-Encoding')) === 'gzip';
+        // X-MDM-Encoding from agents 1.52.4+ (a WAF may restrict Content-Encoding), Content-Encoding from older ones.
+        $gzip = strtolower((string) $request->header('X-MDM-Encoding')) === 'gzip' || strtolower((string) $request->header('Content-Encoding')) === 'gzip';
         // What is wrong goes back as the error, so the agent's log (an alert of the device) says it.
         $json = SecurityInbox::decode($raw, $gzip);
         if ($json === null) {
