@@ -7,8 +7,8 @@
     $action = $alert['action'];
     $active = $alert['active'];
     $tone = $alert['severity'];
-    $call = ($deviceArgument ?? false) ? "runAlert({$device->id}, '{$alert['key']}')" : "runAlert('{$alert['key']}')";
-    $dismiss = ($deviceArgument ?? false) ? "dismiss({$device->id}, '{$alert['key']}')" : "dismiss('{$alert['key']}')";
+    // The Livewire calls of the buttons (with the device id on the dashboard, where one component lists many devices).
+    ['call' => $call, 'dismiss' => $dismiss] = \App\Support\SmartAlerts::calls($device->id, $alert['key'], $deviceArgument ?? false);
     // $asAlert: a standalone Bootstrap alert (device detail), otherwise a list row (widget).
     $asAlert = $asAlert ?? false;
 @endphp

@@ -1,14 +1,5 @@
 {{-- The ports of a switch (without SNMP, or with it: found out by the agent of its network), App\Services\SwitchService. --}}
-@php
-    $ports = \App\Services\SwitchService::enabled($device) ? \App\Services\SwitchService::ports($device) : null;
-    // The devices plugged into the ports by hand (the network map), by the port.
-    $snmp = (string) $device->switch_type === \App\Services\SwitchService::SNMP;
-    // What an SNMP device says about itself (name, description) and the version that answered.
-    $info = $snmp ? \App\Services\SwitchService::info($device) : null;
-    // Set by hand (nothing reads it): the ports and what is plugged into them, no link and no packets.
-    $manual = ! \App\Services\SwitchService::reads($device);
-    $plugged = $ports === null ? collect() : \App\Models\Device::query()->whereSettingIn('lan.switch_device_id', [$device->id])->get()->groupBy(fn ($other) => $other->switch_port);
-@endphp
+@php ['ports' => $ports, 'snmp' => $snmp, 'info' => $info, 'manual' => $manual, 'plugged' => $plugged] = \App\Services\SwitchService::view($device); @endphp
 @if (\App\Services\SwitchService::enabled($device))
     <div class="card mt-3" x-on:devices-changed.window="$wire.$refresh()">
         <div class="card-body">

@@ -23,6 +23,10 @@ to test and what has broken tests before. Read it instead of searching the code 
   otherwise it does not exist in the job.
 - `pwsh` is not available in the cloud session: say that the agent code was not run.
 
+## Updates
+
+- **All updates (OS, apps, modules, Docker, the agent) share one queue and behave the same**: one runs at a time, the others show Queued. A new source goes into that queue, never beside it: [`docs/actions/updates.md`](docs/actions/updates.md).
+
 ## Changelog
 
 - Every user-visible change adds a line to `src/laravel/CHANGELOG.md` under Unreleased (see `docs/releasing.md`).

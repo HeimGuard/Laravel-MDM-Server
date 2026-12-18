@@ -14,31 +14,7 @@
     'marks' => [],
 ])
 
-@php
-    // Values from 0 to $max; null means no data for that point.
-    $max = max((float) $max, 0.001);
-    $count = max(count($values), 2);
-    $x = fn ($i) => round($i / ($count - 1) * 300, 2);
-    $y = fn ($v) => round(100 - max(0, min(100, $v / $max * 100)), 2);
-    $gridLabel = function ($grid) use ($max, $unit) {
-        $value = number_format($max * $grid / 100, $max >= 20 ? 0 : 1, '.', '');
-        $value = str_contains($value, '.') ? rtrim(rtrim($value, '0'), '.') : $value;
-
-        return $value.($unit === '%' ? '%' : ' '.$unit);
-    };
-
-    $segments = [];
-    $run = [];
-    foreach ($values as $i => $value) {
-        if ($value === null) {
-            if ($run) { $segments[] = $run; }
-            $run = [];
-            continue;
-        }
-        $run[] = [$x($i), $y($value)];
-    }
-    if ($run) { $segments[] = $run; }
-@endphp
+@php ['count' => $count, 'segments' => $segments, 'x' => $x, 'max' => $max, 'gridLabel' => $gridLabel] = \App\Services\ComponentService::metricChart($values, (float) $max, $unit); @endphp
 
 <div {{ $attributes->class('card h-100') }}>
     <div class="card-body">

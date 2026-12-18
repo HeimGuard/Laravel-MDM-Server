@@ -1,14 +1,4 @@
 {{-- One network (App\Livewire\Networks\Show): its devices and the unknown devices its agents see. --}}
-@php
-    $kinds = ['lan' => __('LAN'), 'mixed' => __('LAN + Wi-Fi'), 'wifi' => __('Wi-Fi'), 'cellular' => __('Mobile'), 'vpn' => __('VPN')];
-    $states = [
-        'up' => ['label' => __('Online'), 'color' => 'success', 'icon' => 'far fa-check-circle'],
-        'offline' => ['label' => __('Unreachable'), 'color' => 'secondary', 'icon' => 'fas fa-minus-circle'],
-        'warning' => ['label' => __('Warning'), 'color' => 'warning', 'icon' => 'fas fa-exclamation-triangle', 'title' => __('no answer')],
-    ];
-    $scan = $net['scan'];
-    $command = $scan && $scan['command'] ? \App\Models\DeviceCommand::find($scan['command']['id']) : null;
-@endphp
 <div>
     <div class="container">
         <x-boilerplate::breadcrumb class="hide-mobile mb-2" :items="[route('networks') => __('Networks'), '' => $net['cidr']]" />

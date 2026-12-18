@@ -11,23 +11,7 @@
         </div>
         <div>
             @foreach ($routes as $id => $route)
-                @php
-                    $color = 'info';
-                    switch ($route['Method']) {
-                        case 'GET':
-                            $color = 'info';
-                            break;
-                        case 'POST':
-                            $color = 'success';
-                            break;
-                        case 'PUT':
-                            $color = 'warning';
-                            break;
-                        case 'DELETE':
-                            $color = 'danger';
-                            break;
-                    }
-                @endphp
+                @php $color = $route['Color']; @endphp
 
                 <div class="mb-3">
                     <div class="btn-toggle btn py-3 bg-{{ $color }} w-100 text-start position-relative" style="--bs-bg-opacity: .2;">

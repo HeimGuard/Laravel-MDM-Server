@@ -16,6 +16,13 @@ what makes it a real update.
 one: the recreation failed or was not sent), *Install* sends only the recreation (`Device::containerInstallCall`). *Install all* and
 the alert do the same per container.
 
+**A pull is used up** once the container was recreated on it (a recreation of that container and image that `succeeded` after the
+pull, `Device::pullCommandOf($image, $container)`): a newer image of the same tag then needs a new pull. **A recreation the chain missed**
+(refused while another command of the container was active, a restart of the server between the two) is sent by the next report
+(`Device::recreatePending`, from `ProcessDeviceReport`) unless the last recreation of the container failed since the pull: the
+row shows why (*Recreate failed*), *Install* tries again. The recreated container keeps the network aliases (the name of a compose
+service; agents 1.52.3+).
+
 ## The name of the image (agents 1.52.1+)
 
 `docker ps` shows the **ID** of the image instead of its name once the tag points to another image (right after the pull), so the
@@ -24,12 +31,14 @@ the update check and the checks of both commands. Before 1.52.1 the recreation w
 this device" after every pull. A container whose image ID differs from the one its tag has now reports `ImageUpdate` true, so the row
 stays an update until it is recreated.
 
-## Queue (agents 1.52.0+)
+## Queue (agents 1.52.2+)
 
-Docker tasks run **one at a time** on the agent, in the order they arrive (`Add-DockerQueue`, `Start-NextDockerTask`): *Install all*
-sends one pull per image, the later ones show *Waiting for the Docker task before: ...* and start when the one before ends.
-Before 1.52.0 a second task failed with "Already pulling ...". A recreate whose image is no longer on the device (pruned since the
-pull) pulls it again before the container is touched.
+Docker tasks are in the **one queue of all updates** ([actions/updates.md](actions/updates.md)): they run one at a time, in the order they arrive,
+together with the OS, application and module updates (`Add-DockerQueue` puts them into `$script:UpdateQueue`, `Start-NextUpdate`
+starts them). *Install all* sends one pull per image; the later ones, and the ones that come while APT or Winget installs, show
+*Queued* (the agent says "Waiting for the updates that are being installed" / "Waiting for the Docker task before: ...") and start when the one before ends.
+Before 1.52.2 Docker had a queue of its own and ran beside the update job; before 1.52.0 a second task failed with "Already pulling ...".
+A recreate whose image is no longer on the device (pruned since the pull) pulls it again before the container is touched.
 
 ## How the agent recreates one container
 

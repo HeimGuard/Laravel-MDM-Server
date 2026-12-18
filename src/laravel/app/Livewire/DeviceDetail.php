@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Models\Device;
+use App\Services\DeviceDetailService;
 use App\Services\InventoryTimelineService;
 use App\Support\Audit;
 use App\Support\LiveUpdates;
@@ -179,14 +180,18 @@ class DeviceDetail extends Component
     {
         $device = Device::find($this->selectedDeviceId);
 
-        return view('livewire.device-detail', [
+        $activeCommands = $device->activeCommands();
+        // The state of each container hour by hour for the last 12 hours (the bar in the table of the containers).
+        $containerBeats = $device->docker !== null ? InventoryTimelineService::beats($device, 'container') : [];
+        // The audit log of the device: its commands (and the wakes / pings other agents did for
+        // it), the scans of its ports by another agent, and what was changed on it.
+        $history = Audit::history($device, array_filter([($address = $device->portScanAddress()) ? 'ports:'.$address : null]));
+
+        return view('livewire.device-detail', DeviceDetailService::view($device, $activeCommands, $this->tab, $containerBeats, $history) + [
             'selectedDevice' => $device,
-            'activeCommands' => $device->activeCommands(),
-            // The state of each container hour by hour for the last 12 hours (the bar in the table of the containers).
-            'containerBeats' => $device->docker !== null ? InventoryTimelineService::beats($device, 'container') : [],
-            // The audit log of the device: its commands (and the wakes / pings other agents did for
-            // it), the scans of its ports by another agent, and what was changed on it.
-            'history' => Audit::history($device, array_filter([($address = $device->portScanAddress()) ? 'ports:'.$address : null])),
+            'activeCommands' => $activeCommands,
+            'containerBeats' => $containerBeats,
+            'history' => $history,
         ]);
     }
 }

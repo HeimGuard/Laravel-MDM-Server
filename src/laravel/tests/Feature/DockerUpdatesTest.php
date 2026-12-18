@@ -127,4 +127,37 @@ class DockerUpdatesTest extends TestCase
         $this->assertNull(DeviceCommand::sanitizeParams('recreateContainer', ['container' => 'web; rm -rf /', 'image' => 'nginx:1.25']));
         $this->assertNull(DeviceCommand::sanitizeParams('recreateContainer', ['container' => '-web', 'image' => 'nginx:1.25']));
     }
+
+    public function test_a_pull_that_the_container_was_recreated_on_is_used_up(): void
+    {
+        $device = $this->device('on', [$this->container()]);
+        $user = User::factory()->create();
+        $device->issueCommand('pullContainerImage', ['image' => 'nginx:1.25'], $user);
+        DeviceCommand::query()->where('command', 'pullContainerImage')->update(['status' => 'succeeded']);
+        $this->assertSame('succeeded', $device->fresh()->pullCommandOf('nginx:1.25', 'web')->status);
+
+        $device->fresh()->issueCommand('recreateContainer', ['container' => 'web', 'image' => 'nginx:1.25'], $user);
+        DeviceCommand::query()->where('command', 'recreateContainer')->update(['status' => 'succeeded']);
+
+        // A newer image of the same tag needs a pull of its own: Install does not only recreate again.
+        $this->assertNull($device->fresh()->pullCommandOf('nginx:1.25', 'web'));
+        $this->assertSame(['pullContainerImage', ['image' => 'nginx:1.25']], $device->fresh()->containerInstallCall(['Name' => 'web', 'Image' => 'nginx:1.25']));
+    }
+
+    public function test_the_next_report_sends_the_recreation_that_the_chain_missed_but_not_after_a_failure(): void
+    {
+        $device = $this->device('on', [$this->container()]);
+        $user = User::factory()->create();
+        $device->issueCommand('pullContainerImage', ['image' => 'nginx:1.25'], $user);
+        DeviceCommand::query()->where('command', 'pullContainerImage')->update(['status' => 'succeeded']);
+
+        $device->fresh()->recreatePending($user);
+        $this->assertSame(1, DeviceCommand::query()->where('command', 'recreateContainer')->count());
+        $device->fresh()->recreatePending($user);
+        $this->assertSame(1, DeviceCommand::query()->where('command', 'recreateContainer')->count());
+
+        DeviceCommand::query()->where('command', 'recreateContainer')->update(['status' => 'failed', 'message' => 'docker create failed']);
+        $device->fresh()->recreatePending($user);
+        $this->assertSame(1, DeviceCommand::query()->where('command', 'recreateContainer')->count());
+    }
 }

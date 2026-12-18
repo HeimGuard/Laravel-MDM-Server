@@ -8,6 +8,7 @@ use App\Models\PortScanResult;
 use App\Models\SecurityEvent;
 use App\Models\SecurityFinding;
 use App\Models\SecurityInventory;
+use App\Services\DeviceSecurityService;
 use App\Services\SyslogUnparsedService;
 use App\Support\SecurityExport;
 use Livewire\Attributes\On;
@@ -68,7 +69,7 @@ class DeviceSecurity extends Component
         $address = $device->portScanAddress();
         $scan = $address === null ? null : PortScanResult::query()->where('ip', $address)->latest('scanned_at')->first();
 
-        return view('livewire.device-security', [
+        return view('livewire.device-security', DeviceSecurityService::view($inventory, $scan) + [
             'device' => $device,
             'scan' => $scan,
             'inventory' => $inventory,

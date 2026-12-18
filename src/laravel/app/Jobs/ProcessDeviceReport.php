@@ -59,6 +59,8 @@ class ProcessDeviceReport implements ShouldQueue
         rescue(fn () => NetworkNeighbour::record($device, $data['neighbours'] ?? null));
         // The public addresses it is behind, kept for the network map.
         rescue(fn () => NetworkSite::record(NetworkSite::of($device)));
+        // A pulled image whose container is not recreated yet (agents 1.47.0+, docker_actions on) gets its recreation.
+        rescue(fn () => $device->recreatePending());
         LiveUpdates::device($device->id, 'report');
     }
 }

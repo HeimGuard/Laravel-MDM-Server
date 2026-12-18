@@ -3,6 +3,7 @@
 namespace App\Livewire\Networks;
 
 use App\Models\NetworkNeighbour;
+use App\Models\DeviceCommand;
 use App\Models\PortScanResult;
 use App\Support\NetworkMap;
 
@@ -38,7 +39,17 @@ class Show extends Page
     {
         $network = $this->found();
 
+        $scan = $network['scan'] ?? null;
+
         return view('livewire.networks.show', [
+            'kinds' => ['lan' => __('LAN'), 'mixed' => __('LAN + Wi-Fi'), 'wifi' => __('Wi-Fi'), 'cellular' => __('Mobile'), 'vpn' => __('VPN')],
+            'states' => [
+                'up' => ['label' => __('Online'), 'color' => 'success', 'icon' => 'far fa-check-circle'],
+                'offline' => ['label' => __('Unreachable'), 'color' => 'secondary', 'icon' => 'fas fa-minus-circle'],
+                'warning' => ['label' => __('Warning'), 'color' => 'warning', 'icon' => 'fas fa-exclamation-triangle', 'title' => __('no answer')],
+            ],
+            'scan' => $scan,
+            'command' => $scan && $scan['command'] ? DeviceCommand::find($scan['command']['id']) : null,
             'net' => $network,
             'portScanEnabled' => PortScanResult::enabled(),
             'portScans' => $this->portScans(),

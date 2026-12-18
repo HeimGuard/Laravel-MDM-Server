@@ -8,6 +8,7 @@ use App\Models\Script;
 use App\Models\ScriptRun;
 use App\Models\SecurityFinding;
 use App\Models\User;
+use App\Services\SwitchService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -132,7 +133,7 @@ class SmartAlerts
 
         // Plugged into a port of a switch by hand (the network map): a port with no link says the cable is somewhere else (the device
         // still answers) or is the reason it does not (it does not).
-        $plug = \App\Services\SwitchService::plugState($device);
+        $plug = SwitchService::plugState($device);
         if ($plug !== null && $plug['link'] === 0) {
             $alerts[] = $device->offline ? [
                 'key' => 'switch_port',
@@ -506,7 +507,7 @@ class SmartAlerts
             return null;
         }
         if ($alert['action']['command'] === 'unplugPort') {
-            \App\Services\SwitchService::unplug($device);
+            SwitchService::unplug($device);
             LiveUpdates::device($device->id, 'settings');
 
             return null;
@@ -525,5 +526,17 @@ class SmartAlerts
     public static function remoteUpdateAvailable(): bool
     {
         return str_starts_with(url('/'), 'https://') || in_array(parse_url(url('/'), PHP_URL_HOST), ['localhost', '127.0.0.1', '[::1]'], true);
+    }
+
+    /**
+     * The wire:click calls of the run and dismiss buttons of an alert: with the device id where one component lists the alerts of many devices.
+     *
+     * @return array{call: string, dismiss: string}
+     */
+    public static function calls(int $deviceId, string $key, bool $withDevice): array
+    {
+        return $withDevice
+            ? ['call' => "runAlert({$deviceId}, '{$key}')", 'dismiss' => "dismiss({$deviceId}, '{$key}')"]
+            : ['call' => "runAlert('{$key}')", 'dismiss' => "dismiss('{$key}')"];
     }
 }

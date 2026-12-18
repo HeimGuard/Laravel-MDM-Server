@@ -521,7 +521,7 @@ class Device extends Model
             $command === 'recreateContainer' && ! $this->dockerActionsOn => __('Docker actions are off on this device (docker_actions in its approved config, as of its last report :time)', [
                 'time' => $this->updated_at?->diffForHumans() ?? '-',
             ]),
-            $command === 'recreateContainer' && $this->pullCommandOf((string) ($params['image'] ?? ''))?->status !== 'succeeded' => __('Pull the newer image first'),
+            $command === 'recreateContainer' && $this->pullCommandOf((string) ($params['image'] ?? ''), (string) ($params['container'] ?? ''))?->status !== 'succeeded' => __('Pull the newer image first'),
             $command === 'recreateContainer' && ! collect($this->docker['containers'] ?? [])->contains(fn ($container) => ($container['Name'] ?? null) === ($params['container'] ?? null) && ($container['Image'] ?? null) === ($params['image'] ?? null)) => __('No such container runs this image on the device'),
             // As of its last report: a change in config.json shows with the next one.
             $command === 'scanPorts' && $this->portScan !== 'on' => __('port_scan is ":level" in its config.json (as of its last report :time), port scans need "on"', [
@@ -1371,10 +1371,20 @@ class Device extends Model
         return $this->commands()->where('command', 'recreateContainer')->where('params->container', $container)->latest('id')->first();
     }
 
-    /** The last pullContainerImage of an image of this device (its status in the Docker list), or null. */
-    public function pullCommandOf(string $image): ?DeviceCommand
+    /**
+     * The last pullContainerImage of an image of this device (its status in the Docker list), or null. With the container: a pull that
+     * the container was recreated on afterwards (a recreation that succeeded) is used up, so it is not there: a newer image of the same
+     * tag needs a new pull, the old one must not make Install recreate the container on the image it runs already.
+     */
+    public function pullCommandOf(string $image, ?string $container = null): ?DeviceCommand
     {
-        return $this->commands()->where('command', 'pullContainerImage')->where('params->image', $image)->latest('id')->first();
+        $pull = $this->commands()->where('command', 'pullContainerImage')->where('params->image', $image)->latest('id')->first();
+        if ($pull && $container !== null && $pull->status === 'succeeded'
+            && $this->commands()->where('command', 'recreateContainer')->where('status', 'succeeded')->where('params->container', $container)->where('params->image', $image)->where('id', '>', $pull->id)->exists()) {
+            return null;
+        }
+
+        return $pull;
     }
 
     /**
@@ -1434,7 +1444,7 @@ class Device extends Model
     public function containerInstallCall(array $container): array
     {
         $image = (string) ($container['Image'] ?? '');
-        if ($image !== '' && $this->pullCommandOf($image)?->status === 'succeeded') {
+        if ($image !== '' && $this->pullCommandOf($image, (string) ($container['Name'] ?? ''))?->status === 'succeeded') {
             return ['recreateContainer', ['container' => (string) ($container['Name'] ?? ''), 'image' => $image]];
         }
 
@@ -1447,6 +1457,31 @@ class Device extends Model
         [$command, $params] = $this->containerInstallCall(['Name' => $container, 'Image' => $image]);
 
         return $this->issueCommand($command, $params, $user) ? null : ($this->commandRefusal($command, $params) ?? __('Already on its way.'));
+    }
+
+    /**
+     * Recreations that are due: a container whose image is pulled (the pull succeeded, the container was not recreated on it) and
+     * which has no recreation on its way or failed since the pull. The chain after the pull (recreateAfterPull) can miss one (the
+     * command was refused while another of the container was active, the server was restarted between the two); the next report of the
+     * device sends it, so "Pulled, recreate pending" does not stay. A failed recreation is not repeated: its reason is shown, Install tries again.
+     */
+    public function recreatePending(?User $user = null): void
+    {
+        if (! $this->dockerActionsOn) {
+            return;
+        }
+        foreach ($this->containerUpdates() as $container) {
+            $name = (string) ($container['Name'] ?? '');
+            $image = (string) ($container['Image'] ?? '');
+            $pull = $name !== '' && $image !== '' ? $this->pullCommandOf($image, $name) : null;
+            if ($pull?->status !== 'succeeded') {
+                continue;
+            }
+            $last = $this->recreateCommandOf($name);
+            if ($last === null || $last->id < $pull->id) {
+                $this->issueCommand('recreateContainer', ['container' => $name, 'image' => $image], $user);
+            }
+        }
     }
 
     /**
