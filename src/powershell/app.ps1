@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.53.0'
+$AgentVersion = '1.53.1'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -7328,6 +7328,16 @@ function Get-DockerCreateArgs {
     return [string[]]$flags.ToArray()
 }
 
+function Get-DockerOutputText {
+    # What docker said, as one line for the message of a command: every non-empty line (the reason is usually not the last one:
+    # "Error response from daemon: ..." comes before "Error: failed to start containers"), at most 600 characters.
+    param ($Output)
+
+    [string]$text = (@($Output | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' | ')
+    if ($text.Length -gt 600) { return $text.Substring(0, 600) + '...' }
+    return $text
+}
+
 function Restore-DockerContainer {
     # Puts the old container back under its name (after a failed recreation), started again when it was running.
     param (
@@ -7383,13 +7393,13 @@ function Invoke-DockerRecreate {
     $renamed = docker rename $name $backup 2>&1
     if ($LASTEXITCODE -ne 0) {
         if ($wasRunning) { docker start $name 2>&1 | Out-Null }
-        throw "could not set $name aside: $(($renamed | Select-Object -Last 1))"
+        throw "could not set $name aside: $(Get-DockerOutputText $renamed)"
     }
 
     $created = @(docker create @createArgs 2>&1)
     if ($LASTEXITCODE -ne 0) {
         Restore-DockerContainer -Name $name -Backup $backup -WasRunning $wasRunning
-        throw "docker create failed: $(($created | Select-Object -Last 1))"
+        throw "docker create failed: $(Get-DockerOutputText $created)"
     }
     foreach ($network in $extraNetworks) {
         [System.Collections.Generic.List[string]]$connectArgs = @('network', 'connect')
@@ -7397,17 +7407,20 @@ function Invoke-DockerRecreate {
             if ("$alias" -and -not ([string]$inspect.Id).StartsWith("$alias")) { $connectArgs.AddRange([string[]]@('--alias', [string]$alias)) }
         }
         $connectArgs.AddRange([string[]]@($network, $name))
-        docker @connectArgs 2>&1 | Out-Null
+        $connected = @(docker @connectArgs 2>&1)
         if ($LASTEXITCODE -ne 0) {
             Restore-DockerContainer -Name $name -Backup $backup -WasRunning $wasRunning
-            throw "could not connect $name to the network $network"
+            throw "could not connect $name to the network ${network}: $(Get-DockerOutputText $connected)"
         }
     }
     if ($wasRunning) {
         $started = @(docker start $name 2>&1)
         if ($LASTEXITCODE -ne 0) {
+            # The end of its log (an entrypoint that stops at once says why there), taken before the container is removed.
+            [string]$logText = Get-DockerOutputText @(docker logs --tail 5 $name 2>&1)
+            [string]$why = Get-DockerOutputText $started
             Restore-DockerContainer -Name $name -Backup $backup -WasRunning $wasRunning
-            throw "the new container did not start: $(($started | Select-Object -Last 1))"
+            throw "the new container did not start: $why$(if ($logText) { " (its log: $logText)" })"
         }
     }
 
@@ -7439,7 +7452,7 @@ function Start-DockerRecreate {
     )
 
     $script:DockerRecreate = @{ Id = $CommandId; Container = $Container; Image = $Image }
-    $script:DockerRecreateJob = Start-AgentJob -Name 'docker' -Functions 'Invoke-DockerRecreate', 'Get-DockerRecreateRefusal', 'Get-DockerCreateArgs', 'Get-DockerList', 'Restore-DockerContainer' -ArgumentList $Container, $Image -ScriptBlock {
+    $script:DockerRecreateJob = Start-AgentJob -Name 'docker' -Functions 'Invoke-DockerRecreate', 'Get-DockerRecreateRefusal', 'Get-DockerCreateArgs', 'Get-DockerList', 'Get-DockerOutputText', 'Restore-DockerContainer' -ArgumentList $Container, $Image -ScriptBlock {
         param ($Container, $Image)
         Invoke-DockerRecreate -Container $Container -Image $Image
     }
