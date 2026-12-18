@@ -3,13 +3,16 @@
 namespace App\Services;
 
 use App\Models\Device;
+use App\Models\NetworkNeighbour;
 use App\Models\ValueDefinition;
 use App\Support\LiveUpdates;
+use App\Support\MacVendor;
 use App\Support\NetworkMap;
 use App\Support\Signing;
 use App\Support\ValueRecorder;
-use Illuminate\Support\Facades\Cache;
 use GuzzleHttp\Cookie\CookieJar;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -263,7 +266,7 @@ class SwitchService
     /** A ping-only device whose MAC address is one of TP-Link (the vendor of its prefix): the web page of Easy Smart switches is offered for it only. */
     public static function isTpLink(Device $device): bool
     {
-        return $device->isPingOnly && preg_match('/tp-?link/i', (string) \App\Support\MacVendor::lookup($device->ping_mac)) === 1;
+        return $device->isPingOnly && preg_match('/tp-?link/i', (string) MacVendor::lookup($device->ping_mac)) === 1;
     }
 
     /** Sets the user and the password of a TP-Link switch (the password is kept when null), or turns it off (no user). */
@@ -549,7 +552,7 @@ class SwitchService
         $byPort = [];
         foreach ($learned as [$mac, $bridgePort]) {
             $port = $bridge[$bridgePort] ?? $bridgePort;
-            $mac = \App\Models\NetworkNeighbour::normalizeMac($mac);
+            $mac = NetworkNeighbour::normalizeMac($mac);
             if ($mac !== null && isset($known[$port])) {
                 $byPort[$port][$mac] = $mac;
             }
@@ -822,7 +825,7 @@ class SwitchService
         $interfaces = $device->isPingOnly ? [] : $device->networks;
         $macs = [];
         foreach ([$device->ping_mac, $device->wake_mac, ...array_column($interfaces, 'Mac')] as $mac) {
-            if ($mac = \App\Models\NetworkNeighbour::normalizeMac($mac)) {
+            if ($mac = NetworkNeighbour::normalizeMac($mac)) {
                 $macs[$mac] = $mac;
             }
         }
@@ -983,7 +986,7 @@ class SwitchService
      * What the map shows on the card of a switch: its ports with the link and the devices plugged into each, or null for a
      * device that is no switch.
      *
-     * @param  \Illuminate\Support\Collection<int, Device>  $plugged  the devices plugged into this switch (switch_id)
+     * @param  Collection<int, Device>  $plugged  the devices plugged into this switch (switch_id)
      * @return array{id: int, ports: array<int, array<string, mixed>>, empty: string}|null
      */
     public static function mapCard(Device $device, $plugged): ?array
@@ -1059,5 +1062,27 @@ class SwitchService
         }
 
         return ['switch' => $switch, 'port' => $device->switch_port, 'link' => (int) $link->last_value, 'name' => $switch->displayName];
+    }
+
+    /**
+     * What the ports card of a switch shows (partials/device/switch-ports): its ports, whether it is read by SNMP, what it says about
+     * itself, whether it is set by hand only, and the devices plugged into the ports by hand (the network map), by the port.
+     *
+     * @return array{ports: ?array, snmp: bool, info: ?array, manual: bool, plugged: Collection}
+     */
+    public static function view(Device $device): array
+    {
+        $ports = self::enabled($device) ? self::ports($device) : null;
+        $snmp = (string) $device->switch_type === self::SNMP;
+
+        return [
+            'ports' => $ports,
+            'snmp' => $snmp,
+            // What an SNMP device says about itself (name, description) and the version that answered.
+            'info' => $snmp ? self::info($device) : null,
+            // Set by hand (nothing reads it): the ports and what is plugged into them, no link and no packets.
+            'manual' => ! self::reads($device),
+            'plugged' => $ports === null ? collect() : Device::query()->whereSettingIn('lan.switch_device_id', [$device->id])->get()->groupBy(fn ($other) => $other->switch_port),
+        ];
     }
 }

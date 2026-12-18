@@ -10,24 +10,5 @@
      buttons always keep their label, and buttons side by side behave the same.
      wire:click, wire:loading.attr, title, disabled, x-on:click and classes are passed through. --}}
 @props(['icon' => null, 'variant' => 'light', 'tone' => null, 'compact' => false, 'loading' => null, 'busy' => false, 'href' => null])
-@php
-    $label = trim((string) $slot);
-    $gap = $label === '' ? '' : ($compact ? ' me-sm-1' : ' me-1');
-    $iconClass = $icon ? e($icon).$gap.($tone ? ' text-'.e($tone) : '') : null;
-    $spinner = 'spinner-border spinner-border-sm'.$gap;
-    $attrs = $attributes->class(['btn btn-sm btn-'.$variant]);
-    $attrs = $href ? $attrs->merge(['href' => $href]) : $attrs->merge(['type' => 'button']);
-    if ($compact && ! $attrs->has('aria-label') && $attrs->has('title')) {
-        // The title is escaped already, so it is not escaped again.
-        $attrs = $attrs->merge(['aria-label' => $attrs->get('title')], false);
-    }
-    $content = match (true) {
-        (bool) $busy => '<span aria-hidden="true" class="'.$spinner.'"></span>',
-        $icon && $loading => '<i class="'.$iconClass.'" wire:loading.remove wire:target="'.e($loading).'"></i><span aria-hidden="true" class="'.$spinner.'" wire:loading wire:target="'.e($loading).'"></span>',
-        (bool) $icon => '<i class="'.$iconClass.'"></i>',
-        default => '',
-    };
-    $content .= $compact && $label !== '' ? '<span class="d-none d-sm-inline">'.$label.'</span>' : $label;
-    $tag = $href ? 'a' : 'button';
-@endphp
-<{{ $tag }} {{ $attrs }}>{!! $content !!}</{{ $tag }}>
+@php $button = \App\Services\ComponentService::button($attributes, trim((string) $slot), $icon, $variant, $tone, (bool) $compact, $loading, (bool) $busy, $href); @endphp
+<{{ $button['tag'] }} {{ $button['attrs'] }}>{!! $button['content'] !!}</{{ $button['tag'] }}>

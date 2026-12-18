@@ -21,6 +21,16 @@ class Badge extends Component
         //
     }
 
+    /** The classes of the badge: a subtle one (tinted, with a border) or a solid one. */
+    public function classes(): array
+    {
+        $classes = ['badge', 'badge-'.$this->size => $this->size != 'md'];
+
+        return $this->variant == 'subtle'
+            ? array_merge($classes, ['border', 'border-'.$this->color.'-subtle', 'bg-'.$this->color.'-subtle', 'text-'.$this->color.'-emphasis'])
+            : array_merge($classes, ['text-bg-'.$this->color]);
+    }
+
     /**
      * Get the view / contents that represent the component.
      */

@@ -3,9 +3,9 @@
 namespace App\Services;
 
 use App\Models\Device;
-use App\Support\SecurityScanner;
 use App\Models\ScriptRun;
 use App\Models\SecurityEvent;
+use App\Support\SecurityScanner;
 use Illuminate\Support\Collection;
 
 /**
@@ -92,6 +92,17 @@ class DeviceDetailService
             'historyRows' => ($history ?? collect())->map(fn ($row) => $row + self::historyRow($row['activity'], $row['command'], $device))->all(),
             'lastReport' => $device->last_http_at ?? $device->updated_at,
         ];
+    }
+
+    /** The mark of an update apt does not install now (phased, installed and waiting for a restart, held back): icon, label and title. */
+    public static function deferredUpdate(?string $status): ?array
+    {
+        return match ($status) {
+            'phased' => ['icon' => 'fas fa-hourglass-half', 'label' => __('Phased'), 'title' => __('Rolled out gradually by the distribution, apt installs it later on its own.')],
+            'restart' => ['icon' => 'fas fa-redo', 'label' => __('Waiting for a restart'), 'title' => __('Installed, the restart of the device finishes it.')],
+            'held' => ['icon' => 'fas fa-pause-circle', 'label' => __('Held back'), 'title' => __('apt does not install it now (held, pinned, or it needs other packages to change).')],
+            default => null,
+        };
     }
 
     /** The values of one disk the health card lists (the ones the agent did not report are left out). */

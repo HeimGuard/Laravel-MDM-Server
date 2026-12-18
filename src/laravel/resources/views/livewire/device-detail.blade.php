@@ -339,14 +339,7 @@
                         </div>
                         <ul class="list-group">
                             @foreach ($selectedDevice->updates as $update)
-                                @php
-                                    $deferred = match ($update['Status']) {
-                                        'phased' => ['icon' => 'fas fa-hourglass-half', 'label' => __('Phased'), 'title' => __('Rolled out gradually by the distribution, apt installs it later on its own.')],
-                                        'restart' => ['icon' => 'fas fa-redo', 'label' => __('Waiting for a restart'), 'title' => __('Installed, the restart of the device finishes it.')],
-                                        'held' => ['icon' => 'fas fa-pause-circle', 'label' => __('Held back'), 'title' => __('apt does not install it now (held, pinned, or it needs other packages to change).')],
-                                        default => null,
-                                    };
-                                @endphp
+                                @php $deferred = \App\Services\DeviceDetailService::deferredUpdate($update['Status']); @endphp
                                 <li class="list-group-item d-flex align-items-center gap-2 {{ $deferred ? 'text-body-secondary' : '' }}" wire:key="os-update-{{ $loop->index }}" x-show="!search || @js($osSearch[$loop->index]).includes(search.toLowerCase())">
                                     <span class="flex-grow-1 min-w-0 text-break">
                                         @if ($deferred)
