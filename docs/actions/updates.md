@@ -61,7 +61,7 @@ not list them, **"Fixes a vulnerability"**. There is no count of vulnerabilities
 does not change its severity because of them: the severity is `warning` with operating system updates, else `info`.
 
 - **Linux and applications** (`Device::cvesFixedByUpdate($name)`): the name is the first word of an APT title, or the `Id` of an
-  application row. A row is marked when an **open** finding (not acknowledged away, not stale) of this device says the update is the
+  application row. A row is marked when an **open** finding (`SecurityFinding::open()`) of this device says the update is the
   fix: its most urgent status is *update available* (`SecurityCves::STATUSES['update_available']`), or it lists `UpdateCves` and
   `UpdatePackages` (server 1.43+; the finding whose most urgent status is *no fix available yet* still names the CVEs that this update
   does fix). The CVEs of the title are `UpdateCves`, else `Cves`. *Fix via Ubuntu Pro / ESM* and *no fix available yet* are not
@@ -73,7 +73,5 @@ does not change its severity because of them: the severity is `warning` with ope
 - **Not marked yet** (a gap, the rule above says every source behaves the same): the PowerShell modules, the Docker rows and the Proxmox
   packages. For Docker the scanner judges the tag of an image (a series is the newest patch of it), the packages inside an image are
   not read; the row says only *Image update available*.
-- The mark is also the way to the cause: the **Security** tab lists the same findings with their status (*update available*, ...) and the
-  CVEs; a pull of the update there is the row on the Updates tab.
 
 Agents before 1.52.2 ran Docker tasks beside the update job (a pull while APT was installing).
