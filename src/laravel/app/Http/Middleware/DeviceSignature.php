@@ -21,6 +21,10 @@ use Symfony\Component\HttpFoundation\Response;
  * "MDM1-RESP\n{device id}\n{nonce}\n{timestamp}\n{sha256(body)}", error responses too, so the
  * agent accepts only answers from this server to its own request.
  *
+ * A body the agent sealed (agents 1.53.0+, header X-MDM-Key) is AES-256-GCM (nonce 12 B | cipher | tag 16 B) under a random key that is
+ * encrypted with the server key (RSA-OAEP, SHA-1). The signature covers the sealed bytes; the body is opened after the signature is
+ * checked (a key route first: its public key is in the body) and the controllers see the plain body, as if it had never been sealed.
+ *
  * Runs before auth:api (it resolves the device through the api guard itself), so the 401 of a
  * wrong token is signed as well.
  */
@@ -31,7 +35,11 @@ class DeviceSignature
 
     public function handle(Request $request, Closure $next): Response
     {
+        $request->attributes->set('mdm_sealed_body', $request->getContent());
         $error = $this->verify($request);
+        if ($error === null && $request->attributes->get('mdm_signed') === true) {
+            $error = $this->open($request);
+        }
         $response = $error === null
             ? $next($request)
             : response()->json(['error' => $error], 401);
@@ -60,7 +68,10 @@ class DeviceSignature
         if ($device !== null && $device->public_key !== null) {
             $key = $device->public_key;
         } elseif ($signed && $keyRoute) {
-            // Proof of possession: signed with the key being registered.
+            // Proof of possession: signed with the key being registered (in the body, so a sealed body is opened first).
+            if (($opened = $this->open($request)) !== null) {
+                return $opened;
+            }
             $key = Signing::normalizePublicKey($request->json('public_key'));
             if ($key === null) {
                 return 'invalid_public_key';
@@ -87,7 +98,7 @@ class DeviceSignature
             return 'invalid_nonce';
         }
 
-        $message = implode("\n", [$request->method(), '/'.$request->path(), $timestamp, $nonce, hash('sha256', $request->getContent())]);
+        $message = implode("\n", [$request->method(), '/'.$request->path(), $timestamp, $nonce, hash('sha256', (string) $request->attributes->get('mdm_sealed_body'))]);
         if (! Signing::verify($key, 'MDM1-REQ', $message, $request->header('X-MDM-Signature'))) {
             return 'invalid_signature';
         }
@@ -100,6 +111,31 @@ class DeviceSignature
 
         $request->attributes->set('mdm_signed', true);
         $request->attributes->set('mdm_public_key', $key);
+
+        return null;
+    }
+
+    /** Opens a sealed body once; null when there is nothing to open or it was opened, otherwise the error code. */
+    private function open(Request $request): ?string
+    {
+        $wrapped = $request->header('X-MDM-Key');
+        if ($wrapped === null || $request->attributes->get('mdm_opened') === true) {
+            return null;
+        }
+        $sealed = (string) $request->attributes->get('mdm_sealed_body');
+        $wrapped = base64_decode((string) $wrapped, true);
+        if ($wrapped === false || strlen($sealed) < 28 || ! @openssl_private_decrypt($wrapped, $key, Signing::privateKey(), OPENSSL_PKCS1_OAEP_PADDING) || strlen((string) $key) !== 32) {
+            return 'invalid_encryption';
+        }
+        $plain = openssl_decrypt(substr($sealed, 12, -16), 'aes-256-gcm', $key, OPENSSL_RAW_DATA, substr($sealed, 0, 12), substr($sealed, -16));
+        if ($plain === false) {
+            return 'invalid_encryption';
+        }
+        $server = $request->server->all();
+        $server['CONTENT_TYPE'] = 'application/json';
+        $server['CONTENT_LENGTH'] = (string) strlen($plain);
+        $request->initialize($request->query->all(), [], $request->attributes->all(), $request->cookies->all(), $request->files->all(), $server, $plain);
+        $request->attributes->set('mdm_opened', true);
 
         return null;
     }

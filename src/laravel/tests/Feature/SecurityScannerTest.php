@@ -675,6 +675,20 @@ class SecurityScannerTest extends TestCase
         $this->assertLessThan(strlen(json_encode($this->lastCollection)) / 3, strlen(gzencode(json_encode($this->lastCollection), 6)));
     }
 
+    public function test_a_sealed_body_is_opened_after_its_signature_is_checked(): void
+    {
+        $device = $this->device();
+        $inventory = $this->inventory();
+        unset($inventory['logs']);
+
+        // Sealed and compressed (agents 1.53.0+): the controller sees the same collection as if it had come plain.
+        $response = $this->agentSend('a', $inventory, [], cursors: ['windows.security' => 4711], gzip: true, seal: true)->assertStatus(202);
+        $this->assertSame(['windows.security' => 4711], $response->json('cursors'));
+
+        // A key that does not open it, or a body changed after the signature, is refused.
+        $this->signedJson('POST', '/api/device/security', [], 'a', ['raw' => str_repeat('x', 40), 'server' => ['HTTP_X_MDM_KEY' => base64_encode('nonsense')]])->assertUnauthorized()->assertJson(['error' => 'invalid_encryption']);
+    }
+
     public function test_a_compressed_body_is_checked_before_and_after_it_is_inflated(): void
     {
         $device = $this->device();

@@ -573,7 +573,6 @@ class SwitchService
         $targets = collect(Device::pingTargetsFor($relay))->filter(fn (array $target) => isset($target['probe']))->pluck('id')->all();
         $taken = 0;
         foreach (array_slice($probes, 0, 4) as $probe) {
-            $probe = self::decoded($probe);
             $id = is_array($probe) && is_int($probe['id'] ?? null) ? $probe['id'] : null;
             if ($id === null || ! in_array($id, $targets, true)) {
                 continue;
@@ -596,26 +595,6 @@ class SwitchService
         }
 
         return $taken;
-    }
-
-    /**
-     * A probe whose bodies the agent sent as base64 (`encoding`, agents 1.52.4+: a web application firewall takes the HTML of a router page for an
-     * attack) with the bodies as text again; one that is not valid base64 loses the body. Older agents send the text and no `encoding`.
-     */
-    public static function decoded(mixed $probe): mixed
-    {
-        if (! is_array($probe) || ($probe['encoding'] ?? null) !== 'base64') {
-            return $probe;
-        }
-        $text = fn (mixed $body) => is_string($body) && ($raw = base64_decode($body, true)) !== false ? $raw : null;
-        if (array_key_exists('body', $probe)) {
-            $probe['body'] = $text($probe['body']);
-        }
-        if (is_array($probe['bodies'] ?? null)) {
-            $probe['bodies'] = array_map(fn ($row) => is_array($row) ? array_replace($row, ['body' => $text($row['body'] ?? null)]) : $row, $probe['bodies']);
-        }
-
-        return $probe;
     }
 
     /**
