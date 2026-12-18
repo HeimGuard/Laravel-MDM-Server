@@ -4921,15 +4921,16 @@ function Invoke-MdmApi {
         $request.Headers.Add('X-MDM-Signature', (New-DeviceSignature -Context 'MDM1-REQ' -Message "$method`n/api/$Path`n$timestamp`n$nonce`n$bodyHash"))
         if ($bytes.Length -gt 0) {
             $request.Content = New-Object System.Net.Http.ByteArrayContent(, $bytes)
-            if ($sealedKey -ne '') {
-                $request.Headers.Add('X-MDM-Key', $sealedKey)
+            if ($sealedKey -ne '') { $request.Headers.Add('X-MDM-Key', $sealedKey) }
+            # Sealed or gzipped bytes are not JSON: labelled so, a WAF does not try to parse them (CRS 200002 REQBODY_ERROR).
+            if ($sealedKey -ne '' -or $gzipped) {
                 $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/octet-stream')
             }
             else {
                 $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
             }
             # Not Content-Encoding: a WAF in front of the server may restrict that header (CRS rule 920450), and nothing in between
-            # inflates the body anyway. The server reads either header (agents before 1.52.4 send Content-Encoding).
+            # inflates the body anyway. The server reads either header (agents before 1.53.0 send Content-Encoding).
             if ($gzipped) { $request.Headers.Add('X-MDM-Encoding', 'gzip') }
         }
 
