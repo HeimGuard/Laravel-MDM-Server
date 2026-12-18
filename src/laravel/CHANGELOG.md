@@ -8,7 +8,11 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ## [Unreleased]
 
 ### Changed
+- Docker updates have one *Install* button (the separate *Recreate* button is gone). It pulls the newer image and, when the pull is done, recreates the container on it; when the image is on the device already (pulled before, recreation failed), it only recreates. *Install all* does the same for every container.
 - The list of containers in the Docker tab is sorted by name (stopped containers are no longer first).
+
+### Fixed
+- Agent 1.52.1: *Recreate* of a container was refused ("does not run <image> on this device") right after the pull. `docker ps` shows the ID of the image instead of its name once the tag points to a newer image, so the agent no longer found the container. It now reads the image name from `docker inspect`, and a container that runs an older image than its tag keeps showing as an update (until it is recreated). Not run: `pwsh` is not available where this was written.
 
 ### Added
 - Agent 1.52.0: Docker updates behave like the other updates. Pulls and recreations run one at a time in a queue (a second *Pull* from *Install all* was refused with "Already pulling ...", now it waits and shows its place), and *Recreate* pulls the image again when it is no longer on the device instead of failing. Not run: `pwsh` is not available where this was written.

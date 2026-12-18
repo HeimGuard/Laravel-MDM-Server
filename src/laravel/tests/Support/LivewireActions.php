@@ -73,8 +73,7 @@ final class LivewireActions
                 'installSection' => $user,      // the same for one source (its header button)
                 'refreshAgentUpdates' => $user, // an agent reads its updates again (checkUpdates / sync command, installs nothing)
                 'refreshProxmoxPackages' => $user, // asks a Proxmox node for a new package list (apt update, the Updates tab)
-                'pullImage' => $user,           // any signed-in user by design: no roles (pulls an image, the owner recreates it)
-                'recreateContainer' => $user,   // any signed-in user by design: the container runs the image it was pulled to
+                'installContainer' => $user,    // any signed-in user by design: no roles (pulls the newer image and recreates the container on it)
                 'resetDeviceKey' => $admin,
                 'deviceChanged' => $ui,
             ],

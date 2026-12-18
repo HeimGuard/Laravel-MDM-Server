@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.52.0'
+$AgentVersion = '1.52.1'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -1105,6 +1105,21 @@ function Test-DockerInstalled {
     return Test-Path -Path '\\.\pipe\docker_engine'
 }
 
+function Get-DockerContainerRefs {
+    # The image a container was created from, as written when it was created ("gitea/gitea:latest"), and the ID of the image it runs:
+    # name -> @{ Image; ImageId }. `docker ps` shows the ID instead of the name once the tag points at another image (after a pull), so
+    # the name is read from `docker inspect` (agents 1.52.1+). One call for all containers.
+    [hashtable]$refs = @{}
+    [string[]]$ids = @(docker ps --all --quiet --no-trunc 2>$null | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object { $_.Trim() })
+    if ($LASTEXITCODE -ne 0 -or $ids.Count -eq 0) { return $refs }
+    foreach ($line in @(docker inspect --format '{{.Name}}|{{.Config.Image}}|{{.Image}}' @ids 2>$null)) {
+        [string[]]$parts = "$line".Trim() -split '\|', 3
+        if ($parts.Count -eq 3 -and $parts[1]) { $refs[$parts[0].TrimStart('/')] = @{ Image = $parts[1]; ImageId = $parts[2] } }
+    }
+
+    return $refs
+}
+
 function Get-DockerContainers {
     # Only when Docker is installed; one call to the local daemon, no per-container requests.
     if (-not (Test-DockerInstalled)) {
@@ -1116,17 +1131,30 @@ function Get-DockerContainers {
         return @{ error = (($output | Select-Object -First 1) -as [string]).Trim() }
     }
 
+    [hashtable]$refs = Get-DockerContainerRefs
     return @{
         containers = @($output | Where-Object { $_ -is [string] -and $_.StartsWith('{') } | ForEach-Object {
                 $container = $_ | ConvertFrom-Json
-                [PSCustomObject]@{
+                [string]$image = "$($container.Image)"
+                [bool]$outdated = $false
+                if ($refs.ContainsKey("$($container.Names)")) {
+                    $ref = $refs["$($container.Names)"]
+                    $image = $ref.Image
+                    # The tag was pulled again (or by another container): the image the container runs is not the one of its tag anymore.
+                    [string]$current = "$(@(docker image inspect --format '{{.Id}}' $image 2>$null)[0])"
+                    $outdated = $LASTEXITCODE -eq 0 -and $current -ne '' -and $current -ne $ref.ImageId
+                }
+                $item = [PSCustomObject]@{
                     Name    = $container.Names
-                    Image   = $container.Image
+                    Image   = $image
                     State   = $container.State
                     Status  = $container.Status
                     Ports   = $container.Ports
                     Created = $container.CreatedAt
                 }
+                # ImageUpdate true: a pulled image waits for the recreation (agents 1.52.1+); the registry check never turns it off.
+                if ($outdated) { $item | Add-Member -NotePropertyName ImageUpdate -NotePropertyValue $true }
+                $item
             })
     }
 }
@@ -1200,7 +1228,7 @@ function Get-DockerImageUpdates {
     # locally, pinned by digest, private, registry unreachable) has no item. Nothing is pulled and nothing is run in a container.
     if (-not (Get-Command -Name docker -CommandType Application -ErrorAction SilentlyContinue)) { return }
 
-    [string[]]$images = @(docker ps --all --format '{{.Image}}' 2>$null | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object { $_.Trim() } | Sort-Object -Unique | Select-Object -First 50)
+    [string[]]$images = @((Get-DockerContainerRefs).Values | ForEach-Object { $_.Image } | Sort-Object -Unique | Select-Object -First 50)
     if ($LASTEXITCODE -ne 0) { return }
     foreach ($reference in $images) {
         if ($reference -match '^sha256:' -or $reference -match '@sha256:') { continue }
@@ -5515,7 +5543,7 @@ function Test-JobOverdue {
 
 function Start-InventoryCollection {
     # Windows Update search and winget are expensive, run them rarely in a separate idle-priority process.
-    return Start-AgentJob -Name 'inventory' -Functions 'Get-ChromeInstall', 'Get-ChromeUpdate', 'Get-WingetSoftware', 'Get-WingetUpdates', 'Invoke-WingetInUserSession', 'Get-WindowsUpdate', 'Save-AptUpdateState', 'Get-AptUpdates', 'Get-UserCommand', 'Get-FlatpakUpdates', 'Get-SnapUpdates', 'Get-PythonUpdates', 'Test-PackageOwned', 'ConvertTo-ComparableVersion', 'Test-VersionNewer', 'Get-PythonCommand', 'Get-NodeInstall', 'Get-NodeUpdate', 'Get-NpmUpdates', 'Get-PythonInstall', 'Get-PythonRuntimeUpdate', 'Get-PythonGlobalUpdates', 'Test-PythonExternallyManaged', 'Get-PowerShellReleaseUpdate', 'Get-BadPowerShellVersions', 'Get-PowerShellManager', 'ConvertFrom-WingetTable', 'Get-WingetPath', 'Get-PowerShellHosts', 'Invoke-PowerShellModules', 'Get-DockerImageUpdates', 'Get-DockerRegistryDigest', 'ConvertFrom-DockerReference' -ArgumentList $OnLinux, "$AgentDir/apt-update.json" -ScriptBlock {
+    return Start-AgentJob -Name 'inventory' -Functions 'Get-ChromeInstall', 'Get-ChromeUpdate', 'Get-WingetSoftware', 'Get-WingetUpdates', 'Invoke-WingetInUserSession', 'Get-WindowsUpdate', 'Save-AptUpdateState', 'Get-AptUpdates', 'Get-UserCommand', 'Get-FlatpakUpdates', 'Get-SnapUpdates', 'Get-PythonUpdates', 'Test-PackageOwned', 'ConvertTo-ComparableVersion', 'Test-VersionNewer', 'Get-PythonCommand', 'Get-NodeInstall', 'Get-NodeUpdate', 'Get-NpmUpdates', 'Get-PythonInstall', 'Get-PythonRuntimeUpdate', 'Get-PythonGlobalUpdates', 'Test-PythonExternallyManaged', 'Get-PowerShellReleaseUpdate', 'Get-BadPowerShellVersions', 'Get-PowerShellManager', 'ConvertFrom-WingetTable', 'Get-WingetPath', 'Get-PowerShellHosts', 'Invoke-PowerShellModules', 'Get-DockerImageUpdates', 'Get-DockerContainerRefs', 'Get-DockerRegistryDigest', 'ConvertFrom-DockerReference' -ArgumentList $OnLinux, "$AgentDir/apt-update.json" -ScriptBlock {
         param ($OnLinux, $AptStatePath)
         try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Idle } catch { }
         $data = @{}
@@ -6149,7 +6177,7 @@ function Get-Report {
             [hashtable]$imageUpdates = @{}
             foreach ($item in @($Inventory.docker_images)) { $imageUpdates["$($item.Image)"] = [bool]$item.Update }
             foreach ($container in @($docker.containers)) {
-                if ($imageUpdates.ContainsKey("$($container.Image)")) { $container | Add-Member -NotePropertyName ImageUpdate -NotePropertyValue $imageUpdates["$($container.Image)"] -Force }
+                if ($imageUpdates.ContainsKey("$($container.Image)") -and $container.ImageUpdate -ne $true) { $container | Add-Member -NotePropertyName ImageUpdate -NotePropertyValue $imageUpdates["$($container.Image)"] -Force }
             }
         }
         if ($docker) { $data['docker'] = $docker }
@@ -7012,7 +7040,7 @@ function Test-DockerImageOnHost {
     # The same pattern as DeviceCommand::IMAGE_PATTERN (no digests).
     if ($Image -notmatch '^[a-z0-9][a-z0-9._/:-]{0,254}$') { return $false }
     if (-not (Get-Command -Name docker -CommandType Application -ErrorAction SilentlyContinue)) { return $false }
-    return @(docker ps --all --format '{{.Image}}' 2>$null | ForEach-Object { "$_".Trim() }) -contains $Image
+    return @((Get-DockerContainerRefs).Values | ForEach-Object { $_.Image }) -contains $Image
 }
 
 function Invoke-DockerPull {
@@ -7121,7 +7149,8 @@ function Test-DockerContainerOnHost {
 
     if ($Container -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$') { return $false }
     if (-not (Get-Command -Name docker -CommandType Application -ErrorAction SilentlyContinue)) { return $false }
-    return @(docker ps --all --format '{{.Names}}|{{.Image}}' 2>$null | ForEach-Object { "$_".Trim() }) -contains "$Container|$Image"
+    [hashtable]$refs = Get-DockerContainerRefs
+    return $refs.ContainsKey($Container) -and $refs[$Container].Image -eq $Image
 }
 
 function Get-DockerList {
