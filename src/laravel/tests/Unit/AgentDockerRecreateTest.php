@@ -113,4 +113,41 @@ JSON;
         $out = $this->pwsh('[ordered]@{ refusal = Get-DockerRecreateRefusal -Inspect $inspect } | ConvertTo-Json -Compress', self::INSPECT);
         $this->assertNull($out['refusal']);
     }
+
+    /** Watchtower's way: the defaults of the image the container ran are not copied; only what docker run changed is passed. */
+    public function test_the_defaults_of_the_old_image_are_not_passed_so_the_new_image_brings_its_own(): void
+    {
+        $inspect = json_decode(self::INSPECT, true);
+        $inspect[0]['Config']['Env'] = ['PATH=/usr/bin', 'MODE=prod'];
+        $inspect[0]['Config']['Entrypoint'] = ['/docker-entrypoint.sh'];
+        $inspect[0]['Config']['Cmd'] = ['nginx', '-g', 'daemon off;'];
+        $driver = '$image = [pscustomobject]@{ Entrypoint = @("/docker-entrypoint.sh"); Cmd = @("nginx", "-g", "daemon off;"); Env = @("PATH=/usr/bin"); WorkingDir = ""; User = "101" }'
+            .'; [ordered]@{ args = @(Get-DockerCreateArgs -Inspect $inspect -Name "web" -Image "nginx:1.28" -ImageConfig $image) } | ConvertTo-Json -Depth 5 -Compress';
+        $args = $this->pwsh($driver, json_encode($inspect))['args'];
+
+        // Only the env the container added, and no entrypoint or command: the image's own apply.
+        $this->assertContains('MODE=prod', $args);
+        $this->assertNotContains('PATH=/usr/bin', $args);
+        $this->assertNotContains('--entrypoint', $args);
+        $this->assertNotContains('--user', $args);
+        $image = array_search('nginx:1.28', $args, true);
+        $this->assertNotFalse($image);
+        $this->assertSame([], array_slice($args, $image + 1));
+    }
+
+    /** A command the container changed (not the image's) is passed, with the entrypoint it was given at docker run. */
+    public function test_a_changed_command_is_passed_and_an_entrypoint_changed_takes_the_whole_command(): void
+    {
+        $inspect = json_decode(self::INSPECT, true);
+        $inspect[0]['Config']['Entrypoint'] = ['/docker-entrypoint.sh', 'nginx'];
+        $inspect[0]['Config']['Cmd'] = ['-g', 'daemon off;'];
+        $driver = '$image = [pscustomobject]@{ Entrypoint = @("/docker-entrypoint.sh"); Cmd = @("nginx", "-g", "daemon off;"); Env = @(); WorkingDir = ""; User = "101" }'
+            .'; [ordered]@{ args = @(Get-DockerCreateArgs -Inspect $inspect -Name "web" -Image "nginx:1.28" -ImageConfig $image) } | ConvertTo-Json -Depth 5 -Compress';
+        $args = $this->pwsh($driver, json_encode($inspect))['args'];
+
+        // The entrypoint is one flag; the rest of its list comes first in the command, then the container's Cmd.
+        $this->assertSame('/docker-entrypoint.sh', $args[array_search('--entrypoint', $args) + 1]);
+        $image = array_search('nginx:1.28', $args, true);
+        $this->assertSame(['nginx', '-g', 'daemon off;'], array_slice($args, $image + 1));
+    }
 }
