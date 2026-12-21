@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.53.2'
+$AgentVersion = '1.53.3'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -7211,9 +7211,11 @@ function Test-DockerContainerOnHost {
 
 function Get-DockerList {
     # The items of a field of docker inspect: none when the field is null (@($null) would be one empty item).
+    # The comma keeps the array when it has one item: a plain return would unroll it, and the caller's [0] would take the first
+    # character of the string ("/sbin/tini" became "/", the entrypoint of the recreated container; agents 1.48.0 to 1.53.2).
     param ($Value)
 
-    return @($Value | Where-Object { $null -ne $_ })
+    return ,@($Value | Where-Object { $null -ne $_ })
 }
 
 function Test-DockerSameList {
