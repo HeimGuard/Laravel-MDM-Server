@@ -50,7 +50,11 @@ Only with `docker_actions` on in the approved config (the same rule as the pull)
 2. The settings of the container become the arguments of `docker create` on the new image: name, hostname, environment,
    labels, restart policy, the first network, ports, bind mounts and tmpfs, devices, DNS, extra hosts, capabilities, security
    options, privileged, read-only root, memory and CPU limits, log driver and options, user, working directory, tty,
-   stdin, stop signal, healthcheck, entrypoint and command.
+   stdin, stop signal, healthcheck, entrypoint and command. Like Watchtower (`GetCreateConfig`, agents 1.53.2+), only what
+   `docker run` changed is passed: `docker image inspect` of the image the container runs (`Invoke-DockerRecreate`, `-ImageConfig`
+   of `Get-DockerCreateArgs`) gives its defaults, and an environment variable, user, working directory, entrypoint or command
+   equal to them is not passed. The new image brings its own defaults; a changed entrypoint takes the whole command with it.
+   Before 1.53.2 every setting was copied, so a new image with another entrypoint or command ran the old one's defaults.
 3. The container is stopped and renamed to `<name>.mdm-old`. The new one is created with the settings of step 2 and the other
    networks of the container are connected to it, then it is started (if it was running).
 4. The new container must run the new image (its image ID is the one of the pull). Then the old one is removed. Named

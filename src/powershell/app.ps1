@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.53.1'
+$AgentVersion = '1.53.2'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -7216,6 +7216,15 @@ function Get-DockerList {
     return @($Value | Where-Object { $null -ne $_ })
 }
 
+function Test-DockerSameList {
+    # Whether two lists of docker inspect (Entrypoint, Cmd, Env) have the same items in the same order; two empty lists are the same.
+    param ($Left, $Right)
+
+    [string[]]$a = @(Get-DockerList $Left | ForEach-Object { [string]$_ })
+    [string[]]$b = @(Get-DockerList $Right | ForEach-Object { [string]$_ })
+    return ($a.Count -eq $b.Count) -and (($a -join [char]0) -ceq ($b -join [char]0))
+}
+
 function Get-DockerRecreateRefusal {
     # Why a container is not recreated here (null when it can be). What the create below does not carry over is refused,
     # not recreated with a different setting: the container stays as it is.
@@ -7236,6 +7245,9 @@ function Get-DockerRecreateRefusal {
 function Get-DockerCreateArgs {
     # The arguments of docker create that give the same container on another image (the settings of docker inspect).
     # Networks other than the first one are connected afterwards by Invoke-DockerRecreate.
+    # Like Watchtower (GetCreateConfig): only what the container changed at docker run is passed. The defaults of the image it
+    # runs (ImageConfig: docker image inspect of that image, $null when none is known) are not copied as settings, so the new image
+    # brings its own entrypoint, command, environment, user and working directory.
     param (
         $Inspect,
         [Parameter(Mandatory = $true)]
@@ -7243,15 +7255,18 @@ function Get-DockerCreateArgs {
         $Name,
         [Parameter(Mandatory = $true)]
         [string]
-        $Image
+        $Image,
+        $ImageConfig
     )
 
     $config = $Inspect.Config
     $hostConfig = $Inspect.HostConfig
+    $defaults = if ($null -ne $ImageConfig) { $ImageConfig } else { [pscustomobject]@{ Entrypoint = $null; Cmd = $null; Env = $null; WorkingDir = ''; User = '' } }
+    [string[]]$imageEnv = @(Get-DockerList $defaults.Env | ForEach-Object { [string]$_ })
     $flags = [System.Collections.Generic.List[string]]::new()
     $flags.AddRange([string[]]@('--name', $Name))
     if ($config.Hostname -and -not ([string]$Inspect.Id).StartsWith([string]$config.Hostname)) { $flags.AddRange([string[]]@('--hostname', [string]$config.Hostname)) }
-    foreach ($item in (Get-DockerList $config.Env)) { $flags.AddRange([string[]]@('--env', [string]$item)) }
+    foreach ($item in (Get-DockerList $config.Env)) { if ([string]$item -notin $imageEnv) { $flags.AddRange([string[]]@('--env', [string]$item)) } }
     foreach ($property in (Get-DockerList $config.Labels.PSObject.Properties)) { $flags.AddRange([string[]]@('--label', "$($property.Name)=$($property.Value)")) }
 
     $policy = $hostConfig.RestartPolicy
@@ -7295,8 +7310,8 @@ function Get-DockerCreateArgs {
     if ($logType) { $flags.AddRange([string[]]@('--log-driver', $logType)) }
     foreach ($property in (Get-DockerList $hostConfig.LogConfig.Config.PSObject.Properties)) { $flags.AddRange([string[]]@('--log-opt', "$($property.Name)=$($property.Value)")) }
 
-    if ($config.User) { $flags.AddRange([string[]]@('--user', [string]$config.User)) }
-    if ($config.WorkingDir) { $flags.AddRange([string[]]@('--workdir', [string]$config.WorkingDir)) }
+    if ($config.User -and [string]$config.User -ne [string]$defaults.User) { $flags.AddRange([string[]]@('--user', [string]$config.User)) }
+    if ($config.WorkingDir -and [string]$config.WorkingDir -ne [string]$defaults.WorkingDir) { $flags.AddRange([string[]]@('--workdir', [string]$config.WorkingDir)) }
     if ($config.Tty) { $flags.Add('--tty') }
     if ($config.OpenStdin) { $flags.Add('--interactive') }
     if ($config.StopSignal) { $flags.AddRange([string[]]@('--stop-signal', [string]$config.StopSignal)) }
@@ -7315,15 +7330,25 @@ function Get-DockerCreateArgs {
         }
     }
 
-    # The entrypoint is one program; the rest of its list is the first of the command.
+    # Entrypoint and command, only when they differ from the image (Watchtower: a changed entrypoint takes the whole command with it).
+    # The entrypoint is one program for docker's flag; the rest of its list is the first of the command.
     $entrypoint = (Get-DockerList $config.Entrypoint)
     $command = (Get-DockerList $config.Cmd)
-    if ($entrypoint.Count -gt 0) {
-        $flags.AddRange([string[]]@('--entrypoint', [string]$entrypoint[0]))
-        $command = @($entrypoint | Select-Object -Skip 1) + $command
+    $entrypointChanged = -not (Test-DockerSameList $entrypoint $defaults.Entrypoint)
+    $commandChanged = $entrypointChanged -or -not (Test-DockerSameList $command $defaults.Cmd)
+    [System.Collections.Generic.List[string]]$words = @()
+    if ($entrypointChanged) {
+        # An empty entrypoint is set as an empty flag value: the image has one and the container must not.
+        if ($entrypoint.Count -gt 0) {
+            $flags.AddRange([string[]]@('--entrypoint', [string]$entrypoint[0]))
+            $words.AddRange([string[]]@($entrypoint | Select-Object -Skip 1 | ForEach-Object { [string]$_ }))
+        } else {
+            $flags.AddRange([string[]]@('--entrypoint', ''))
+        }
     }
+    if ($commandChanged) { $words.AddRange([string[]]@($command | ForEach-Object { [string]$_ })) }
     $flags.Add($Image)
-    $flags.AddRange([string[]]@($command | ForEach-Object { [string]$_ }))
+    $flags.AddRange([string[]]$words.ToArray())
 
     return [string[]]$flags.ToArray()
 }
@@ -7382,11 +7407,15 @@ function Invoke-DockerRecreate {
     $inspect = ($found -join "`n" | ConvertFrom-Json)[0]
     $refusal = Get-DockerRecreateRefusal -Inspect $inspect
     if ($refusal) { throw "$Container is not recreated by the agent: $refusal" }
+    # The defaults of the image the container runs now (Watchtower reads both images): checked before the container is touched.
+    $ranImage = @(docker image inspect $inspect.Image 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $ranImage.Count -eq 0) { throw "the image $($inspect.Image) that $Container runs is not on this device, its defaults cannot be compared" }
+    $imageConfig = ($ranImage -join "`n" | ConvertFrom-Json)[0].Config
 
     $name = ([string]$inspect.Name).TrimStart('/')
     $wasRunning = [bool]$inspect.State.Running
     $backup = "$name.mdm-old"
-    $createArgs = Get-DockerCreateArgs -Inspect $inspect -Name $name -Image $Image
+    $createArgs = Get-DockerCreateArgs -Inspect $inspect -Name $name -Image $Image -ImageConfig $imageConfig
     $extraNetworks = @($inspect.NetworkSettings.Networks.PSObject.Properties.Name | Select-Object -Skip 1)
 
     if ($wasRunning) { docker stop $name 2>&1 | Out-Null }
@@ -7452,7 +7481,7 @@ function Start-DockerRecreate {
     )
 
     $script:DockerRecreate = @{ Id = $CommandId; Container = $Container; Image = $Image }
-    $script:DockerRecreateJob = Start-AgentJob -Name 'docker' -Functions 'Invoke-DockerRecreate', 'Get-DockerRecreateRefusal', 'Get-DockerCreateArgs', 'Get-DockerList', 'Get-DockerOutputText', 'Restore-DockerContainer' -ArgumentList $Container, $Image -ScriptBlock {
+    $script:DockerRecreateJob = Start-AgentJob -Name 'docker' -Functions 'Invoke-DockerRecreate', 'Get-DockerRecreateRefusal', 'Get-DockerCreateArgs', 'Get-DockerList', 'Test-DockerSameList', 'Get-DockerOutputText', 'Restore-DockerContainer' -ArgumentList $Container, $Image -ScriptBlock {
         param ($Container, $Image)
         Invoke-DockerRecreate -Container $Container -Image $Image
     }
