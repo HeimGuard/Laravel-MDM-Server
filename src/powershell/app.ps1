@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.53.6'
+$AgentVersion = '1.53.7'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -1222,6 +1222,20 @@ function Get-DockerRegistryDigest {
     return $null
 }
 
+function Test-DockerImageHasDigest {
+    # True when this host has the image of the tag in the version the registry served at the collection (`Remote` of Get-DockerImageUpdates):
+    # it was pulled since (by the portal, by hand, by another tool), so the update of the inventory (collected every 6 hours) is done.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Reference,
+        [Parameter(Mandatory = $true)]
+        [string]$Digest
+    )
+
+    [string]$local = (@(docker image inspect --format '{{json .RepoDigests}}' $Reference 2>$null) -join '')
+    return $LASTEXITCODE -eq 0 -and $local.Contains($Digest)
+}
+
 function Get-DockerImageUpdates {
     # Is a newer image published for the tag a container runs (agents 1.46.0+)? The digest of the tag in the registry is compared with the
     # digests this host has for the image (`RepoDigests`). One item per image: Update true / false; an image that cannot be told (built
@@ -1240,7 +1254,7 @@ function Get-DockerImageUpdates {
             [hashtable]$parsed = ConvertFrom-DockerReference -Reference $reference
             [string]$remote = "$(Get-DockerRegistryDigest -Registry $parsed.Registry -Repository $parsed.Repository -Tag $parsed.Tag)"
             if (-not $remote) { continue }
-            [PSCustomObject]@{ Image = $reference; Update = ($localDigests -notcontains $remote) }
+            [PSCustomObject]@{ Image = $reference; Update = ($localDigests -notcontains $remote); Remote = $remote }
         }
         catch {
             # This image cannot be told now; the next collection tries again.
@@ -6227,7 +6241,12 @@ function Get-Report {
         if ($docker -and $Inventory -and $Inventory.docker_images -and $docker.containers) {
             # ImageUpdate: true when a newer image is published for the tag of the container; no field when it is not known (agents 1.46.0+).
             [hashtable]$imageUpdates = @{}
-            foreach ($item in @($Inventory.docker_images)) { $imageUpdates["$($item.Image)"] = [bool]$item.Update }
+            foreach ($item in @($Inventory.docker_images)) {
+                [bool]$update = [bool]$item.Update
+                # Pulled since the collection: no update anymore (a container that still runs the old image is flagged by Get-DockerContainers).
+                if ($update -and $item.Remote -and (Test-DockerImageHasDigest -Reference "$($item.Image)" -Digest "$($item.Remote)")) { $update = $false }
+                $imageUpdates["$($item.Image)"] = $update
+            }
             foreach ($container in @($docker.containers)) {
                 if ($imageUpdates.ContainsKey("$($container.Image)") -and $container.ImageUpdate -ne $true) { $container | Add-Member -NotePropertyName ImageUpdate -NotePropertyValue $imageUpdates["$($container.Image)"] -Force }
             }
