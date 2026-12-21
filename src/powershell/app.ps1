@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.53.3'
+$AgentVersion = '1.53.4'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -6172,10 +6172,13 @@ function Save-CachedInventory {
         [Parameter(Mandatory = $true)]
         $Data,
         [string]
-        $Name = 'inventory'
+        $Name = 'inventory',
+        # Kept when the cache is only corrected (Clear-DockerImageUpdate), so the next collection is not postponed.
+        [datetime]
+        $CollectedAt = (Get-Date)
     )
 
-    Write-AgentFile -Path "$AgentDir/$Name.json" -Text (@{ collected_at = (Get-Date).ToString('o'); agent_version = $AgentVersion; data = $Data } | ConvertTo-Json -Depth 6 -Compress)
+    Write-AgentFile -Path "$AgentDir/$Name.json" -Text (@{ collected_at = $CollectedAt.ToString('o'); agent_version = $AgentVersion; data = $Data } | ConvertTo-Json -Depth 6 -Compress)
 }
 
 function Get-Report {
@@ -7174,6 +7177,28 @@ function Add-DockerQueue {
     return $busy
 }
 
+function Clear-DockerImageUpdate {
+    # A container runs the pulled image now: the cached inventory says Update false for its image (no registry request), the report
+    # is sent soon. The next collection reads it again. Returns true when the cache changed.
+    param (
+        [Parameter(Mandatory = $true)]
+        $Inventory,
+        [Parameter(Mandatory = $true)]
+        [string[]]
+        $Images
+    )
+
+    [bool]$changed = $false
+    foreach ($item in @($Inventory.Data.docker_images)) {
+        if ($Images -contains "$($item.Image)" -and $item.Update) {
+            $item.Update = $false
+            $changed = $true
+        }
+    }
+    if ($changed) { Save-CachedInventory -Data $Inventory.Data -CollectedAt $Inventory.CollectedAt }
+    return $changed
+}
+
 function Start-DockerTask {
     # Starts a docker task taken from the queue (Start-NextUpdate).
     param (
@@ -7502,6 +7527,9 @@ function Sync-DockerRecreate {
     $script:DockerRecreate = $null
     if ($state -eq 'Completed') {
         Write-AgentLog "Recreated $($job.Container) on $($job.Image)"
+        # The image update of the list is read from the inventory (collected every 6 hours): it would show the update until then.
+        if ($null -eq $script:DockerRecreatedImages) { $script:DockerRecreatedImages = [System.Collections.Generic.List[string]]::new() }
+        $script:DockerRecreatedImages.Add([string]$job.Image)
         [void](Send-CommandStatus -Id $job.Id -Status succeeded -Message "Recreated $($job.Container), running $($job.Image)")
     }
     else {
@@ -9836,6 +9864,12 @@ function Start-Agent {
             Sync-DockerPull
             Sync-DockerRecreate
             Start-NextUpdate
+            if ($script:DockerRecreatedImages -and $script:DockerRecreatedImages.Count -gt 0 -and $inventory -and -not $inventoryJob) {
+                [string[]]$recreatedImages = @($script:DockerRecreatedImages)
+                $script:DockerRecreatedImages.Clear()
+                try { if (Clear-DockerImageUpdate -Inventory $inventory -Images $recreatedImages) { $script:ReportSoon = $true } }
+                catch { Write-AgentLog "Docker image update not cleared: $($_.Exception.Message)" -ErrorRecord $_ }
+            }
             Sync-UpdateProgress
             if (Complete-UpdateJob) {
                 # Show what is left right away instead of the pre-update list for 6 hours.
