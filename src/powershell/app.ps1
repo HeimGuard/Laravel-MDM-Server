@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.53.5'
+$AgentVersion = '1.53.6'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -7209,11 +7209,11 @@ function Start-DockerTask {
 
     if ($Task.Kind -eq 'pull') {
         Start-DockerPull -CommandId $Task.Id -Image $Task.Image
-        [void](Send-CommandStatus -Id $Task.Id -Status running -Progress 0 -Message "Pulling $($Task.Image)")
+        [void](Send-CommandStatus -Id $Task.Id -Status running -Message "Pulling $($Task.Image)")
     }
     else {
         Start-DockerRecreate -CommandId $Task.Id -Container $Task.Container -Image $Task.Image
-        [void](Send-CommandStatus -Id $Task.Id -Status running -Progress 0 -Message "Recreating $($Task.Container)")
+        [void](Send-CommandStatus -Id $Task.Id -Status running -Message "Recreating $($Task.Container)")
     }
 }
 
@@ -9045,7 +9045,7 @@ function Invoke-DeviceCommand {
             [bool]$waits = Add-DockerQueue -Kind 'pull' -CommandId $Id -Image $image
             # A waiting task has no progress (the portal shows it as waiting, not as a bar at 0 %).
             if ($waits) { [void](Send-CommandStatus -Id $Id -Status running -Message "Waiting for the Docker task before: pull $image") }
-            else { [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message "Pulling $image") }
+            else { [void](Send-CommandStatus -Id $Id -Status running -Message "Pulling $image") }
         }
         'recreateContainer' {
             # The second step of a container update: the container runs the image it was pulled to. Only with docker_actions on,
@@ -9062,7 +9062,7 @@ function Invoke-DeviceCommand {
             }
             [bool]$waits = Add-DockerQueue -Kind 'recreate' -CommandId $Id -Image $image -Container $container
             if ($waits) { [void](Send-CommandStatus -Id $Id -Status running -Message "Waiting for the Docker task before: recreate $container") }
-            else { [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message "Recreating $container") }
+            else { [void](Send-CommandStatus -Id $Id -Status running -Message "Recreating $container") }
         }
         'pingNow' {
             # Sync of a ping-only device: pinged now. Only an address the server gave this agent
