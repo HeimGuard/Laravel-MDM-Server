@@ -260,6 +260,10 @@ nothing. Invalid definitions are skipped and listed; rules of the feed that disa
 removed. What you switched on or off stays, a rule you added yourself keeps its definition (custom
 over feed over bundled), and a bundled rule the feed replaced comes back when it is dropped.
 
+The daily sync fetches the feed when anything in the manifest changed: the version **or** the hash of any file (the state keeps a `digest` of the
+files). A feed that regenerates its rules every night under the same `version` is therefore taken, and a rule that was corrected there closes its
+findings on the next scan (before, the version alone decided, and a fix of a rule made under the old version never arrived).
+
 - `severity`: `critical`, `high`, `medium`, `low` or `info`; `platform`: `any`, `windows` or `linux`.
 - `when`: a condition `{"field", "op", "value"}`, or `{"all": [...]}`, `{"any": [...]}`,
   `{"not": {...}}` (up to 6 levels, 64 conditions). Operators: `eq`, `ne`, `contains`,

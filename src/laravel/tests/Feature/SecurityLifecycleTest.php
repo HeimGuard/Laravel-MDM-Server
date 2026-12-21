@@ -6,6 +6,7 @@ use App\Livewire\DeviceSecurity;
 use App\Models\Device;
 use App\Models\SecurityFinding;
 use App\Models\SecurityRule;
+use App\Support\SecurityCves;
 use App\Support\SecurityScanner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Collection;
@@ -219,5 +220,50 @@ class SecurityLifecycleTest extends TestCase
         $this->assertSame(1, SecurityScanner::sweep()['resolved']);
         $this->assertCount(0, $this->open());
         $this->assertNotNull(SecurityFinding::query()->first()->resolved_at);
+    }
+
+    /** The rule of the feed for vim as it is generated: by the source package, and xxd (built from vim) is not the editor. */
+    private function vimRule(): SecurityRule
+    {
+        $select = ['all' => [
+            ['field' => 'SourcePackage', 'op' => 'in', 'value' => ['vim']],
+            ['not' => ['all' => [['field' => 'Source', 'op' => 'eq', 'value' => 'dpkg'], ['field' => 'Name', 'op' => 'matches', 'value' => '^xxd$']]]],
+        ]];
+        $cves = [['id' => 'CVE-2026-2001', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['vim' => ['jammy' => ['released', '2:8.2.3995-1ubuntu2.37']]]]];
+
+        return $this->rule(['key' => 'org.cve-vim-test', 'name' => 'vim has known vulnerabilities', 'severity' => 'high', 'when' => $select, 'select' => $select, 'cves' => $cves, 'message' => 'x']);
+    }
+
+    /** server-git: the finding of vim stayed in Security although the editor was not installed on the machine, only xxd of the same source. */
+    public function test_a_finding_of_a_package_that_is_not_installed_any_more_is_resolved(): void
+    {
+        $this->device();
+        $this->vimRule();
+        $os = [['Id' => 'ubuntu', 'Name' => 'Ubuntu', 'Version' => '22.04', 'Codename' => 'jammy']];
+        $vim = ['Name' => 'vim-tiny', 'Version' => '2:8.2.3995-1ubuntu2.36', 'Source' => 'dpkg', 'SourcePackage' => 'vim', 'Origin' => 'Ubuntu'];
+        $xxd = ['Name' => 'xxd', 'Version' => '2:8.2.3995-1ubuntu2.37', 'Source' => 'dpkg', 'SourcePackage' => 'vim', 'Origin' => 'Ubuntu'];
+
+        $this->send(['software' => [$vim, $xxd], 'os' => $os]);
+        $this->assertCount(1, $this->open());
+        $this->assertSame('vim-tiny 2:8.2.3995-1ubuntu2.36', $this->open()->first()->details['Packages'], 'xxd is not part of it');
+        $this->assertSame('update_available', array_values(SecurityCves::affecting($this->vimRule()->definition['cves'], $vim, 'jammy', 'ubuntu'))[0]['status']);
+
+        // vim-tiny is removed, xxd stays: nothing of the editor is left, so the finding is closed (not kept open by a package of the same source).
+        $this->send(['software' => [$xxd], 'os' => $os]);
+        $this->assertCount(0, $this->open());
+        $this->assertNotNull(SecurityFinding::query()->first()->resolved_at);
+
+        // And a machine that never had the editor gets none.
+        $this->send(['software' => [], 'os' => $os]);
+        $this->assertCount(0, $this->open());
+    }
+
+    public function test_xxd_alone_is_never_a_finding_of_vim(): void
+    {
+        $this->device();
+        $this->vimRule();
+        $xxd = ['Name' => 'xxd', 'Version' => '2:8.2.3995-1ubuntu2.36', 'Source' => 'dpkg', 'SourcePackage' => 'vim', 'Origin' => 'Ubuntu'];
+        $this->send(['software' => [$xxd], 'os' => [['Id' => 'ubuntu', 'Name' => 'Ubuntu', 'Version' => '22.04', 'Codename' => 'jammy']]]);
+        $this->assertCount(0, SecurityFinding::query()->get());
     }
 }

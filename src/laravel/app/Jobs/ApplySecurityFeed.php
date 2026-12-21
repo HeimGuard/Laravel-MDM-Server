@@ -20,14 +20,14 @@ class ApplySecurityFeed implements ShouldQueue
 
     public int $timeout = 300;
 
-    public function __construct(public string $run, public string $version, public int $chunks)
+    public function __construct(public string $run, public string $version, public int $chunks, public ?string $digest = null)
     {
         $this->onQueue(SecurityInbox::QUEUE);
     }
 
     public function handle(): void
     {
-        SecurityFeed::applyRun($this->run, $this->version, $this->chunks);
+        SecurityFeed::applyRun($this->run, $this->version, $this->chunks, $this->digest);
     }
 
     /** A killed or crashed job (a timeout) stops the run too. */

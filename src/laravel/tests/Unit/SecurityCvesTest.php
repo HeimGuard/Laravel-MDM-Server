@@ -98,6 +98,28 @@ class SecurityCvesTest extends TestCase
         $this->assertSame('no_fix', $none['CVE-1']['status']);
     }
 
+    public function test_a_library_of_a_source_has_its_own_version_but_the_tracker_fixes_the_one_of_the_source(): void
+    {
+        // libtalloc2 is built from samba: 2:2.6.0+samba4.23.6+dfsg-1ubuntu2.8 is samba 2:4.23.6+dfsg-1ubuntu2.8. Compared as it is, it is below
+        // every fix of samba since 2016, and the finding said "update available" (and offered Update) for a device that is offered nothing.
+        $this->assertSame('2:4.23.6+dfsg-1ubuntu2.8', SecurityCves::sourceVersion('2:2.6.0+samba4.23.6+dfsg-1ubuntu2.8', 'samba'));
+        $this->assertSame('2:4.23.6+dfsg-1ubuntu2.8', SecurityCves::sourceVersion('2:4.23.6+dfsg-1ubuntu2.8', 'samba'), 'a version of the source itself');
+        $this->assertSame('1.2.11.dfsg-2ubuntu9.2', SecurityCves::sourceVersion('1.2.11.dfsg-2ubuntu9.2', 'zlib'));
+        $this->assertSame('2:0.17.1-1', SecurityCves::sourceVersion('2:0.17.1-1', ''));
+
+        $item = ['Name' => 'libtalloc2', 'Version' => '2:2.6.0+samba4.23.6+dfsg-1ubuntu2.8', 'Source' => 'dpkg', 'Origin' => 'Ubuntu', 'SourcePackage' => 'samba'];
+        $cve = fn (string $id, string $fixed) => $this->cve($id, [], ['samba' => ['resolute' => ['released', $fixed]]]);
+
+        $this->assertSame([], SecurityCves::affecting([$cve('CVE-2016-2124', '2:4.5.4+dfsg-1ubuntu1'), $cve('CVE-2022-45141', '2:4.15.13+dfsg-0ubuntu1')], $item, 'resolute'), 'fixed years ago');
+        $this->assertSame([], SecurityCves::affecting([$cve('CVE-1', '2:4.23.6+dfsg-1ubuntu2.8')], $item, 'resolute'), 'fixed in this very build');
+
+        // A real fix the device is not on yet, and a candidate that has it: the update is what to do.
+        $open = SecurityCves::affecting([$cve('CVE-2', '2:4.23.7+dfsg-1ubuntu2.1')], $item, 'resolute');
+        $this->assertSame('update_available', $open['CVE-2']['status']);
+        $offered = SecurityCves::affecting([$cve('CVE-2', '2:4.23.7+dfsg-1ubuntu2.1')], ['Candidate' => '2:2.6.0+samba4.23.7+dfsg-1ubuntu2.1'] + $item, 'resolute');
+        $this->assertSame('update_available', $offered['CVE-2']['status']);
+    }
+
     public function test_g8_imagemagick_with_13_cves_not_in_the_changelog_is_no_fix_available_yet(): void
     {
         $cves = [];
