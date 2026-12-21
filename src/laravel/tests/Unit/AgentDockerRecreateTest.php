@@ -150,4 +150,19 @@ JSON;
         $image = array_search('nginx:1.28', $args, true);
         $this->assertSame(['nginx', '-g', 'daemon off;'], array_slice($args, $image + 1));
     }
+
+    /** dockhand on the host: the entrypoint is one program, so PowerShell's one-item list must stay a list (it became "/" before 1.53.3). */
+    public function test_a_one_item_entrypoint_stays_the_whole_program(): void
+    {
+        $inspect = json_decode(self::INSPECT, true);
+        $inspect[0]['Config']['Entrypoint'] = ['/sbin/tini'];
+        $inspect[0]['Config']['Cmd'] = ['--', '/usr/local/bin/docker-entrypoint.sh'];
+        $driver = '$image = [pscustomobject]@{ Entrypoint = @("/sbin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"); Cmd = $null; Env = @(); WorkingDir = ""; User = "" }'
+            .'; [ordered]@{ args = @(Get-DockerCreateArgs -Inspect $inspect -Name "web" -Image "fnsys/dockhand:latest" -ImageConfig $image) } | ConvertTo-Json -Depth 5 -Compress';
+        $args = $this->pwsh($driver, json_encode($inspect))['args'];
+
+        $this->assertSame('/sbin/tini', $args[array_search('--entrypoint', $args) + 1]);
+        $image = array_search('fnsys/dockhand:latest', $args, true);
+        $this->assertSame(['--', '/usr/local/bin/docker-entrypoint.sh'], array_slice($args, $image + 1));
+    }
 }
