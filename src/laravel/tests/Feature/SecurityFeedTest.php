@@ -105,6 +105,43 @@ class SecurityFeedTest extends TestCase
         $this->assertFalse(SecurityRule::query()->where('key', 'chat')->exists());
     }
 
+    public function test_a_rule_changed_under_the_same_version_is_taken(): void
+    {
+        // The feed regenerates its rules every night and kept the version "2026.12.2" for a week: the fix of a rule
+        // (libfile-*-perl is not file, git-butler is not git) never reached the server, and its findings stayed open.
+        $wide = fn (string $op) => ['rules/a.json' => [$this->rule('wide', ['when' => ['field' => 'Name', 'op' => $op, 'value' => 'git'], 'severity' => 'high'])]];
+        $this->repository('2026.12.2', $wide('contains'));
+        $this->assertSame(1, SecurityFeed::sync()['added']);
+
+        // Nothing changed: only the manifest is fetched again.
+        $this->repository('2026.12.2', $wide('contains'));
+        SecurityFeed::sync();
+        Http::assertSentCount(1);
+        $this->assertSame('contains', SecurityRule::query()->where('key', 'wide')->first()->definition['when']['op']);
+
+        // The same version, a narrower rule: the manifest lists another hash, so the feed is taken.
+        $this->repository('2026.12.2', $wide('eq'));
+        $state = SecurityFeed::sync();
+        $this->assertTrue($state['ok']);
+        $this->assertSame(1, $state['updated']);
+        $this->assertSame('eq', SecurityRule::query()->where('key', 'wide')->first()->definition['when']['op']);
+    }
+
+    public function test_a_state_saved_before_the_digest_existed_takes_the_feed_once(): void
+    {
+        $this->repository('1', ['rules/a.json' => $this->rule('alpha')]);
+        SecurityFeed::sync();
+        $state = SecurityFeed::state();
+        unset($state['digest']);
+        \SteelAnts\LaravelBoilerplate\Models\Setting::query()->whereNull('settable_id')->where('index', SecurityFeed::SETTING)->update(['value' => json_encode($state)]);
+
+        $this->repository('1', ['rules/a.json' => $this->rule('alpha')]);
+        SecurityFeed::sync();
+        // The manifest and its file: fetched although the version is the same.
+        Http::assertSentCount(2);
+        $this->assertNotNull(SecurityFeed::state()['digest']);
+    }
+
     public function test_nothing_changes_when_the_repository_is_not_what_the_manifest_says(): void
     {
         $this->repository('1', ['rules/a.json' => $this->rule('alpha')]);

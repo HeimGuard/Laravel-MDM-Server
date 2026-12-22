@@ -57,7 +57,7 @@ class SecurityFeed
         return $url;
     }
 
-    /** What the last run did: version, checked_at, ok, added, updated, removed, skipped, error. */
+    /** What the last run did: version, digest (of the files of the manifest), checked_at, ok, added, updated, removed, skipped, error. */
     public static function state(): array
     {
         $value = Setting::query()->whereNull('settable_id')->where('index', self::SETTING)->value('value');
@@ -90,7 +90,10 @@ class SecurityFeed
 
         try {
             $manifest = self::manifest(self::fetch("$base/manifest.json"));
-            if (! $force && ($previous['ok'] ?? false) && ($previous['version'] ?? null) === $manifest['version']) {
+            // The version alone is not a change: the feed regenerates its rules every night under the same version
+            // ("2026.12.2" for a week), so what the manifest lists (the hash of every file) says whether there is anything new.
+            $digest = self::digest($manifest['files']);
+            if (! $force && ($previous['ok'] ?? false) && ($previous['version'] ?? null) === $manifest['version'] && ($previous['digest'] ?? null) === $digest) {
                 return self::remember($state);
             }
 
@@ -102,7 +105,7 @@ class SecurityFeed
             foreach (array_chunk($manifest['files'], self::CHUNK_FILES, true) as $index => $files) {
                 $jobs[] = new FetchSecurityFeedChunk($run, $index, $files);
             }
-            $jobs[] = new ApplySecurityFeed($run, $manifest['version'], count($jobs));
+            $jobs[] = new ApplySecurityFeed($run, $manifest['version'], count($jobs), $digest);
             Bus::chain($jobs)->dispatch();
 
             return self::state();
@@ -145,7 +148,7 @@ class SecurityFeed
     }
 
     /** Applies the chunks of a run in one go, when every one of them was fetched and checked. */
-    public static function applyRun(string $run, string $version, int $chunks): void
+    public static function applyRun(string $run, string $version, int $chunks, ?string $digest = null): void
     {
         try {
             if (self::aborted($run)) {
@@ -174,7 +177,7 @@ class SecurityFeed
             }
 
             self::remember([
-                'checked_at' => now()->toIso8601String(), 'version' => $version, 'ok' => true, 'error' => null,
+                'checked_at' => now()->toIso8601String(), 'version' => $version, 'digest' => $digest, 'ok' => true, 'error' => null,
                 'added' => $result['added'], 'updated' => $result['updated'], 'removed' => $result['removed'], 'skipped' => array_slice($result['skipped'], 0, 20),
             ]);
         } catch (Throwable $e) {
@@ -182,6 +185,14 @@ class SecurityFeed
         } finally {
             self::disk()->deleteDirectory(self::dir($run));
         }
+    }
+
+    /** What the manifest lists as one value: it changes with any file of the feed, whatever its version says. */
+    public static function digest(array $files): string
+    {
+        ksort($files);
+
+        return hash('sha256', json_encode($files));
     }
 
     /** A run failed: the other jobs of it do nothing and the state shows why; nothing was applied. */
