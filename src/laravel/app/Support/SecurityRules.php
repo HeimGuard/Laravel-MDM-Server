@@ -567,12 +567,21 @@ class SecurityRules
      * (the third part is the patch level * 1000 + 150 for a final release): compared as 3.11.9150 it is above every fix of the 3.11 line
      * (3.11.10 ...), so no CVE of Python 3.11 was ever found on a Windows PC.
      *
+     * The package of the Microsoft Store writes "3.12.2800.0" for 3.12.10: the third part is patch * 256 + 240 (a final
+     * release). Compared as 3.12.2800 it is above every fix of the 3.12 line, so those CVEs were never found.
+     *
      * @param  array<int, array>  $items
      * @return array<int, array>
      */
     public static function withProjectVersion(array $items): array
     {
         return array_map(function ($item) {
+            if (is_array($item) && strtolower((string) ($item['Source'] ?? '')) === 'appx'
+                && preg_match('/^PythonSoftwareFoundation\.Python\.\d/i', trim((string) ($item['Name'] ?? '')))
+                && preg_match('/^(\d+\.\d+)\.(\d{3,5})\.\d+$/', trim((string) ($item['Version'] ?? '')), $m)
+                && ((int) $m[2] & 0xF0) === 0xF0) {
+                return array_merge($item, ['Version' => $m[1].'.'.((int) $m[2] >> 8)]);
+            }
             if (! is_array($item) || ! str_starts_with(strtolower((string) ($item['Source'] ?? '')), 'registry')
                 || ! preg_match('/^python \d+\.\d+(?!\d)/i', trim((string) ($item['Name'] ?? '')))
                 || ! preg_match('/^(\d+\.\d+)\.(\d{4,5})\.\d+$/', trim((string) ($item['Version'] ?? '')), $m)) {

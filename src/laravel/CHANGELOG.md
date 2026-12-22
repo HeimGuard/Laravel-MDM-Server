@@ -12,6 +12,9 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - The list of containers in the Docker tab is sorted by name (stopped containers are no longer first).
 
 ### Fixed
+- Security: no CVEs for the Ubuntu packages that only install a snap (`firefox 1:1snap1-...`: thousands of false critical CVEs) and for a snap whose version is not a number (`chromium-ffmpeg`).
+- Security: a container image whose tag has no release with the fix is no longer *update available* (nothing offers that update); the finding says to use a newer tag.
+- Security: Python from the Microsoft Store is judged by its real version (`3.12.2800.0` is 3.12.10); the CVEs fixed in later 3.12 releases were not found.
 - Agent 1.53.7: an image that was pulled (by the portal, by hand or by another tool) is no longer reported as having a newer version until the next inventory (up to 6 hours): every report checks the image of the host against the digest the registry served. A container that still runs the old image stays an update. Not run: `pwsh` is not available where this was written.
 - Agent 1.53.6: the command that works now is listed first with a moving bar (a Docker pull or recreation has no percent, so no `0 %`); the commands waiting in the queue come after it.
 - Agent 1.53.5: commands that wait in the queue of the agent behind the running one (updates, Docker pulls and recreations) are shown as waiting (grey bar, no `0 %`); only the running one has a moving bar. Not run: `pwsh` is not available where this was written.
