@@ -7,12 +7,17 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Agent 1.54.0 reports Windows Update CVE IDs and KBs. The update shield uses those IDs across display languages.
+
 ### Changed
 - Docker updates have one *Install* button (the separate *Recreate* button is gone). It pulls the newer image and, when the pull is done, recreates the container on it; when the image is on the device already (pulled before, recreation failed), it only recreates. *Install all* does the same for every container.
 - The list of containers in the Docker tab is sorted by name (stopped containers are no longer first).
 
 ### Fixed
 - A long job (security feed, rescan) of an installation with the redis queue was handed to a second worker after 90 s and failed with *has been attempted too many times*; the image now sets `REDIS_QUEUE_RETRY_AFTER` like it sets the one of the database queue.
+- Security: no CVEs for the Ubuntu packages that only install a snap (`firefox 1:1snap1-...`: thousands of false critical CVEs) and for a snap whose version is not a number (`chromium-ffmpeg`).
+- Security: a container image whose tag has no release with the fix is no longer *update available* (nothing offers that update); the finding says to use a newer tag.
+- Security: Python from the Microsoft Store is judged by its real version (`3.12.2800.0` is 3.12.10); the CVEs fixed in later 3.12 releases were not found.
 - Agent 1.53.7: an image that was pulled (by the portal, by hand or by another tool) is no longer reported as having a newer version until the next inventory (up to 6 hours): every report checks the image of the host against the digest the registry served. A container that still runs the old image stays an update. Not run: `pwsh` is not available where this was written.
 - Agent 1.53.6: the command that works now is listed first with a moving bar (a Docker pull or recreation has no percent, so no `0 %`); the commands waiting in the queue come after it.
 - Agent 1.53.5: commands that wait in the queue of the agent behind the running one (updates, Docker pulls and recreations) are shown as waiting (grey bar, no `0 %`); only the running one has a moving bar. Not run: `pwsh` is not available where this was written.

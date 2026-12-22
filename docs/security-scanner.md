@@ -111,7 +111,7 @@ package owns (dpkg file lists, `rpm -qf` asks the database only), the first four
 **Containers** (agents 1.42.0+, `Get-DockerSoftware`): the running containers are software too, `Source` `docker`: one item per image with a version, `Name` the short
 name of the image (`nginx` of `ghcr.io/acme/nginx:1.27.1-alpine`), `Version` from the tag (`1.27.1`), or, when the tag is no version (`latest`), from the
 `NAME_VERSION` variable the image sets (`NGINX_VERSION` of the official nginx); `Publisher` is the repository. Images pinned by digest and images
-without a version are skipped. A tag of one or two numbers (`mysql:8.0`, `redis:7-alpine`) is a series, not a build: it is judged as the newest patch of the series (a CVE counts only when no release of the series fixes it), a full version (`8.0.45`) as it is. Nothing is run inside a container (`docker ps`, `docker image inspect`). The packages inside an image (apt in the container) are not read.
+without a version are skipped. A tag of one or two numbers (`mysql:8.0`, `redis:7-alpine`) is a series, not a build: it is judged as the newest patch of the series (a CVE counts only when no release of the series fixes it), a full version (`8.0.45`) as it is. A CVE of an image is never *update available* (pulling the same tag does not bring the fix): it is *no update source* (a fixed version is known) or *no fix available yet*, and the finding says to use a newer tag. Nothing is run inside a container (`docker ps`, `docker image inspect`). The packages inside an image (apt in the container) are not read.
 
 The CVE rules see these items like any software (`Name`, `Version`): a version is compared with the ranges of the CVE (`SecurityCves::upstream`), a
 item without a version (an AppImage whose name has none) cannot be judged and is only listed. The remediation of a `portable` finding says to replace
@@ -152,6 +152,8 @@ The headers, tools, perf, bpftool and libc headers built from the kernel source 
 `bpftool`) are not loaded, so the CVEs of the kernel are not a finding of them. The links of a finding of CVEs are the NVD pages of the CVEs it lists
 (at most 10), not the links of the rule, which are the same for every device; a finding of a rule that covers many packages is titled by the source
 package (`qemu: known vulnerabilities`).
+
+A package of Ubuntu that only installs a snap (version `1snap1-...`: `firefox`, `chromium-browser`) holds no program and has no CVEs; the snap is judged. A version that does not start with a number (`chromium-ffmpeg` `Oct02-...`) is not compared with any fix. Python from the Microsoft Store (`3.12.2800.0`) is judged as the version of the project (3.12.10).
 
 Kernel builds that are installed but **not running** (`linux-image-7.0.0-22-generic`, `linux-headers-7.0.0-22`, `linux-tools-7.0.0-22`: another build than `uname -r` of the `os` item) are not judged by the CVEs of the kernel; they are old packages to remove (`sudo apt autoremove --purge`), not a hole.
 
