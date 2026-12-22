@@ -12,6 +12,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - The list of containers in the Docker tab is sorted by name (stopped containers are no longer first).
 
 ### Fixed
+- A long job (security feed, rescan) of an installation with the redis queue was handed to a second worker after 90 s and failed with *has been attempted too many times*; the image now sets `REDIS_QUEUE_RETRY_AFTER` like it sets the one of the database queue.
 - Agent 1.53.7: an image that was pulled (by the portal, by hand or by another tool) is no longer reported as having a newer version until the next inventory (up to 6 hours): every report checks the image of the host against the digest the registry served. A container that still runs the old image stays an update. Not run: `pwsh` is not available where this was written.
 - Agent 1.53.6: the command that works now is listed first with a moving bar (a Docker pull or recreation has no percent, so no `0 %`); the commands waiting in the queue come after it.
 - Agent 1.53.5: commands that wait in the queue of the agent behind the running one (updates, Docker pulls and recreations) are shown as waiting (grey bar, no `0 %`); only the running one has a moving bar. Not run: `pwsh` is not available where this was written.

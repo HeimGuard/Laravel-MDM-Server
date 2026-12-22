@@ -94,7 +94,8 @@ RUN rm -rf tests .env .env.example phpunit.xml \
 
 USER app
 
-# DB_QUEUE_RETRY_AFTER: seconds before a reserved job of the database queue is handed to another worker; it must be longer than the longest
+# DB_QUEUE_RETRY_AFTER, REDIS_QUEUE_RETRY_AFTER: seconds before a reserved job is handed to another worker (each queue connection has its own
+# variable, QUEUE_CONNECTION=database or redis); it must be longer than the longest
 # job timeout (RescanSecurity 1800 s), the default 90 s ran the 300 s steps of the feed twice ("has been attempted too many times").
 ENV APP_NAME=HeimGuard \
     APP_ENV=production \
@@ -103,6 +104,7 @@ ENV APP_NAME=HeimGuard \
     SCHEDULER_ENABLED=true \
     QUEUE_ENABLED=true \
     DB_QUEUE_RETRY_AFTER=1860 \
+    REDIS_QUEUE_RETRY_AFTER=1860 \
     SYSLOG_ENABLED=true
 
 VOLUME ["/var/www/storage"]
