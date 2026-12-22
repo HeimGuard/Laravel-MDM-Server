@@ -254,10 +254,13 @@ class SecurityCves
                     return null;
                 }
                 if ($status === 'released' && $fixed !== '') {
-                    if ($version !== '' && DpkgVersion::compare($version, $fixed) >= 0) {
+                    // The tracker fixes the version of the source package; a library the source bundles has a version of its own
+                    // (libtalloc2 2:2.6.0+samba4.23.6+dfsg-1ubuntu2.8 is samba 2:4.23.6+dfsg-1ubuntu2.8).
+                    $built = self::sourceVersion($version, $source);
+                    if ($built !== '' && DpkgVersion::compare($built, $fixed) >= 0) {
                         return null;
                     }
-                    if ($candidate !== '' && DpkgVersion::compare($candidate, $fixed) >= 0) {
+                    if ($candidate !== '' && DpkgVersion::compare(self::sourceVersion($candidate, $source), $fixed) >= 0) {
                         return ['status' => 'update_available', 'fixed' => $fixed];
                     }
 
@@ -297,6 +300,20 @@ class SecurityCves
         }
 
         return ['status' => $origin === 'dpkg/status' && ! $offered ? 'no_source' : 'no_fix', 'fixed' => $fixed];
+    }
+
+    /**
+     * The version of the source package a binary was built from, when the binary has one of its own: samba builds libtalloc2, libtevent,
+     * libldb and libtdb as "2:2.6.0+samba4.23.6+dfsg-1ubuntu2.8", the source is "2:4.23.6+dfsg-1ubuntu2.8" (the project version follows
+     * the name of the source after a plus). Any other version is the version of the source.
+     */
+    public static function sourceVersion(string $version, string $source): string
+    {
+        if ($source !== '' && preg_match('/^(\d+:)?[^+]+\+'.preg_quote($source, '/').'(\d[^+\-]*)(.*)$/i', trim($version), $m)) {
+            return $m[1].$m[2].$m[3];
+        }
+
+        return trim($version);
     }
 
     /** Whether a dpkg version carries a security revision of the distribution (-1ubuntu2.36, -0ubuntu0.22.04.1, ~deb11u5, +deb12u3). */
