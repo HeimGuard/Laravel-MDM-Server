@@ -14,6 +14,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - The list of containers in the Docker tab is sorted by name (stopped containers are no longer first).
 
 ### Fixed
+- A long job (security feed, rescan) of an installation with the redis queue was handed to a second worker after 90 s and failed with *has been attempted too many times*; the image now sets `REDIS_QUEUE_RETRY_AFTER` like it sets the one of the database queue.
 - Security feed: the daily sync took the rules only when the `version` of `manifest.json` changed, and the feed regenerates its rules every night under the same version (`2026.12.2` for a week). A corrected rule never arrived: findings that the feed had stopped making (`libfile-*-perl` as `file`, `git-butler` as `git`, hundreds of rows of Security) stayed open. The sync now also compares the hashes of the files of the manifest; the first sync after the update takes the current feed.
 - Security: a library built from a bigger source (`libtalloc2 2:2.6.0+samba4.23.6+dfsg-1ubuntu2.8` is samba `2:4.23.6+dfsg-1ubuntu2.8`) was compared with the fixes of the source by its own version, so every old CVE of samba was *update available* (critical, with an Update button for an update nobody offered). The version of the source is taken from the name of the build.
 - Security feed 2026.12.3: `mysql-common` (a config package of `mysql-defaults` with the version 5.8) is no longer a MySQL server with three CVEs.
