@@ -7,6 +7,8 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Agent 1.54.0 reports Windows Update CVE IDs and KBs. The update shield uses those IDs across display languages.
+
 ### Changed
 - Docker updates have one *Install* button (the separate *Recreate* button is gone). It pulls the newer image and, when the pull is done, recreates the container on it; when the image is on the device already (pulled before, recreation failed), it only recreates. *Install all* does the same for every container.
 - The list of containers in the Docker tab is sorted by name (stopped containers are no longer first).

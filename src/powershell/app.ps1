@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.53.7'
+$AgentVersion = '1.54.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -486,10 +486,17 @@ function Get-WindowsUpdate {
     $UpdateSession = New-Object -ComObject Microsoft.Update.Session
     $UpdateSearcher = $UpdateSession.CreateUpdateSearcher()
     # The same updates Install-WindowsUpdate installs: software and drivers, not hidden.
-    $Updates = $UpdateSearcher.Search('IsInstalled=0 and IsHidden=0').Updates
+    $searchResult = $UpdateSearcher.Search('IsInstalled=0 and IsHidden=0')
+    if ($searchResult.ResultCode -ne 2) { throw 'Incomplete Windows Update search' }
+    $Updates = $searchResult.Updates
 
     return $Updates | ForEach-Object {
+        [string[]]$updateCves = @()
+        try { $updateCves = @($_.CveIDs | Where-Object { $_ -match '^CVE-[0-9]{4}-[0-9]{4,}$' } | Sort-Object -Unique) } catch { }
         [PSCustomObject]@{
+            Revision       = $_.Identity.RevisionNumber
+            KBs            = @($_.KBArticleIDs | ForEach-Object { "KB$_" })
+            CveIds         = $updateCves
             # installUpdate installs a single update by this id.
             Id             = $_.Identity.UpdateID
             Title          = $_.Title
@@ -5617,7 +5624,7 @@ function Start-InventoryCollection {
             try { $packages += @(Get-FlatpakUpdates) } catch { }
             try { $packages += @(Get-SnapUpdates) } catch { }
         } else {
-            try { $data['os_updates'] = @(Get-WindowsUpdate) } catch { }
+            try { $data['os_updates'] = @(Get-WindowsUpdate) } catch { $data['os_updates_error'] = $_.Exception.Message }
             try { $packages += @(Get-WingetUpdates | Select-Object -Property Id, Version, Avaliable, Source, Scope) } catch { }
             try { $packages += @(Get-ChromeUpdate -Known $packages) } catch { }
         }

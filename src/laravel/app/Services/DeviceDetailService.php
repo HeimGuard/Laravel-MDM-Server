@@ -82,7 +82,11 @@ class DeviceDetailService
             'activeTab' => in_array($wanted, $tabs, true) ? $wanted : ($tabs[0] ?? null),
             'diskCards' => collect($diskHealth['disks'] ?? [])->map(fn ($disk) => ['disk' => $disk, 'health' => $disk['Health'] ?? 'unknown', 'values' => self::diskValues($disk)])->all(),
             // Lowercase search text per row, for the client-side filter.
-            'osSearch' => array_map(fn ($update) => strtolower($update['Title'] ?? ''), $device->updates),
+            'osSearch' => array_map(fn ($update) => strtolower(implode(' ', [
+                $update['Title'] ?? '',
+                implode(' ', array_filter((array) ($update['KBs'] ?? []), 'is_string')),
+                $device->cvesFixedByWindowsUpdate($update) ?? '',
+            ])), $device->updates),
             'appSearch' => array_map(fn ($update) => strtolower(($update['Id'] ?? '').' '.($update['Source'] ?? '')), $device->apps_packages_updates),
             'moduleSearch' => array_map(fn ($module) => strtolower(($module['Name'] ?? '').' '.($module['Edition'] ?? '').' '.($module['User'] ?? '')), $moduleUpdates),
             'containerSearch' => array_map(fn ($container) => strtolower(($container['Name'] ?? '').' '.($container['Image'] ?? '')), $containerUpdates),

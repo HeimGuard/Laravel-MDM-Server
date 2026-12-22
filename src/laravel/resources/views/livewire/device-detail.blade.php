@@ -341,15 +341,22 @@
                             @foreach ($selectedDevice->updates as $update)
                                 @php $deferred = \App\Services\DeviceDetailService::deferredUpdate($update['Status']); @endphp
                                 <li class="list-group-item d-flex align-items-center gap-2 {{ $deferred ? 'text-body-secondary' : '' }}" wire:key="os-update-{{ $loop->index }}" x-show="!search || @js($osSearch[$loop->index]).includes(search.toLowerCase())">
-                                    <span class="flex-grow-1 min-w-0 text-break">
+                                    <div class="flex-grow-1 min-w-0 text-break">
                                         @if ($deferred)
                                             <i class="{{ $deferred['icon'] }} me-2" title="{{ $deferred['title'] }}"></i>
                                         @endif
                                         {{ $update['Title'] }}
-                                        @if (($fixed = ($selectedDevice->platform === 'windows' ? $selectedDevice->cvesFixedByWindowsUpdate((string) $update['Title']) : $selectedDevice->cvesFixedByUpdate(strtok((string) $update['Title'], ' ')))) !== null)
-                                            <i class="fas fa-shield-alt text-danger ms-1" title="{{ $fixed !== '' ? __('This update fixes known vulnerabilities: :cves', ['cves' => $fixed]) : __('Fixes a vulnerability') }}" aria-label="{{ __('Fixes a vulnerability') }}"></i>
+                                        @if (($fixed = ($selectedDevice->platform === 'windows' ? $selectedDevice->cvesFixedByWindowsUpdate($update) : $selectedDevice->cvesFixedByUpdate(strtok((string) $update['Title'], ' ')))) !== null)
+                                            @if ($selectedDevice->platform === 'windows')
+                                                <details class="small mt-1">
+                                                    <summary><i class="fas fa-shield-alt text-danger"></i> Windows Update · {{ count(explode(', ', $fixed)) }} CVE</summary>
+                                                    <span>{{ $fixed }}</span>
+                                                </details>
+                                            @else
+                                                <i class="fas fa-shield-alt text-danger ms-1" title="{{ $fixed !== '' ? __('This update fixes known vulnerabilities: :cves', ['cves' => $fixed]) : __('Fixes a vulnerability') }}" aria-label="{{ __('Fixes a vulnerability') }}"></i>
+                                            @endif
                                         @endif
-                                    </span>
+                                    </div>
                                     <span class="flex-shrink-0">
                                         @if ($deferred)
                                             <x-badge color="secondary" title="{{ $deferred['title'] }}" variant="subtle">{{ $deferred['label'] }}</x-badge>
