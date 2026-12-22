@@ -474,6 +474,12 @@ class DeviceCommand extends Model
      * finished update ("Done, restart required" becomes "Restart required").
      */
     /** The message with the meaning of winget exit codes (App\Support\WingetCodes). */
+    /** The agent has the command in its queue behind another one (agents 1.53.5+: "Waiting for ..." without a progress): it does not work on it yet. */
+    public function getWaitingAttribute(): bool
+    {
+        return $this->status === 'running' && $this->progress === null && str_starts_with((string) $this->message, 'Waiting for');
+    }
+
     public function getDisplayMessageAttribute(): ?string
     {
         return WingetCodes::explain($this->message);

@@ -227,7 +227,8 @@
     @if ($onItsWay->isNotEmpty())
         {{-- The device's commands on their way, and the wakes / pings other agents do for it (like a restart, with a progress bar). --}}
         <div class="vstack gap-2 mt-3">
-            @foreach ($onItsWay as $command)
+            {{-- The command that works now (the moving bar) first, the ones waiting in the queue of the agent after it, each in the order it came. --}}
+            @foreach ($onItsWay->sortBy(fn ($command) => [$command->waiting || $command->status === 'queued' ? 1 : 0, $command->id])->values() as $command)
                 <div class="d-flex align-items-center gap-2" wire:key="active-command-{{ $command->id }}">
                     <div class="flex-grow-1 min-w-0">@include('partials.device.command-progress', ['command' => $command, 'note' => $relayNotes[$command->id] ?? null])</div>
                     @if (! $command->active)

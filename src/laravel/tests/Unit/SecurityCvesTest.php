@@ -518,4 +518,51 @@ class SecurityCvesTest extends TestCase
         $this->assertSame(['CVE-2026-7'], $this->ids(SecurityCves::affecting([$cve], $items[0], null)));
         $this->assertSame([], $this->ids(SecurityCves::affecting([$cve], ['Version' => '3.11.9150.0'] + $items[0], null)), 'the raw version hid the CVE');
     }
+
+    public function test_the_package_that_only_installs_a_snap_has_no_cves(): void
+    {
+        $cve = $this->cve('CVE-2026-20', [[null, '150.0', null]]);
+        $firefox = ['Name' => 'firefox', 'Version' => '1:1snap1-0ubuntu7', 'Source' => 'dpkg', 'Origin' => 'Ubuntu'];
+
+        $this->assertSame([], SecurityCves::affecting([$cve], $firefox, 'resolute', 'ubuntu'));
+        // A real package of the same name is judged as before.
+        $this->assertSame(['CVE-2026-20'], $this->ids(SecurityCves::affecting([$cve], ['Version' => '140.0+build1-0ubuntu1'] + $firefox, 'resolute', 'ubuntu')));
+    }
+
+    public function test_a_version_that_is_not_a_number_is_not_below_a_fix(): void
+    {
+        $cve = $this->cve('CVE-2026-21', [[null, '8.0', null]]);
+        $snap = ['Name' => 'chromium-ffmpeg', 'Version' => 'Oct02-Aug25-127365-May18-etc', 'Source' => 'snap'];
+
+        $this->assertSame([], SecurityCves::affecting([$cve], $snap, null));
+        $this->assertSame(['CVE-2026-21'], $this->ids(SecurityCves::affecting([$cve], ['Version' => 'v7.1'] + $snap, null)));
+        $this->assertSame(['CVE-2026-21'], $this->ids(SecurityCves::affecting([$cve], ['Version' => 'n7.1'] + $snap, null)));
+    }
+
+    public function test_an_image_whose_tag_has_no_fix_is_not_update_available(): void
+    {
+        $image = ['Name' => 'mariadb', 'Version' => '11.1', 'Source' => 'docker'];
+        // The fixed version is known (end excluding), or only the last vulnerable one (end including).
+        foreach ([['11.0.0', '11.4.10', null], ['11.0.0', null, '11.4.9']] as $i => $range) {
+            $affecting = SecurityCves::affecting([$this->cve('CVE-2026-22', [$range])], $image, null);
+
+            $this->assertSame(['no_source', 'no_fix'][$i], $affecting['CVE-2026-22']['status']);
+            $text = SecurityCves::remediation([$image], $affecting);
+            $this->assertStringContainsString('newer tag', $text);
+            $this->assertStringContainsString('mariadb:11.1', $text);
+            $this->assertStringNotContainsString('uninstall', $text);
+        }
+    }
+
+    public function test_python_of_the_microsoft_store_is_judged_by_the_version_of_the_project(): void
+    {
+        $items = SecurityRules::withProjectVersion([
+            ['Name' => 'PythonSoftwareFoundation.Python.3.12', 'Version' => '3.12.2800.0', 'Source' => 'appx'],
+            ['Name' => 'PythonSoftwareFoundation.Python.3.11', 'Version' => '3.11.2544.0', 'Source' => 'appx'],
+        ]);
+
+        $this->assertSame(['3.12.10', '3.11.9'], array_column($items, 'Version'));
+        $cve = $this->cve('CVE-2026-23', [[null, '3.12.11', null]]);
+        $this->assertSame(['CVE-2026-23'], $this->ids(SecurityCves::affecting([$cve], $items[0], null)));
+    }
 }

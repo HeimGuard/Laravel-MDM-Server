@@ -180,6 +180,9 @@ class SecurityCves
         }
         $found = [];
         $dpkg = strtolower((string) ($item['Source'] ?? '')) === 'dpkg';
+        if ($dpkg && self::isSnapTransitional($item)) {
+            return [];
+        }
         $changelog = strtolower((string) ($item['FixedCves'] ?? ''));
         foreach ($cves as $cve) {
             if (! isset($cve['id'])) {
@@ -203,6 +206,25 @@ class SecurityCves
         }
 
         return $found;
+    }
+
+    /**
+     * A package of Ubuntu that only installs the snap of the same name (firefox 1:1snap1-0ubuntu7, chromium-browser
+     * 2:1snap1-0ubuntu4): it holds no program, and its version "1snap1" is below every fix the project ever made
+     * (thousands of CVEs of Firefox). The program is the snap, an item of its own.
+     */
+    private static function isSnapTransitional(array $item): bool
+    {
+        return (bool) preg_match('/^(?:\d+:)?1snap\d+-/', trim((string) ($item['Version'] ?? '')));
+    }
+
+    /**
+     * Whether a version starts with a number (after "v", "n", "version-", "release-"): a snap may call its content
+     * anything (chromium-ffmpeg "Oct02-Aug25-127365-May18-etc"), and such a text is not below or above any fix.
+     */
+    private static function isNumbered(string $version): bool
+    {
+        return (bool) preg_match('/^(?:(?:v|n|ver\.?|version|release)[ _-]?)?\d/i', $version);
     }
 
     /** @return array{status: string, fixed: ?string}|null null when the package is not affected */
@@ -305,7 +327,7 @@ class SecurityCves
     {
         $version = self::seriesNewest(trim((string) ($item['Version'] ?? '')), $item);
         $order = fn ($a, $b) => SecurityRules::versionOrder($a, $b) ?? 0;
-        if ($version === '' || SecurityRules::versionOrder($version, '0') === null || ! self::inRanges($cve['ranges'] ?? [], $version, $order)) {
+        if (! self::isNumbered($version) || SecurityRules::versionOrder($version, '0') === null || ! self::inRanges($cve['ranges'] ?? [], $version, $order)) {
             return null;
         }
 
@@ -330,6 +352,11 @@ class SecurityCves
                 return ['status' => 'update_available', 'fixed' => $fixed];
             }
 
+            return ['status' => $fixed !== null ? 'no_source' : 'no_fix', 'fixed' => $fixed];
+        }
+
+        // An image is not updated in place: its tag has no release with the fix (seriesNewest), and nothing offers one.
+        if (strtolower((string) ($item['Source'] ?? '')) === 'docker') {
             return ['status' => $fixed !== null ? 'no_source' : 'no_fix', 'fixed' => $fixed];
         }
 
@@ -542,7 +569,11 @@ class SecurityCves
         }
         if (in_array('no_source', $statuses, true) && ! in_array('modified', $statuses, true)) {
             $fixed = array_values(array_unique(array_filter(array_column(array_filter($affecting, fn ($cve) => ($cve['status'] ?? '') === 'no_source'), 'fixed'))));
-            if (self::isWindowsSoftware($first)) {
+            if ($source === 'docker') {
+                $lines[] = 'No release of the image tag '.($first['Name'] ?? '').':'.($first['Version'] ?? '').' has the fix'
+                    .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
+                    .'run the container from a newer tag of the image (change the tag in the compose file or the run command; pulling the same tag does not help).';
+            } elseif (self::isWindowsSoftware($first)) {
                 $lines[] = 'No update of this software is offered on the device (winget, Windows Update)'
                     .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
                     .'install a current version from the vendor, or uninstall it if it is not needed.';
@@ -560,6 +591,9 @@ class SecurityCves
             $lines[] = 'The channel of the snap ('.($first['Channel'] ?? '').') has no fixed version: switch to a newer track that has it (snap info '.$name.' lists them; sudo snap refresh '.$name.' --channel=<track>/stable), or remove the snap if it is not needed.';
         } elseif (in_array('no_fix', $statuses, true) && array_filter($items, fn ($item) => self::isKernelImage($item))) {
             $lines[] = 'The distribution has not released a fixed kernel yet: nothing to remove (this is the running kernel). Install it when it comes (sudo apt update && sudo apt upgrade, then reboot), use Livepatch / Ubuntu Pro if it covers the kernel, and keep untrusted users and workloads off the machine meanwhile.';
+        } elseif (in_array('no_fix', $statuses, true) && $source === 'docker') {
+            $lines[] = 'No release of the image tag '.($first['Name'] ?? '').':'.($first['Version'] ?? '').' is known to have the fix: look for a newer tag of the image '
+                .'(change the tag in the compose file or the run command; pulling the same tag does not help), or restrict the use of the container.';
         } elseif (in_array('no_fix', $statuses, true)) {
             $line = 'The distribution or vendor has not released a fix yet: uninstall '.($names !== '' ? $names : 'it').' if it is not needed, use Ubuntu Pro if it covers the package, or restrict its use';
             $line .= preg_match('/magick/i', (string) ($first['SourcePackage'] ?? $first['Name'] ?? '')) ? ' (policy.xml of ImageMagick).' : '.';

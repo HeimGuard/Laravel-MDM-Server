@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.53.3'
+$AgentVersion = '1.54.0'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -486,10 +486,17 @@ function Get-WindowsUpdate {
     $UpdateSession = New-Object -ComObject Microsoft.Update.Session
     $UpdateSearcher = $UpdateSession.CreateUpdateSearcher()
     # The same updates Install-WindowsUpdate installs: software and drivers, not hidden.
-    $Updates = $UpdateSearcher.Search('IsInstalled=0 and IsHidden=0').Updates
+    $searchResult = $UpdateSearcher.Search('IsInstalled=0 and IsHidden=0')
+    if ($searchResult.ResultCode -ne 2) { throw 'Incomplete Windows Update search' }
+    $Updates = $searchResult.Updates
 
     return $Updates | ForEach-Object {
+        [string[]]$updateCves = @()
+        try { $updateCves = @($_.CveIDs | Where-Object { $_ -match '^CVE-[0-9]{4}-[0-9]{4,}$' } | Sort-Object -Unique) } catch { }
         [PSCustomObject]@{
+            Revision       = $_.Identity.RevisionNumber
+            KBs            = @($_.KBArticleIDs | ForEach-Object { "KB$_" })
+            CveIds         = $updateCves
             # installUpdate installs a single update by this id.
             Id             = $_.Identity.UpdateID
             Title          = $_.Title
@@ -1222,6 +1229,20 @@ function Get-DockerRegistryDigest {
     return $null
 }
 
+function Test-DockerImageHasDigest {
+    # True when this host has the image of the tag in the version the registry served at the collection (`Remote` of Get-DockerImageUpdates):
+    # it was pulled since (by the portal, by hand, by another tool), so the update of the inventory (collected every 6 hours) is done.
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Reference,
+        [Parameter(Mandatory = $true)]
+        [string]$Digest
+    )
+
+    [string]$local = (@(docker image inspect --format '{{json .RepoDigests}}' $Reference 2>$null) -join '')
+    return $LASTEXITCODE -eq 0 -and $local.Contains($Digest)
+}
+
 function Get-DockerImageUpdates {
     # Is a newer image published for the tag a container runs (agents 1.46.0+)? The digest of the tag in the registry is compared with the
     # digests this host has for the image (`RepoDigests`). One item per image: Update true / false; an image that cannot be told (built
@@ -1240,7 +1261,7 @@ function Get-DockerImageUpdates {
             [hashtable]$parsed = ConvertFrom-DockerReference -Reference $reference
             [string]$remote = "$(Get-DockerRegistryDigest -Registry $parsed.Registry -Repository $parsed.Repository -Tag $parsed.Tag)"
             if (-not $remote) { continue }
-            [PSCustomObject]@{ Image = $reference; Update = ($localDigests -notcontains $remote) }
+            [PSCustomObject]@{ Image = $reference; Update = ($localDigests -notcontains $remote); Remote = $remote }
         }
         catch {
             # This image cannot be told now; the next collection tries again.
@@ -5603,7 +5624,7 @@ function Start-InventoryCollection {
             try { $packages += @(Get-FlatpakUpdates) } catch { }
             try { $packages += @(Get-SnapUpdates) } catch { }
         } else {
-            try { $data['os_updates'] = @(Get-WindowsUpdate) } catch { }
+            try { $data['os_updates'] = @(Get-WindowsUpdate) } catch { $data['os_updates_error'] = $_.Exception.Message }
             try { $packages += @(Get-WingetUpdates | Select-Object -Property Id, Version, Avaliable, Source, Scope) } catch { }
             try { $packages += @(Get-ChromeUpdate -Known $packages) } catch { }
         }
@@ -6172,10 +6193,13 @@ function Save-CachedInventory {
         [Parameter(Mandatory = $true)]
         $Data,
         [string]
-        $Name = 'inventory'
+        $Name = 'inventory',
+        # Kept when the cache is only corrected (Clear-DockerImageUpdate), so the next collection is not postponed.
+        [datetime]
+        $CollectedAt = (Get-Date)
     )
 
-    Write-AgentFile -Path "$AgentDir/$Name.json" -Text (@{ collected_at = (Get-Date).ToString('o'); agent_version = $AgentVersion; data = $Data } | ConvertTo-Json -Depth 6 -Compress)
+    Write-AgentFile -Path "$AgentDir/$Name.json" -Text (@{ collected_at = $CollectedAt.ToString('o'); agent_version = $AgentVersion; data = $Data } | ConvertTo-Json -Depth 6 -Compress)
 }
 
 function Get-Report {
@@ -6224,7 +6248,12 @@ function Get-Report {
         if ($docker -and $Inventory -and $Inventory.docker_images -and $docker.containers) {
             # ImageUpdate: true when a newer image is published for the tag of the container; no field when it is not known (agents 1.46.0+).
             [hashtable]$imageUpdates = @{}
-            foreach ($item in @($Inventory.docker_images)) { $imageUpdates["$($item.Image)"] = [bool]$item.Update }
+            foreach ($item in @($Inventory.docker_images)) {
+                [bool]$update = [bool]$item.Update
+                # Pulled since the collection: no update anymore (a container that still runs the old image is flagged by Get-DockerContainers).
+                if ($update -and $item.Remote -and (Test-DockerImageHasDigest -Reference "$($item.Image)" -Digest "$($item.Remote)")) { $update = $false }
+                $imageUpdates["$($item.Image)"] = $update
+            }
             foreach ($container in @($docker.containers)) {
                 if ($imageUpdates.ContainsKey("$($container.Image)") -and $container.ImageUpdate -ne $true) { $container | Add-Member -NotePropertyName ImageUpdate -NotePropertyValue $imageUpdates["$($container.Image)"] -Force }
             }
@@ -7174,6 +7203,28 @@ function Add-DockerQueue {
     return $busy
 }
 
+function Clear-DockerImageUpdate {
+    # A container runs the pulled image now: the cached inventory says Update false for its image (no registry request), the report
+    # is sent soon. The next collection reads it again. Returns true when the cache changed.
+    param (
+        [Parameter(Mandatory = $true)]
+        $Inventory,
+        [Parameter(Mandatory = $true)]
+        [string[]]
+        $Images
+    )
+
+    [bool]$changed = $false
+    foreach ($item in @($Inventory.Data.docker_images)) {
+        if ($Images -contains "$($item.Image)" -and $item.Update) {
+            $item.Update = $false
+            $changed = $true
+        }
+    }
+    if ($changed) { Save-CachedInventory -Data $Inventory.Data -CollectedAt $Inventory.CollectedAt }
+    return $changed
+}
+
 function Start-DockerTask {
     # Starts a docker task taken from the queue (Start-NextUpdate).
     param (
@@ -7184,11 +7235,11 @@ function Start-DockerTask {
 
     if ($Task.Kind -eq 'pull') {
         Start-DockerPull -CommandId $Task.Id -Image $Task.Image
-        [void](Send-CommandStatus -Id $Task.Id -Status running -Progress 0 -Message "Pulling $($Task.Image)")
+        [void](Send-CommandStatus -Id $Task.Id -Status running -Message "Pulling $($Task.Image)")
     }
     else {
         Start-DockerRecreate -CommandId $Task.Id -Container $Task.Container -Image $Task.Image
-        [void](Send-CommandStatus -Id $Task.Id -Status running -Progress 0 -Message "Recreating $($Task.Container)")
+        [void](Send-CommandStatus -Id $Task.Id -Status running -Message "Recreating $($Task.Container)")
     }
 }
 
@@ -7502,6 +7553,9 @@ function Sync-DockerRecreate {
     $script:DockerRecreate = $null
     if ($state -eq 'Completed') {
         Write-AgentLog "Recreated $($job.Container) on $($job.Image)"
+        # The image update of the list is read from the inventory (collected every 6 hours): it would show the update until then.
+        if ($null -eq $script:DockerRecreatedImages) { $script:DockerRecreatedImages = [System.Collections.Generic.List[string]]::new() }
+        $script:DockerRecreatedImages.Add([string]$job.Image)
         [void](Send-CommandStatus -Id $job.Id -Status succeeded -Message "Recreated $($job.Container), running $($job.Image)")
     }
     else {
@@ -8956,7 +9010,7 @@ function Invoke-DeviceCommand {
                 }
                 $script:UpdateQueue.Enqueue(@{ Id = $Id; Params = $updateParams })
                 Save-CommandState
-                [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message 'Waiting for the updates that are being installed')
+                [void](Send-CommandStatus -Id $Id -Status running -Message 'Waiting for the updates that are being installed')
                 return
             }
             Start-UpdateJob -CommandId $Id -Params $updateParams
@@ -9015,7 +9069,9 @@ function Invoke-DeviceCommand {
             }
             # Docker work is done one at a time (Install all sends a pull per image): the next ones wait in the queue.
             [bool]$waits = Add-DockerQueue -Kind 'pull' -CommandId $Id -Image $image
-            [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message $(if ($waits) { "Waiting for the Docker task before: pull $image" } else { "Pulling $image" }))
+            # A waiting task has no progress (the portal shows it as waiting, not as a bar at 0 %).
+            if ($waits) { [void](Send-CommandStatus -Id $Id -Status running -Message "Waiting for the Docker task before: pull $image") }
+            else { [void](Send-CommandStatus -Id $Id -Status running -Message "Pulling $image") }
         }
         'recreateContainer' {
             # The second step of a container update: the container runs the image it was pulled to. Only with docker_actions on,
@@ -9031,7 +9087,8 @@ function Invoke-DeviceCommand {
                 return
             }
             [bool]$waits = Add-DockerQueue -Kind 'recreate' -CommandId $Id -Image $image -Container $container
-            [void](Send-CommandStatus -Id $Id -Status running -Progress 0 -Message $(if ($waits) { "Waiting for the Docker task before: recreate $container" } else { "Recreating $container" }))
+            if ($waits) { [void](Send-CommandStatus -Id $Id -Status running -Message "Waiting for the Docker task before: recreate $container") }
+            else { [void](Send-CommandStatus -Id $Id -Status running -Message "Recreating $container") }
         }
         'pingNow' {
             # Sync of a ping-only device: pinged now. Only an address the server gave this agent
@@ -9836,6 +9893,12 @@ function Start-Agent {
             Sync-DockerPull
             Sync-DockerRecreate
             Start-NextUpdate
+            if ($script:DockerRecreatedImages -and $script:DockerRecreatedImages.Count -gt 0 -and $inventory -and -not $inventoryJob) {
+                [string[]]$recreatedImages = @($script:DockerRecreatedImages)
+                $script:DockerRecreatedImages.Clear()
+                try { if (Clear-DockerImageUpdate -Inventory $inventory -Images $recreatedImages) { $script:ReportSoon = $true } }
+                catch { Write-AgentLog "Docker image update not cleared: $($_.Exception.Message)" -ErrorRecord $_ }
+            }
             Sync-UpdateProgress
             if (Complete-UpdateJob) {
                 # Show what is left right away instead of the pre-update list for 6 hours.
