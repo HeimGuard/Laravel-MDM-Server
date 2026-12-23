@@ -213,7 +213,7 @@ your own (**Add parser** on the **Rules** tab, tried on a sample line before it 
 ```
 
 `when` takes the conditions of detection rules on the record, `pattern` a regular expression with
-named groups (on `Message`, or on `field`); `event` fills `type`, `user`, `source`, `message` and
+named groups (on `Message`, or on `field`) of up to 4000 characters; `event` fills `type`, `user`, `source`, `message` and
 `count` with `{group}` or `{Field}` placeholders (`{Data.IpAddress|Data.WorkstationName}` takes the
 first that is set, `-` counts as not set). The first parser that matches a record makes its event;
 a detection rule with `"source": "events"` and `{"field": "Type", "op": "eq", "value": "su_failed"}`

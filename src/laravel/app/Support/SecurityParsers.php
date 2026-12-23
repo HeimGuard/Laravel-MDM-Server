@@ -24,6 +24,13 @@ namespace App\Support;
  */
 class SecurityParsers
 {
+    /**
+     * The longest pattern a parser may have. The web access parsers of the feed list many paths (about 1200 characters): with
+     * the former 1000 the server dropped all eight of them, so no probe or 404 flood was ever recorded. `feed.py check` of
+     * detection-policy holds the same limit: change both.
+     */
+    public const MAX_PATTERN = 4000;
+
     /** What the agents send (agents 1.17.0+; docker.logs and web.log 1.31.0+), with the fields of a record. */
     public const LOG_SOURCES = [
         'linux.auth' => ['label' => 'Linux: auth log (journal or auth.log)', 'fields' => ['Time', 'Identifier', 'Pid', 'Message'], 'key' => 'Identifier'],
@@ -74,7 +81,7 @@ class SecurityParsers
         if (isset($parser['field']) && (! is_string($parser['field']) || ! preg_match('/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/', $parser['field']))) {
             $errors[] = __('field: the name of a field.');
         }
-        if (isset($parser['pattern']) && (! is_string($parser['pattern']) || mb_strlen($parser['pattern']) > 1000 || SecurityRules::regex($parser['pattern']) === null)) {
+        if (isset($parser['pattern']) && (! is_string($parser['pattern']) || mb_strlen($parser['pattern']) > self::MAX_PATTERN || SecurityRules::regex($parser['pattern']) === null)) {
             $errors[] = __('pattern: not a valid regular expression.');
         }
         $event = $parser['event'] ?? null;

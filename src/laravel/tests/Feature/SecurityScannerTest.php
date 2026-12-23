@@ -728,6 +728,27 @@ class SecurityScannerTest extends TestCase
         $this->assertSame([], SecurityParsers::policy([])['sources']['docker.logs']);
     }
 
+    public function test_a_long_pattern_of_a_feed_parser_is_taken(): void
+    {
+        // The web probe parsers of the feed list so many paths that their pattern is over 1000 characters: refused (and removed)
+        // by the server until December 2026, so no probe was ever recorded.
+        $paths = implode('|', array_map(fn (int $i) => "secret$i\\.env", range(1, 100)));
+        $parser = [
+            'kind' => 'parser', 'key' => 'org.web-access-probe', 'name' => 'Probe', 'source' => 'docker.logs',
+            'pattern' => '"(?<method>[A-Z]+) /(?<path>'.$paths.') ',
+            'event' => ['type' => 'web_probe', 'message' => '{method} {path}'],
+        ];
+        $this->assertGreaterThan(1000, mb_strlen($parser['pattern']));
+
+        $this->assertSame([], SecurityRule::apply([$parser], SecurityRule::FEED)['skipped']);
+        $this->assertTrue(SecurityRule::query()->where('key', 'org.web-access-probe')->exists());
+        $records = [['Time' => '2026-12-23T10:00:00Z', 'Container' => 'web', 'Image' => 'nginx', 'Message' => '"GET /secret99.env HTTP/1.1" 404']];
+        $this->assertSame('web_probe', SecurityParsers::run([['source' => 'docker.logs', 'records' => $records]], [$parser])[0]['Type']);
+
+        $parser['pattern'] = str_repeat('a', SecurityParsers::MAX_PATTERN + 1);
+        $this->assertNotSame([], SecurityParsers::errors($parser));
+    }
+
     public function test_the_policy_tells_the_agent_which_log_records_to_send(): void
     {
         $this->device();
