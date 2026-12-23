@@ -10,7 +10,7 @@ The signed endpoints of the agents (`/api/device/...`) are another thing, see [a
 - **Never returned:** the token, public key and key fingerprints of a device, passwords and SNMP communities (settings of a switch, steps of a probe),
   the parameters of commands, the text and output of scripts, the enrolment codes, the users and their tokens. Every resource names the fields it
   returns; the free-form JSON (`report`, the data of inventory rows, events and findings) also loses every key that looks like a secret or a
-  certificate (`App\Services\ApiRedactionService`), at any depth.
+  certificate (`App\Services\ApiRedactionService`), at any depth (a true / false such as `SshPasswordAuthentication` is a setting and stays).
 
 | Endpoint | Returns | Filters |
 |---|---|---|
