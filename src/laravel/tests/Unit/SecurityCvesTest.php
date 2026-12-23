@@ -137,6 +137,22 @@ class SecurityCvesTest extends TestCase
         $this->assertStringContainsString('policy.xml', $text);
     }
 
+    public function test_ubuntu_pro_is_advised_only_for_a_package_of_ubuntu(): void
+    {
+        $affecting = [['id' => 'CVE-1', 'status' => 'no_fix']];
+        $items = [
+            ['Name' => 'FFmpeg', 'Version' => '9.0.2', 'Source' => 'registry (user)'],
+            ['Name' => 'ffmpeg', 'Version' => '7:7.1.1-1', 'Source' => 'dpkg', 'Origin' => 'Debian'],
+            ['Name' => 'linux-image-6.12.0-9-amd64', 'Version' => '6.12.0-9', 'Source' => 'dpkg', 'Origin' => 'Debian', 'SourcePackage' => 'linux'],
+        ];
+
+        foreach ($items as $item) {
+            $text = SecurityCves::remediation([$item], $affecting);
+            $this->assertStringContainsString('released a fix', $text);
+            $this->assertStringNotContainsString('Ubuntu Pro', $text, $item['Name']);
+        }
+    }
+
     public function test_a_package_that_comes_from_no_repository_has_no_update_source(): void
     {
         $cves = [$this->cve('CVE-1', [[null, '15.60.0', null]])];
