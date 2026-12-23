@@ -14,7 +14,7 @@ first user (ID 1) is the system admin; set `APP_SYSTEM_ADMINS` in `.env` to a co
 user IDs to choose others. Users and new passwords can also be set from the command line:
 
 ```bash
-php artisan mdm:user admin@example.com            # asks for the password
+php artisan mdm:user admin@example.com            # asks for the password (and the e-mail when left out; --email= works too)
 docker exec -it mdm php artisan mdm:user admin@example.com
 ```
 
