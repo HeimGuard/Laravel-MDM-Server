@@ -37,7 +37,7 @@
         @if ($finding->attack)
             <div class="mt-1">@foreach ($finding->attack as $technique)<a class="badge text-bg-light border me-1 text-decoration-none" href="{{ $technique['url'] }}" rel="noopener noreferrer" target="_blank" title="MITRE ATT&amp;CK® {{ $technique['id'] }}">{{ $technique['id'] }}</a>@endforeach</div>
         @endif
-        @php($links = $finding->urls)
+        @php $links = $finding->urls; @endphp
         @if ($links)
             <div class="mt-1">@foreach ($links as $link)<a class="small me-2 text-break" href="{{ $link['url'] }}" rel="noopener noreferrer" target="_blank" title="{{ $link['url'] }}"><i class="fas fa-external-link-alt fa-xs me-1"></i>{{ $link['host'] }}</a>@endforeach</div>
         @endif
@@ -57,7 +57,7 @@
             @endif
         </div>
     </div>
-    @php($aiAvailable = \App\Services\AiService::available())
+    @php $aiAvailable = \App\Services\AiService::available(); @endphp
     <div class="col-12 col-md-auto d-flex flex-wrap flex-md-column gap-2 align-items-stretch">
         @php $updates = $finding->rule?->isEvent ? [] : \App\Services\FindingUpdateService::targets($finding); @endphp
         @if ($updates)
