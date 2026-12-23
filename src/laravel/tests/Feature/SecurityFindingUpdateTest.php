@@ -77,10 +77,11 @@ class SecurityFindingUpdateTest extends TestCase
 
     public function test_an_offered_update_is_the_action_of_the_finding(): void
     {
-        $this->actingAs(User::factory()->create());
         $device = $this->device(['vim '.self::NEW, 'vim-common '.self::NEW, 'curl 7.81.0-1ubuntu1.20']);
         $this->vimRule();
         $this->send(['vim', 'vim-common', 'xxd'], self::OLD);
+        // After the agent: its signed request is authenticated as the device.
+        $this->actingAs(User::factory()->create());
 
         $finding = $this->open()->sole();
         $this->assertSame(SecurityCves::STATUSES['update_available'], $finding->details['Status']);
@@ -96,10 +97,10 @@ class SecurityFindingUpdateTest extends TestCase
 
     public function test_without_an_offered_update_there_is_no_button(): void
     {
-        $this->actingAs(User::factory()->create());
         $device = $this->device();
         $this->vimRule();
         $this->send(['vim'], self::OLD);
+        $this->actingAs(User::factory()->create());
 
         $finding = $this->open()->sole();
         $this->assertSame([], FindingUpdateService::targets($finding));
