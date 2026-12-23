@@ -7,6 +7,8 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- `php artisan mdm:user` also takes `--email=` and asks for the e-mail when it is left out (both ended in a console exception).
+
 - Agent 1.54.0 reports Windows Update CVE IDs and KBs. The update shield uses those IDs across display languages.
 
 ### Changed
