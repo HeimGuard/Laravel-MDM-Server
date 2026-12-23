@@ -118,8 +118,9 @@ Artisan::command('mdm:sqlite-import-source', function () {
 
 // Creates a user or sets a new password, e.g. docker exec -it mdm php artisan mdm:user admin@example.com
 // The e-mail is also taken as --email and asked for when left out: "mdm:user --email=..." and a bare "mdm:user" were console exceptions.
-Artisan::command('mdm:user {email? : E-mail of the user (asked when left out)} {--email= : The same as the argument} {--name= : Name of a new user} {--password= : Password (asked when left out)}', function (?string $email = null) {
-    $email = (string) ($email ?? $this->option('email') ?? $this->ask('E-mail'));
+Artisan::command('mdm:user {email? : E-mail of the user (asked when left out)} {--email= : The same as the argument} {--name= : Name of a new user} {--password= : Password (asked when left out)}', function () {
+    // Not a parameter of the closure: it is filled from the arguments and the options by name, the empty option would win.
+    $email = (string) ($this->argument('email') ?? $this->option('email') ?? $this->ask('E-mail'));
     $validator = Validator::make(['email' => $email], ['email' => 'required|email|max:255']);
     if ($validator->fails()) {
         $this->error($validator->errors()->first('email'));
