@@ -37,7 +37,7 @@
         @if ($finding->attack)
             <div class="mt-1">@foreach ($finding->attack as $technique)<a class="badge text-bg-light border me-1 text-decoration-none" href="{{ $technique['url'] }}" rel="noopener noreferrer" target="_blank" title="MITRE ATT&amp;CK® {{ $technique['id'] }}">{{ $technique['id'] }}</a>@endforeach</div>
         @endif
-        @php($links = $finding->urls)
+        @php $links = $finding->urls; @endphp
         @if ($links)
             <div class="mt-1">@foreach ($links as $link)<a class="small me-2 text-break" href="{{ $link['url'] }}" rel="noopener noreferrer" target="_blank" title="{{ $link['url'] }}"><i class="fas fa-external-link-alt fa-xs me-1"></i>{{ $link['host'] }}</a>@endforeach</div>
         @endif
@@ -57,9 +57,20 @@
             @endif
         </div>
     </div>
-    @php($aiAvailable = \App\Services\AiService::available())
+    @php $aiAvailable = \App\Services\AiService::available(); @endphp
     <div class="col-12 col-md-auto d-flex flex-wrap flex-md-column gap-2 align-items-stretch">
-        @if ($aiAvailable && ! $finding->acknowledged_at && ! $finding->resolved_at && ! $finding->rule?->isEvent)
+        @php $updates = $finding->rule?->isEvent ? [] : \App\Services\FindingUpdateService::targets($finding); @endphp
+        @if ($updates)
+            @php $queued = collect($updates)->every(fn ($target) => \App\Models\Device::findActive($finding->device->activeCommands(), 'installUpdate', $target) !== null); @endphp
+            @if ($queued)
+                <x-status-label icon="far fa-clock">{{ __('Queued') }}</x-status-label>
+            @else
+                <x-button icon="fas fa-download" tone="primary" loading="installFindingUpdate({{ $finding->id }})" class="text-nowrap text-start flex-fill flex-md-grow-0" title="{{ implode(', ', array_column($updates, 'title')) }}"
+                    wire:click="installFindingUpdate({{ $finding->id }})" wire:loading.attr="disabled" wire:target="installFindingUpdate({{ $finding->id }})" :disabled="$finding->device->offline">{{ __('Update') }}</x-button>
+            @endif
+        @endif
+        {{-- What an update alone fixes needs no script. --}}
+        @if ($aiAvailable && ! $finding->acknowledged_at && ! $finding->resolved_at && ! $finding->rule?->isEvent && ! ($updates && \App\Services\FindingUpdateService::fixedByUpdateOnly($finding)))
             <button class="btn btn-sm btn-outline-primary text-nowrap text-start flex-fill flex-md-grow-0" type="button" wire:click="remediateWithAi({{ $finding->id }})" wire:loading.attr="disabled" wire:target="remediateWithAi({{ $finding->id }})" title="{{ __('The AI writes a remediation script for you to review') }}">
                 {{-- Both labels share one cell, so the button (and the buttons stretched to it) keeps its width while it writes. --}}
                 <span class="d-grid">

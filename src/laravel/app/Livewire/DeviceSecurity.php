@@ -64,6 +64,8 @@ class DeviceSecurity extends Component
         $inventory = SecurityInventory::query()->where('device_id', $device->id)->first();
         // A stale finding (the device has not reported for security_stale_days) is not shown here either: it leaves the list of what needs attention.
         $open = $device->securityFindings()->with(['rule', 'acknowledger'])->open()->whereNull('stale_at')->bySeverity()->get();
+        // One device for all of them (the Update button of a finding reads its updates).
+        $open->each->setRelation('device', $device);
 
         // What the last port scan from another host saw on this device's address (the overview card shows the same).
         $address = $device->portScanAddress();

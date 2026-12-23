@@ -18,7 +18,7 @@ class ApplySecurityFeed implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 300;
+    public int $timeout = 900;
 
     public function __construct(public string $run, public string $version, public int $chunks, public ?string $digest = null)
     {
