@@ -4,7 +4,9 @@ namespace App\Support;
 
 use App\Jobs\ApplySecurityFeed;
 use App\Jobs\FetchSecurityFeedChunk;
+use App\Jobs\RescanSecurity;
 use App\Models\SecurityRule;
+use Generator;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
@@ -28,14 +30,18 @@ class SecurityFeed
 {
     public const SETTING = 'mdm.security_feed';
 
-    private const MAX_FILES = 2048;
+    /**
+     * The feed grows every night (2048 files / 16 MiB were reached in December 2026 and the server then refused every run of
+     * it, so no correction of a rule arrived). `feed.py check` of detection-policy holds the same limits: change both.
+     */
+    public const MAX_FILES = 8192;
 
     /** Files one job fetches. */
     private const CHUNK_FILES = 100;
 
-    private const MAX_FILE_BYTES = 1048576;
+    public const MAX_FILE_BYTES = 4194304;
 
-    private const MAX_TOTAL_BYTES = 16777216;
+    public const MAX_TOTAL_BYTES = 67108864;
 
     public static function enabled(): bool
     {
@@ -154,26 +160,14 @@ class SecurityFeed
             if (self::aborted($run)) {
                 return;
             }
-            $definitions = [];
-            $total = 0;
-            for ($index = 0; $index < $chunks; $index++) {
-                $chunk = json_decode((string) self::disk()->get(self::dir($run)."/$index.json"), true);
-                if (! is_array($chunk)) {
-                    throw new RuntimeException("Part $index of the feed was not fetched.");
-                }
-                $total += (int) $chunk['bytes'];
-                if ($total > self::MAX_TOTAL_BYTES) {
-                    throw new RuntimeException('The feed is larger than '.self::MAX_TOTAL_BYTES.' bytes.');
-                }
-                $definitions = array_merge($definitions, $chunk['definitions']);
-            }
-
-            $result = SecurityRule::apply($definitions, SecurityRule::FEED, $version);
+            // Read one chunk at a time: the whole feed decoded at once is more than the memory of the worker.
+            $result = SecurityRule::apply(self::definitions($run, $chunks), SecurityRule::FEED, $version);
             // A bundled rule the feed no longer has comes back.
             Cache::forget('mdm.security_rules');
             SecurityRule::syncBuiltIn();
             if ($result['added'] + $result['updated'] + $result['removed'] > 0) {
-                SecurityScanner::scanAll();
+                // Its own job: on many devices the scan outlasts the time of this one.
+                RescanSecurity::dispatch();
             }
 
             self::remember([
@@ -184,6 +178,30 @@ class SecurityFeed
             self::abort($run, $e);
         } finally {
             self::disk()->deleteDirectory(self::dir($run));
+        }
+    }
+
+    /**
+     * The definitions of the chunks of a run, one chunk in memory at a time. A chunk that is missing or a feed that is too
+     * large throws inside SecurityRule::apply, whose transaction is then rolled back: nothing is applied.
+     *
+     * @return Generator<int, mixed>
+     */
+    private static function definitions(string $run, int $chunks): Generator
+    {
+        $total = 0;
+        for ($index = 0; $index < $chunks; $index++) {
+            $chunk = json_decode((string) self::disk()->get(self::dir($run)."/$index.json"), true);
+            if (! is_array($chunk)) {
+                throw new RuntimeException("Part $index of the feed was not fetched.");
+            }
+            $total += (int) $chunk['bytes'];
+            if ($total > self::MAX_TOTAL_BYTES) {
+                throw new RuntimeException('The feed is larger than '.self::MAX_TOTAL_BYTES.' bytes.');
+            }
+            foreach ($chunk['definitions'] as $definition) {
+                yield $definition;
+            }
         }
     }
 
@@ -249,6 +267,9 @@ class SecurityFeed
         if (! is_array($manifest) || ! is_string($manifest['version'] ?? null) || ! preg_match('/^[\w.+-]{1,32}$/', $manifest['version']) || ! is_array($manifest['files'] ?? null)) {
             throw new RuntimeException('manifest.json is not a manifest: it needs a version and files.');
         }
+        // Compliance policies of the feed are not read by this server: they are left out, they do not make the manifest unusable
+        // (the whole feed was refused from the day detection-policy listed them).
+        $manifest['files'] = array_filter($manifest['files'], fn ($path) => ! str_starts_with((string) $path, 'policies/'), ARRAY_FILTER_USE_KEY);
         if (count($manifest['files']) > self::MAX_FILES) {
             throw new RuntimeException('manifest.json lists more than '.self::MAX_FILES.' files.');
         }

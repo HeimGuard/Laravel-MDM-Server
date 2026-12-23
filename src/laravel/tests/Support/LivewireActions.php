@@ -87,6 +87,7 @@ final class LivewireActions
                 'exportInventory' => $user,     // only reads, but the whole inventory of the device leaves as a file
                 'explainWithAi' => $user,       // sends the finding to the AI provider
                 'remediateWithAi' => $user,     // any signed-in user by design: no roles (writes a script; only a system admin runs it)
+                'installFindingUpdate' => $user, // any signed-in user by design: no roles (installs the update that fixes the finding)
                 'deviceChanged' => $ui,
             ],
             L\Job\DataTable::class => [
@@ -211,6 +212,7 @@ final class LivewireActions
                 'devicesChanged' => $ui,
                 'explainWithAi' => $user,       // sends the finding to the AI provider
                 'remediateWithAi' => $user,     // any signed-in user by design: no roles (writes a script; only a system admin runs it)
+                'installFindingUpdate' => $user, // any signed-in user by design: no roles (installs the update that fixes the finding)
             ],
             L\SecurityScan\RuleForm::class => [
                 'generateParser' => $admin,       // the AI of the server writes the parser of a syslog message

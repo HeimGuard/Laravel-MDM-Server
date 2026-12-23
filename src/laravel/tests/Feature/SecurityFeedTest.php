@@ -105,6 +105,31 @@ class SecurityFeedTest extends TestCase
         $this->assertFalse(SecurityRule::query()->where('key', 'chat')->exists());
     }
 
+    public function test_compliance_policies_in_the_manifest_do_not_refuse_the_feed(): void
+    {
+        // detection-policy lists policies/ in its manifest: this server does not read them, it used to refuse the whole feed for them.
+        $this->repository('2026.12.5', ['rules/a.json' => [$this->rule('wanted')], 'policies/linux/base.json' => ['key' => 'base']]);
+
+        $this->assertTrue(SecurityFeed::sync()['ok']);
+        $this->assertTrue(SecurityRule::query()->where('key', 'wanted')->exists());
+        // The manifest and the rule: the policy is not fetched.
+        Http::assertSentCount(2);
+    }
+
+    public function test_a_feed_of_more_files_than_the_old_limit_is_taken(): void
+    {
+        $files = [];
+        for ($i = 0; $i < 2100; $i++) {
+            $files["rules/r$i.json"] = $this->rule("rule-$i");
+        }
+        $this->repository('2026.12.5', $files);
+
+        $state = SecurityFeed::sync();
+
+        $this->assertTrue($state['ok'], (string) ($state['error'] ?? ''));
+        $this->assertSame(2100, $state['added']);
+    }
+
     public function test_a_rule_changed_under_the_same_version_is_taken(): void
     {
         // The feed regenerates its rules every night and kept the version "2026.12.2" for a week: the fix of a rule

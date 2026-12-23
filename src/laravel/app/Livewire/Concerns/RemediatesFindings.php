@@ -5,6 +5,7 @@ namespace App\Livewire\Concerns;
 use App\Models\Script;
 use App\Models\SecurityFinding;
 use App\Services\FindingExplanationService;
+use App\Services\FindingUpdateService;
 use App\Services\ScriptGeneratorService;
 use App\Support\SecurityRules;
 use Illuminate\Support\Arr;
@@ -27,6 +28,13 @@ trait RemediatesFindings
 
     /** @var array<int, string> the explanations shown, by the id of the finding (not stored: asking again is a new answer) */
     public array $explanations = [];
+
+    /** Installs the updates of the device that fix the finding; any signed-in user may, like the Update of the Updates tab. */
+    public function installFindingUpdate(int $id): void
+    {
+        $this->remediateError = $this->remediateDone = null;
+        $this->remediateError = FindingUpdateService::install($this->findingForRemediation($id), auth()->user());
+    }
 
     /** Explains the finding under it; any signed-in user may ask. Asking again for a shown one hides it. */
     public function explainWithAi(int $id): void

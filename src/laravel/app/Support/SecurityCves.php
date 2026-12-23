@@ -325,7 +325,13 @@ class SecurityCves
     /** @return array{status: string, fixed: ?string}|null */
     private static function upstream(array $cve, array $item): ?array
     {
-        $version = self::seriesNewest(trim((string) ($item['Version'] ?? '')), $item);
+        $version = trim((string) ($item['Version'] ?? ''));
+        // A program of Windows has no revision of a distribution: "7.0.7-50095" is 7.0.7.50095, which is how the ranges of the
+        // feed write it (cve2feed norm_bound). Read as 7.0.7 it was below the fix 7.0.7.50095 that it is.
+        if (self::isWindowsSoftware($item)) {
+            $version = preg_replace('/(?<=\d)-(?=\d)/', '.', $version) ?? $version;
+        }
+        $version = self::seriesNewest($version, $item);
         $order = fn ($a, $b) => SecurityRules::versionOrder($a, $b) ?? 0;
         if (! self::isNumbered($version) || SecurityRules::versionOrder($version, '0') === null || ! self::inRanges($cve['ranges'] ?? [], $version, $order)) {
             return null;

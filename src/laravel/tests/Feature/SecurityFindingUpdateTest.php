@@ -1,0 +1,121 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Livewire\DeviceSecurity;
+use App\Models\Device;
+use App\Models\SecurityFinding;
+use App\Models\SecurityRule;
+use App\Models\User;
+use App\Services\FindingUpdateService;
+use App\Support\SecurityCves;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
+use Livewire\Livewire;
+use Tests\Concerns\SignsDeviceRequests;
+use Tests\Concerns\SimulatesSecurityAgent;
+use Tests\TestCase;
+
+/** vim of a server: an offered update is the action of its finding, and the finding is closed when the editor is removed. */
+class SecurityFindingUpdateTest extends TestCase
+{
+    use RefreshDatabase, SignsDeviceRequests, SimulatesSecurityAgent;
+
+    private const OLD = '2:8.2.3995-1ubuntu2.36';
+
+    private const NEW = '2:8.2.3995-1ubuntu2.37';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['queue.default' => 'database']);
+    }
+
+    /** @param  array<int, string>  $offered  titles of the apt updates the device offers */
+    private function device(array $offered = []): Device
+    {
+        $device = new Device;
+        $device->token = hash('sha256', 'git');
+        $device->name = 'server-git';
+        $device->data = json_encode([
+            'machine' => ['Hostname' => 'server-git', 'AgentVersion' => '1.53.7', 'Platform' => 'linux', 'Drives' => []],
+            'os_updates' => array_map(fn ($title) => ['Title' => $title, 'Status' => 'installable'], $offered),
+        ]);
+        $device->save();
+        $this->registerDeviceKey($device);
+        Device::recordHeartbeat($device->id);
+
+        return $device->fresh();
+    }
+
+    private function vimRule(): void
+    {
+        // As the feed writes it: the source package vim, without the helper xxd (another program).
+        $select = ['all' => [
+            ['field' => 'SourcePackage', 'op' => 'eq', 'value' => 'vim'],
+            ['not' => ['field' => 'Name', 'op' => 'eq', 'value' => 'xxd']],
+        ]];
+        SecurityRule::query()->create(SecurityRule::attributesFor([
+            'key' => 'org.cve-vim', 'name' => 'vim has known vulnerabilities', 'severity' => 'high', 'platform' => 'linux', 'source' => 'software',
+            'when' => $select, 'select' => $select, 'message' => 'x',
+            'cves' => [['id' => 'CVE-2026-1001', 'severity' => 'high', 'ranges' => [[null, '9.2.0', null]]]],
+        ]) + ['origin' => SecurityRule::CUSTOM]);
+    }
+
+    /** @param  array<int, string>  $names  the installed binary packages of the source vim */
+    private function send(array $names, string $version): void
+    {
+        $software = array_map(fn ($name) => ['Name' => $name, 'Version' => $version, 'Source' => 'dpkg', 'SourcePackage' => 'vim', 'Origin' => 'Ubuntu'], $names);
+        $this->agentSend('git', ['software' => $software, 'os' => [['Id' => 'ubuntu', 'Name' => 'Ubuntu', 'Version' => '22.04', 'Codename' => 'jammy']]])->assertStatus(202);
+        $this->artisan('queue:work', ['--queue' => 'security,default', '--stop-when-empty' => true, '--sleep' => 0, '--tries' => 1, '--quiet' => true]);
+    }
+
+    private function open(): Collection
+    {
+        return SecurityFinding::query()->open()->whereHas('rule', fn ($rule) => $rule->where('key', 'org.cve-vim'))->get();
+    }
+
+    public function test_an_offered_update_is_the_action_of_the_finding(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->device(['vim '.self::NEW, 'vim-common '.self::NEW, 'curl 7.81.0-1ubuntu1.20']);
+        $this->vimRule();
+        $this->send(['vim', 'vim-common', 'xxd'], self::OLD);
+
+        $finding = $this->open()->sole();
+        $this->assertSame(SecurityCves::STATUSES['update_available'], $finding->details['Status']);
+        $this->assertSame(['vim', 'vim-common'], array_column(FindingUpdateService::targets($finding), 'id'), 'not curl, not xxd');
+
+        Livewire::test(DeviceSecurity::class, ['deviceId' => $device->id])
+            ->assertSee('installFindingUpdate('.$finding->id.')', false)
+            ->call('installFindingUpdate', $finding->id)
+            ->assertSet('remediateError', null)
+            ->assertSee(__('Queued'));
+        $this->assertSame(['installUpdate', 'installUpdate'], $device->commands()->pluck('command')->all());
+    }
+
+    public function test_without_an_offered_update_there_is_no_button(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $device = $this->device();
+        $this->vimRule();
+        $this->send(['vim'], self::OLD);
+
+        $finding = $this->open()->sole();
+        $this->assertSame([], FindingUpdateService::targets($finding));
+        Livewire::test(DeviceSecurity::class, ['deviceId' => $device->id])->assertDontSee('installFindingUpdate', false);
+    }
+
+    public function test_the_finding_is_resolved_when_vim_is_removed_and_only_xxd_stays(): void
+    {
+        $this->device();
+        $this->vimRule();
+        $this->send(['vim', 'vim-common', 'vim-runtime', 'vim-tiny', 'xxd'], self::OLD);
+        $finding = $this->open()->sole();
+
+        $this->send(['xxd'], self::NEW);
+
+        $this->assertCount(0, $this->open(), 'xxd is no editor');
+        $this->assertNotNull($finding->fresh()->resolved_at);
+    }
+}

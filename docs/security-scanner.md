@@ -132,6 +132,10 @@ For every package each CVE is judged on its own and the finding names only the C
 - a package whose repository is none (`dpkg/status`) is **no update source**;
 - no CVE left: no finding, and an open one is resolved.
 
+When the device offers an update that fixes the finding (an apt row of the package, or winget / snap for a program), the finding has an
+**Update** button, the same `installUpdate` command as the row in the Updates tab; "Remediate with AI" is left out when the update is all
+there is to do (*update available*). A fix that comes as a package of another name (a new kernel) has no such button.
+
 **Rules of the trackers.** Besides the rules that start from the NVD, the feed has rules that start from the Ubuntu and Debian trackers
 (`org.distro-ubuntu-NN`, `org.distro-debian-NN`): for every source package the critical and high CVEs with their status per release, with
 no ranges and no `when` (an older server skips them as invalid). They find what the NVD has no product for yet, and the kernel
@@ -256,7 +260,7 @@ HTTPS only) and optionally `MDM_SECURITY_FEED_REF` (branch or tag, default `main
 has a `manifest.json` with a `version` and the SHA-256 of every file (`{"version": "2026.10.1",
 "files": {"rules/apps/remote.json": "<sha256>", "parsers/linux/su.json": "<sha256>"}}`),
 `rules/**/*.json` (detection rules) and `parsers/**/*.json` (parsers), each file one definition or a
-list (up to 2048 files; they are fetched in chunks of 100, each chunk in its own queue job, and the last job applies them). Everything is fetched and checked against the manifest first and applied in one go: an
+list (up to 8192 files and 64 MiB; `policies/` of the repository is not read by the server and is skipped; the files are fetched in chunks of 100, each chunk in its own queue job, and the last job applies them). Everything is fetched and checked against the manifest first and applied in one go: an
 unreachable repository, a file that does not match its hash or a manifest that is not one changes
 nothing. Invalid definitions are skipped and listed; rules of the feed that disappeared from it are
 removed. What you switched on or off stays, a rule you added yourself keeps its definition (custom
