@@ -96,6 +96,15 @@ class SetupTest extends TestCase
         $this->get('/login')->assertOk();
     }
 
+    public function test_mdm_user_takes_the_email_as_an_option_or_asks_for_it(): void
+    {
+        $this->artisan('mdm:user', ['--email' => 'option@example.com', '--password' => 'secret-password'])->assertSuccessful();
+        $this->artisan('mdm:user', ['--password' => 'secret-password'])->expectsQuestion('E-mail', 'asked@example.com')->assertSuccessful();
+
+        $this->assertDatabaseHas('users', ['email' => 'option@example.com']);
+        $this->assertDatabaseHas('users', ['email' => 'asked@example.com']);
+    }
+
     public function test_command_creates_a_user_and_changes_the_password(): void
     {
         $this->artisan('mdm:user', ['email' => 'admin@example.com', '--password' => 'secret-password'])
