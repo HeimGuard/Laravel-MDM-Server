@@ -170,9 +170,10 @@ class SecurityCves
      * The CVEs of a rule that affect an item.
      *
      * @param  array<int, array>  $cves
+     * @param  bool  $sourcesKnown  the agent sends SourcePackage (agents 1.24.0+): a dpkg package without it is its own source
      * @return array<string, array{id: string, severity: string, cvss: ?float, kev: bool, status: string, fixed: ?string}> by CVE id
      */
-    public static function affecting(array $cves, array $item, ?string $release, ?string $osId = null, ?array $index = null, ?string $arch = null): array
+    public static function affecting(array $cves, array $item, ?string $release, ?string $osId = null, ?array $index = null, ?string $arch = null, bool $sourcesKnown = false): array
     {
         if ($index !== null) {
             $source = self::trackerSource((string) (($item['SourcePackage'] ?? '') !== '' ? $item['SourcePackage'] : ($item['Name'] ?? '')));
@@ -194,7 +195,7 @@ class SecurityCves
             if (! self::runsOn($cve, $arch)) {
                 continue;
             }
-            $result = $dpkg ? self::dpkg($cve, $item, $release, $osId) : self::upstream($cve, $item);
+            $result = $dpkg ? self::dpkg($cve, $item, $release, $osId, $sourcesKnown) : self::upstream($cve, $item);
             // The files of the package were replaced after it was installed (agents 1.36.0+): the version dpkg recorded is not the
             // one that runs, so the CVE is not judged by it - it is listed to be checked, at the lowest urgency.
             if ($result !== null && $dpkg && ! empty($item['Modified'])) {
@@ -228,7 +229,7 @@ class SecurityCves
     }
 
     /** @return array{status: string, fixed: ?string}|null null when the package is not affected */
-    private static function dpkg(array $cve, array $item, ?string $release, ?string $osId): ?array
+    private static function dpkg(array $cve, array $item, ?string $release, ?string $osId, bool $sourcesKnown = false): ?array
     {
         $version = trim((string) ($item['Version'] ?? ''));
         $candidate = trim((string) ($item['Candidate'] ?? ''));
@@ -239,6 +240,12 @@ class SecurityCves
         // package is not "from no repository" and the tracker of its distribution speaks for it (a vendor .deb has no candidate).
         $offered = $candidate !== '' && $version !== '' && DpkgVersion::compare($candidate, $version) > 0;
         $distribution = in_array($origin, ['', 'ubuntu', 'debian'], true) || ($origin === 'dpkg/status' && $offered && self::hasSecurityRevision($version));
+
+        // A package of the distribution that is its own source and only carries the name of another one (xdg-desktop-portal-gtk is
+        // not built from xdg-desktop-portal) is not judged by the versions of that other program.
+        if ($distribution && $sourcesKnown && trim((string) ($item['SourcePackage'] ?? '')) === '' && self::isNamedAfterAnotherSource($cve, $source)) {
+            return null;
+        }
 
         $trackerKey = self::trackerOf($osId);
         if ($distribution && $release !== null && $trackerKey !== null) {
@@ -300,6 +307,25 @@ class SecurityCves
         }
 
         return ['status' => $origin === 'dpkg/status' && ! $offered ? 'no_source' : 'no_fix', 'fixed' => $fixed];
+    }
+
+    /**
+     * Whether the trackers name the source packages the CVE is about, the package is none of them, and its name is one of
+     * theirs with something after it ("xdg-desktop-portal-gtk" beside "xdg-desktop-portal").
+     */
+    private static function isNamedAfterAnotherSource(array $cve, string $source): bool
+    {
+        $named = [];
+        foreach (['ubuntu', 'debian'] as $tracker) {
+            foreach (array_keys($cve[$tracker] ?? []) as $names) {
+                foreach (explode(',', (string) $names) as $name) {
+                    $named[] = self::trackerSource($name);
+                }
+            }
+        }
+
+        return ! in_array($source, $named, true)
+            && array_filter($named, fn (string $name) => $name !== '' && str_starts_with($source, $name.'-')) !== [];
     }
 
     /**

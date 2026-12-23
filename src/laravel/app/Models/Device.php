@@ -98,6 +98,9 @@ class Device extends Model
     /** recreateContainer (the second step of a container update: the container runs the pulled image). */
     public const RECREATE_VERSION = '1.48.0';
 
+    /** The inventory names the source package of a dpkg package that is not its own source (SourcePackage): without it, the package is. */
+    public const SOURCE_PACKAGE_VERSION = '1.24.0';
+
     /** At most this many ping-only devices per agent. */
     public const MAX_PING_TARGETS = 32;
 
