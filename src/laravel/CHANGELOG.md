@@ -7,6 +7,8 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a snap on the `latest` track with no fixed version is no longer told to switch to a newer track (there is none).
+- Security: a device whose agent sends no operating system (before 1.27.0) has its Ubuntu / Debian release read from its system name, so packages of the distribution are no longer judged only by the versions of the project (*no fix available* for backported fixes).
 - Security: the server looks for new rules every three hours instead of once a day at 03:17 UTC. The feed is published later in the night, so new CVEs and fixed versions arrived about a day late.
 - Security: a program of Windows that winget has a newer build of counts as out of date: a running remote access tool (TeamViewer, AnyDesk ...) is *high*, not *medium*, and has an **Update** button.
 - Security: a device with Debian 11 or older (also OSMC, Raspberry Pi OS) was reported no CVEs for the packages the Debian tracker knows (openssl, openssh, curl ...): the tracker has no lines of a release whose support ended, and that was read as *not affected*. The versions of the project decide now; what nothing fixes reads *not assessed: the Debian release is no longer supported*. A Debian device is no longer told that *Ubuntu* has not assessed a CVE.

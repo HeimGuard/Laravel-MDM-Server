@@ -701,7 +701,7 @@ class SecurityScanner
     /** What a rule needs to know of the device besides the list it looks at: the release of its distribution. */
     private static function context(Device $device): array
     {
-        $os = SecurityInventory::query()->where('device_id', $device->id)->first()?->items('os')[0] ?? null;
+        $os = SecurityInventory::query()->where('device_id', $device->id)->first()?->items('os')[0] ?? SecurityCves::osOfName($device->os);
 
         return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null,
             'updates' => SecurityRules::offeredVersions(self::offeredUpdates($device)),
