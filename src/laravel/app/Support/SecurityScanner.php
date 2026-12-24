@@ -444,7 +444,7 @@ class SecurityScanner
         $previous = ($scanned['full_at'] ?? 0) > time() - self::FULL_SCAN_AFTER ? ($scanned['rules'] ?? []) : [];
         $next = [];
         $open = null;
-        $offeredState = null;
+        $contextState = null;
         $platform = $device->platform;
         foreach (SecurityRule::scanPlan() as $plan) {
             $active = $plan['enabled'] && ($plan['platform'] === 'any' || $plan['platform'] === $platform) && ! self::allowed($plan['rule'], $device);
@@ -458,10 +458,11 @@ class SecurityScanner
                 continue;
             }
             $mark = [$plan['token'].($active ? '' : '!'), $states[$plan['source']] ?? ''];
-            // The CVEs of a package are judged with the updates the device offers: a new list of updates is a new state for these rules.
+            // The CVEs of a package are judged with the updates the device offers and with its system (release, running kernel): a new
+            // list of updates or a restart into another kernel is a new state for these rules, although the software did not change.
             if (isset($plan['rule']->definition['cves'])) {
-                $offeredState ??= md5(json_encode([SecurityRules::offeredVersions(self::offeredUpdates($device)), $device->platform === 'windows' ? SecurityRules::offeredPackages($device->apps_packages_updates) : []]));
-                $mark[1] .= '+'.$offeredState;
+                $contextState ??= md5(json_encode(self::context($device)));
+                $mark[1] .= '+'.$contextState;
             }
             $before = $previous[$plan['id']] ?? null;
             if ($before !== null && $before[0] === $mark[0] && ($before[1] === $mark[1] || ! $active)) {
