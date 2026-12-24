@@ -7,6 +7,8 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- API: `SshPasswordAuthentication` (yes / no) of the posture is no longer removed as a secret, so the finding *sshd: PasswordAuthentication yes* can be checked against the inventory.
+- Security: a CVE of the Windows build of a program only (e.g. PHP's reserved device names, CVE-2026-17545) is no longer a finding of the same program on Linux. The feed marks such CVEs (`"os": ["windows"]`).
 - Security: a package is no longer reported with the CVEs of another program it is only named after (`xdg-desktop-portal-gtk` is not `xdg-desktop-portal`; agents 1.24.0+, which say what a package is built from).
 - Security: the advice of a finding without a fix names Ubuntu Pro only for a package of Ubuntu (it was also written for programs of Windows such as FFmpeg, and for packages of Debian).
 - Security: a finding of a rule without CVEs (e.g. a remote access tool) is resolved as soon as the agent reports the program removed (agents 1.49.0+), not only with the next full scan up to a day later.

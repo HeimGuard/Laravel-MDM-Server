@@ -594,4 +594,22 @@ class SecurityCvesTest extends TestCase
         $cve = $this->cve('CVE-2026-23', [[null, '3.12.11', null]]);
         $this->assertSame(['CVE-2026-23'], $this->ids(SecurityCves::affecting([$cve], $items[0], null)));
     }
+
+    public function test_a_cve_of_the_windows_build_is_no_hole_of_a_linux_package(): void
+    {
+        // CVE-2026-17545: "On Windows, PHP ... do not reject reserved device names"; php8.5-* of Ubuntu was a high finding.
+        $cve = $this->cve('CVE-2026-17545', [['8.5.0', '8.5.11', null]], ['php8.5' => ['resolute' => ['ignored', '']]]) + ['os' => ['windows']];
+        $ubuntu = ['Name' => 'php8.5-curl', 'Version' => '8.5.4-0ubuntu1.9', 'Source' => 'dpkg', 'Origin' => 'Ubuntu', 'SourcePackage' => 'php8.5'];
+        $vendor = ['Origin' => 'dpkg/status'] + $ubuntu;
+        $image = ['Name' => 'php', 'Version' => '8.5.4', 'Source' => 'docker'];
+        $windows = ['Name' => 'PHP', 'Version' => '8.5.4', 'Source' => 'registry'];
+
+        $this->assertSame([], SecurityCves::affecting([$cve], $ubuntu, 'resolute', 'ubuntu'));
+        $this->assertSame([], SecurityCves::affecting([$cve], $vendor, 'resolute', 'ubuntu'));
+        $this->assertSame([], SecurityCves::affecting([$cve], $image, null, 'ubuntu'));
+        $this->assertSame(['CVE-2026-17545'], $this->ids(SecurityCves::affecting([$cve], $windows, null, 'windows')));
+        // Without the mark the CVE is judged as before.
+        unset($cve['os']);
+        $this->assertSame(['CVE-2026-17545'], $this->ids(SecurityCves::affecting([$cve], $ubuntu, 'resolute', 'ubuntu')));
+    }
 }

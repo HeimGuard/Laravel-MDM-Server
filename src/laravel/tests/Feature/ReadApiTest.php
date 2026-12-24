@@ -178,4 +178,11 @@ class ReadApiTest extends TestCase
 
         $this->assertSame(['Name' => 'x', 'Switch' => ['Port' => 3], 'Steps' => [['Path' => '/']]], $clean);
     }
+
+    public function test_a_yes_or_no_named_like_a_secret_is_kept(): void
+    {
+        $this->assertSame(['SshPasswordAuthentication' => true], ApiRedactionService::clean(['SshPasswordAuthentication' => true]));
+        // Only a yes / no: a value under that name would not be handed out.
+        $this->assertSame([], ApiRedactionService::clean(['SshPasswordAuthentication' => 'hunter2']));
+    }
 }
