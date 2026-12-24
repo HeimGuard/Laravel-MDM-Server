@@ -117,6 +117,27 @@ class SecurityCves
             && (bool) preg_match('/^linux-'.self::KERNEL_FLAVOUR.'(?:'.self::KERNEL_LOADED.')\b/', (string) ($item['Name'] ?? ''));
     }
 
+    /**
+     * Whether an offered update brings a newer kernel for a kernel package of a finding. A new kernel is a package of another
+     * name: linux-modules-6.8.0-155-generic is updated by the meta package of its flavour (linux-generic, linux-image-generic,
+     * also their -hwe-24.04 forms; linux-image-amd64 of Debian), which must offer a newer kernel than the package's - the meta
+     * package of an older series (the GA kernel beside the running HWE one) is no update of it.
+     *
+     * @param  string  $package  the name of the installed package
+     * @param  string  $row  the name of the offered package
+     * @param  string  $offered  its version ("6.8.0-163.163", "5.15.0.217.182")
+     */
+    public static function kernelUpdatedBy(string $package, string $row, string $offered): bool
+    {
+        if (! preg_match('/^linux-'.self::KERNEL_FLAVOUR.'(?:'.self::KERNEL_LOADED.')-(\d+\.\d+\.\d+)-(\d+)-([a-z0-9-]+)$/', strtolower($package), $built)
+            || ! preg_match('/^(?:\d+:)?(\d+\.\d+\.\d+)[.-](\d+)/', trim($offered), $new)) {
+            return false;
+        }
+
+        return preg_match('/^linux-(?:image-)?'.preg_quote($built[3], '/').'(?:-hwe-\d+\.\d+)?$/', strtolower($row)) === 1
+            && version_compare($new[1].'.'.$new[2], $built[1].'.'.$built[2], '>');
+    }
+
     /** Which tracker of the CVEs speaks for the distribution of the device: debian, ubuntu (also when it is not known), null for another one. */
     private static function trackerOf(?string $osId): ?string
     {
@@ -567,6 +588,9 @@ class SecurityCves
                 'cargo' => 'Update: cargo install --locked --force '.($first['Name'] ?? ''),
                 default => 'Update the software to a fixed version, see the vendor advisory.',
             };
+            if (array_filter($items, fn ($item) => self::isKernelImage($item))) {
+                $lines[] = 'A new kernel runs only after a restart: reboot after the update.';
+            }
         }
         if (in_array('fix_via_pro', $statuses, true)) {
             $lines[] = 'The fix is only in Ubuntu Pro (ESM): attach the machine (sudo pro attach) and run sudo apt update && sudo apt upgrade.';
