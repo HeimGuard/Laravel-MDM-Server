@@ -121,6 +121,8 @@ class SecurityPoliciesTest extends TestCase
         $this->assertSame('CVE-2026-1', $item['UpdateCves']);
         $this->assertSame('vim, vim-common, xxd', $item['UpdatePackages'], 'the tracker has the fix for every binary package of vim');
         $this->assertStringContainsString('sudo apt update', $item['Remediation']);
+        // The rest of the advice is about the other CVEs, not about all of them.
+        $this->assertStringContainsString('For the CVEs without a fix: the distribution or vendor has not released a fix yet', $item['Remediation']);
     }
 
     public function test_a_finding_without_an_update_has_no_update_fields(): void
