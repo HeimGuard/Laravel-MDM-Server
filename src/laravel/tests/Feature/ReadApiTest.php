@@ -167,10 +167,22 @@ class ReadApiTest extends TestCase
         $this->assertNotNull(Device::find($device->id));
     }
 
+    public function test_the_redaction_keeps_a_switch_named_after_a_password(): void
+    {
+        $this->assertSame(['SshPasswordAuthentication' => true], ApiRedactionService::clean(['SshPasswordAuthentication' => true, 'Password' => 'p']));
+    }
+
     public function test_the_redaction_drops_secrets_at_any_depth(): void
     {
         $clean = ApiRedactionService::clean(['Name' => 'x', 'Switch' => ['Password' => 'p', 'Community' => 'public', 'Port' => 3], 'Steps' => [['Secret' => 's', 'Path' => '/']], 'TlsCertificate' => 'pem', 'private_key' => 'k']);
 
         $this->assertSame(['Name' => 'x', 'Switch' => ['Port' => 3], 'Steps' => [['Path' => '/']]], $clean);
+    }
+
+    public function test_a_yes_or_no_named_like_a_secret_is_kept(): void
+    {
+        $this->assertSame(['SshPasswordAuthentication' => true], ApiRedactionService::clean(['SshPasswordAuthentication' => true]));
+        // Only a yes / no: a value under that name would not be handed out.
+        $this->assertSame([], ApiRedactionService::clean(['SshPasswordAuthentication' => 'hunter2']));
     }
 }
