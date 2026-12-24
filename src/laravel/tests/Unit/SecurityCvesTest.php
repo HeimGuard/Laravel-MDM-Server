@@ -241,7 +241,7 @@ class SecurityCvesTest extends TestCase
         // mariadb:10.6.4: some CVEs are fixed in 10.6.28, some nowhere. It was "No release of the image tag has the fix (fixed in
         // 10.6.28)" and in the next line "No release of the image tag is known to have the fix".
         $image = ['Name' => 'mariadb', 'Version' => '10.6.4', 'Source' => 'docker'];
-        $affecting = SecurityCves::affecting([$this->cve('CVE-2026-1', [[null, '10.6.28', null]]), $this->cve('CVE-2026-2', [['10.6.0', null, null]])], $image, null);
+        $affecting = SecurityCves::affecting([$this->cve('CVE-2026-1', [[null, '10.6.28', null]]), $this->cve('CVE-2026-2', [['10.6.0', null, '10.6.99']])], $image, null);
 
         $lines = explode("\n", SecurityCves::remediation([$image], $affecting));
         $this->assertCount(2, $lines);
