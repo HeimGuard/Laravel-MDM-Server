@@ -703,6 +703,9 @@ class SecurityCves
                     .'Without a repository install a current version by hand from the vendor, or uninstall the package if it is not needed.';
             }
         }
+        // Some CVEs have an action above and others none: what follows is about the others only, else the advice says both
+        // "update" and "there is no fix" of the same kernel or image.
+        $actions = count($lines);
         if (in_array('no_fix', $statuses, true) && $source === 'snap' && str_starts_with((string) ($first['Channel'] ?? ''), 'latest/')) {
             // "latest" is the newest track of a snap: there is no other one to switch to.
             $lines[] = 'The channel of the snap ('.$first['Channel'].') has no fixed version yet, and there is no newer track than latest: keep the snap refreshed (sudo snap refresh '.($first['Name'] ?? '').'), or remove it if it is not needed.';
@@ -719,6 +722,10 @@ class SecurityCves
                 .($pro ? 'use Ubuntu Pro if it covers the package, ' : '').'or restrict its use';
             $line .= preg_match('/magick/i', (string) ($first['SourcePackage'] ?? $first['Name'] ?? '')) ? ' (policy.xml of ImageMagick).' : '.';
             $lines[] = $line;
+        }
+
+        if ($actions > 0 && count($lines) > $actions) {
+            $lines[$actions] = 'For the CVEs without a fix: '.lcfirst($lines[$actions]);
         }
 
         if ($statuses === ['not_triaged']) {

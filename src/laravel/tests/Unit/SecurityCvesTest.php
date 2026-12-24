@@ -236,6 +236,19 @@ class SecurityCvesTest extends TestCase
         $this->assertSame('update_available', SecurityCves::affecting($cves, ['Channel' => null] + $lxd, 'jammy')['CVE-2025-54289']['status']);
     }
 
+    public function test_an_image_with_cves_fixed_in_a_newer_tag_and_others_without_a_fix_says_which_is_which(): void
+    {
+        // mariadb:10.6.4: some CVEs are fixed in 10.6.28, some nowhere. It was "No release of the image tag has the fix (fixed in
+        // 10.6.28)" and in the next line "No release of the image tag is known to have the fix".
+        $image = ['Name' => 'mariadb', 'Version' => '10.6.4', 'Source' => 'docker'];
+        $affecting = SecurityCves::affecting([$this->cve('CVE-2026-1', [[null, '10.6.28', null]]), $this->cve('CVE-2026-2', [['10.6.0', null, null]])], $image, null);
+
+        $lines = explode("\n", SecurityCves::remediation([$image], $affecting));
+        $this->assertCount(2, $lines);
+        $this->assertStringContainsString('(fixed in 10.6.28)', $lines[0]);
+        $this->assertStringStartsWith('For the CVEs without a fix: no release of the image tag mariadb:10.6.4', $lines[1]);
+    }
+
     public function test_the_latest_track_of_a_snap_has_no_newer_one_to_switch_to(): void
     {
         $mesa = ['Name' => 'mesa-2404', 'Version' => '25.2.8-snap288', 'Source' => 'snap', 'Channel' => 'latest/stable'];
