@@ -179,6 +179,20 @@ class SecurityLifecycleTest extends TestCase
         $this->assertNull($finding->fresh()->stale_at, 'a report that finds it again makes it current');
     }
 
+    public function test_the_release_of_a_device_without_an_os_item_comes_from_its_system_name(): void
+    {
+        $device = $this->device();
+        $device->forceFill(['os' => 'Ubuntu 26.04'])->save();
+        // Ubuntu says the release is not affected; by the versions of the project (no release known) the package would be.
+        $this->rule(['key' => 'org.cve-os-name', 'when' => ['field' => 'Name', 'op' => 'starts_with', 'value' => 'libsoup'], 'cves' => [
+            ['id' => 'CVE-2026-1', 'severity' => 'high', 'ranges' => [[null, '3.7.0', null]], 'ubuntu' => ['libsoup3' => ['resolute' => ['not-affected', '']]]],
+        ]]);
+        // The report has no "os".
+        $this->send(['software' => $this->soup()]);
+
+        $this->assertNull($this->open()->first());
+    }
+
     public function test_the_security_tab_of_a_device_does_not_list_its_stale_findings(): void
     {
         $device = $this->device();

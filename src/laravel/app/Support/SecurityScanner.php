@@ -78,7 +78,9 @@ class SecurityScanner
     /**
      * Housekeeping of the findings of the inventories (daily): acknowledged ones that are older than the expiry open again,
      * the findings of a rule that is off (or not for the platform of the device) are resolved, and the findings of a device
-     * that has not reported for the stale days are marked stale (a report that finds them again makes them current).
+     * that has not reported for the stale days are marked stale (a report that finds them again makes them current). A finding
+     * of a port scan is about what another host saw from the network, so it is stale by the age of that scan, not by the reports
+     * of the device it is linked to (a ping-only one sends none).
      *
      * @return array{reopened: int, resolved: int, stale: int}
      */
@@ -98,7 +100,9 @@ class SecurityScanner
         });
         if (($days = self::staleDays()) > 0) {
             $silent = SecurityInventory::query()->where('collected_at', '<', now()->subDays($days))->pluck('device_id');
-            $result['stale'] = (clone $inventory)->whereIn('device_id', $silent)->whereNull('stale_at')->update(['stale_at' => now()]);
+            $portScan = fn ($rule) => $rule->where('source', 'portscan');
+            $result['stale'] = (clone $inventory)->whereDoesntHave('rule', $portScan)->whereIn('device_id', $silent)->whereNull('stale_at')->update(['stale_at' => now()])
+                + (clone $inventory)->whereHas('rule', $portScan)->where('last_seen_at', '<', now()->subDays($days))->whereNull('stale_at')->update(['stale_at' => now()]);
         }
 
         return $result;
@@ -345,9 +349,9 @@ class SecurityScanner
     }
 
     /**
-     * The rules that judge groups of packages (CVEs, groups of a tool) on the items a partial delta changed, with the other items of
-     * their groups (the CVEs of a package are judged with its siblings of one source package): a finding of such a group is
-     * resolved when the package is gone or fixed, and opened or updated when a vulnerable version came. The other rules and the
+     * The software rules on the items a partial delta changed. A rule that judges groups of packages (CVEs, groups of a tool) is
+     * given the other items of their groups too (the CVEs of a package are judged with its siblings of one source package). A
+     * finding is resolved when the package is gone or fixed, and opened or updated when a vulnerable version came. Only the
      * thresholds are left to the next full collection.
      *
      * @param  array<string, array{old: array<int, array>, new: array<int, array>}>  $changes  from applyPartial
@@ -378,16 +382,25 @@ class SecurityScanner
             $rule = $plan['rule'];
             $definition = $rule->definition;
             if ($plan['event'] || $plan['source'] !== 'software' || ! $plan['enabled'] || ! ($plan['platform'] === 'any' || $plan['platform'] === $device->platform)
-                || self::allowed($rule, $device) || isset($definition['threshold']) || ! (isset($definition['cves']) || isset($definition['group']))) {
+                || self::allowed($rule, $device) || isset($definition['threshold'])) {
                 continue;
             }
+            // Which finding an item belongs to: the group of a CVE or grouping rule, else the item itself. A rule of the second
+            // kind was left to the next full collection, so its finding stayed open up to a day after the program was removed.
+            $finding = isset($definition['cves']) || isset($definition['group'])
+                ? fn (array $item) => self::groupOf($definition, $item)[0]
+                : fn (array $item) => SecurityRules::fingerprint($definition, $item);
             $touched = [];
             foreach ($touchedItems as $item) {
-                $touched[self::groupOf($definition, $item)[0]] = true;
+                $touched[$finding($item)] = true;
             }
-            $subset = array_values(array_filter($all, fn ($item) => isset($touched[self::groupOf($definition, $item)[0]])));
+            $subset = array_values(array_filter($all, fn ($item) => isset($touched[$finding($item)])));
             $open ??= self::openFindings($device);
             $findings = $open->get($rule->id, collect());
+            // A rule of single items that finds nothing and has nothing open has nothing to write (most of the thousands of rules).
+            if ($findings->isEmpty() && $subset === []) {
+                continue;
+            }
             $result = self::guard($rule, $device, function () use ($device, $rule, $definition, $subset, $touched, $findings, $context) {
                 $found = self::matches($definition, $subset, $context);
                 $byFingerprint = $findings->keyBy('fingerprint');
@@ -435,7 +448,9 @@ class SecurityScanner
         $previous = ($scanned['full_at'] ?? 0) > time() - self::FULL_SCAN_AFTER ? ($scanned['rules'] ?? []) : [];
         $next = [];
         $open = null;
-        $offeredState = null;
+        // Read once, and only when a rule looks at changed items: context() queries the inventory of the device.
+        $context = null;
+        $contextState = null;
         $platform = $device->platform;
         foreach (SecurityRule::scanPlan() as $plan) {
             $active = $plan['enabled'] && ($plan['platform'] === 'any' || $plan['platform'] === $platform) && ! self::allowed($plan['rule'], $device);
@@ -449,10 +464,11 @@ class SecurityScanner
                 continue;
             }
             $mark = [$plan['token'].($active ? '' : '!'), $states[$plan['source']] ?? ''];
-            // The CVEs of a package are judged with the updates the device offers: a new list of updates is a new state for these rules.
+            // The CVEs of a package are judged with the updates the device offers and with its system (release, running kernel): a new
+            // list of updates or a restart into another kernel is a new state for these rules, although the software did not change.
             if (isset($plan['rule']->definition['cves'])) {
-                $offeredState ??= md5(json_encode([SecurityRules::offeredVersions(self::offeredUpdates($device)), $device->platform === 'windows' ? SecurityRules::offeredPackages($device->apps_packages_updates) : []]));
-                $mark[1] .= '+'.$offeredState;
+                $contextState ??= md5(json_encode(self::context($device)));
+                $mark[1] .= '+'.$contextState;
             }
             $before = $previous[$plan['id']] ?? null;
             if ($before !== null && $before[0] === $mark[0] && ($before[1] === $mark[1] || ! $active)) {
@@ -463,7 +479,7 @@ class SecurityScanner
             $rule = $plan['rule'];
             $open ??= self::openFindings($device);
             $findings = $open->get($rule->id, collect());
-            $result = self::guard($rule, $device, function () use ($device, $rule, $active, $findings, $inventory, $before, $mark, $changes) {
+            $result = self::guard($rule, $device, function () use ($device, $rule, $active, $findings, $inventory, $before, $mark, $changes, &$context) {
                 if (! $active) {
                     // Switched off: what it found is gone with it.
                     return ['opened' => 0, 'resolved' => self::resolve($findings)];
@@ -474,7 +490,7 @@ class SecurityScanner
                     && ! isset($rule->definition['threshold']) && ! isset($rule->definition['cves']) && ! isset($rule->definition['group']) && $rule->source !== 'posture';
 
                 return $incremental
-                    ? self::scanChanged($device, $rule, $findings, $change)
+                    ? self::scanChanged($device, $rule, $findings, $change, $context ??= self::context($device))
                     : self::scanInventory($device, $rule, $findings, $inventory->items($rule->source));
             });
             if ($result !== null) {
@@ -600,9 +616,14 @@ class SecurityScanner
             ->where('site', $result->site)->where('target_ip', $result->ip)->get()
             ->groupBy('security_rule_id');
 
+        // Seen when the port was scanned, not when the rules run: a new feed re-runs them over stored scans (scanAllPorts).
+        $seen = $result->scanned_at ?? now();
+        $days = self::staleDays();
+        $current = $days === 0 || $seen->gte(now()->subDays($days));
+
         $opened = 0;
         $resolvedIds = [];
-        DB::transaction(function () use ($rules, $items, $target, $open, &$opened, &$resolvedIds) {
+        DB::transaction(function () use ($rules, $items, $target, $open, $seen, $current, &$opened, &$resolvedIds) {
             foreach ($rules as $rule) {
                 $found = self::matches($rule->definition, $items);
                 $ruleOpen = ($open->get($rule->id) ?? collect())->keyBy('fingerprint');
@@ -616,8 +637,8 @@ class SecurityScanner
                             'severity' => $rule->severity,
                             'message' => self::message($match),
                             'details' => json_encode($match['item'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                            'first_seen_at' => now(),
-                            'last_seen_at' => now(),
+                            'first_seen_at' => $seen,
+                            'last_seen_at' => $seen,
                             'created_at' => now(),
                             'updated_at' => now(),
                         ];
@@ -625,8 +646,8 @@ class SecurityScanner
                         continue;
                     }
                     $fresh = ['message' => self::message($match), 'details' => $match['item'], 'severity' => $rule->severity, 'device_id' => $target['device_id'], 'target_mac' => $target['target_mac']];
-                    if ($finding->message !== $fresh['message'] || $finding->details !== $fresh['details'] || $finding->severity !== $fresh['severity'] || $finding->device_id !== $fresh['device_id'] || $finding->last_seen_at->lt(now()->subHour())) {
-                        $finding->update($fresh + ['last_seen_at' => now()]);
+                    if ($finding->message !== $fresh['message'] || $finding->details !== $fresh['details'] || $finding->severity !== $fresh['severity'] || $finding->device_id !== $fresh['device_id'] || $finding->last_seen_at->lt($seen->copy()->subHour()) || ($current && $finding->stale_at !== null)) {
+                        $finding->update($fresh + ['last_seen_at' => $seen] + ($current ? ['stale_at' => null] : []));
                     }
                 }
                 foreach (array_chunk($rows, 100) as $chunk) {
@@ -689,10 +710,11 @@ class SecurityScanner
     /** What a rule needs to know of the device besides the list it looks at: the release of its distribution. */
     private static function context(Device $device): array
     {
-        $os = SecurityInventory::query()->where('device_id', $device->id)->first()?->items('os')[0] ?? null;
+        $os = SecurityInventory::query()->where('device_id', $device->id)->first()?->items('os')[0] ?? SecurityCves::osOfName($device->os);
 
         return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null,
             'updates' => SecurityRules::offeredVersions(self::offeredUpdates($device)),
+            'source_packages' => $device->agent_version !== null && version_compare($device->agent_version, Device::SOURCE_PACKAGE_VERSION, '>='),
             'packages' => $device->platform === 'windows' ? SecurityRules::offeredPackages($device->apps_packages_updates) : []];
     }
 
@@ -711,7 +733,7 @@ class SecurityScanner
      * with "cves"). Each: fingerprint, message, item (the details), and for a rule with "cves" the
      * severity of its CVEs and "legacy", the fingerprints the packages of the group had when each was a finding.
      *
-     * @param  array{release?: ?string, os?: ?string, kernel?: ?string, arch?: ?string, updates?: array<string, string>}  $context
+     * @param  array{release?: ?string, os?: ?string, kernel?: ?string, arch?: ?string, updates?: array<string, string>, source_packages?: bool}  $context
      * @return array<string, array{fingerprint: string, message: string, item: array, severity?: string, legacy?: array<int, string>}>
      */
     public static function matches(array $definition, array $items, array $context = []): array
@@ -795,7 +817,7 @@ class SecurityScanner
                 if (SecurityCves::isKernelDevelopment($item)) {
                     continue;
                 }
-                $affecting = SecurityCves::affecting($definition['cves'], $item, $context['release'] ?? null, $context['os'] ?? null, $index, $context['arch'] ?? null);
+                $affecting = SecurityCves::affecting($definition['cves'], $item, $context['release'] ?? null, $context['os'] ?? null, $index, $context['arch'] ?? null, ! empty($context['source_packages']));
                 if ($affecting === []) {
                     continue;
                 }
@@ -833,8 +855,8 @@ class SecurityScanner
                 ksort($cves);
                 $item['CveCount'] = count($cves);
                 $item['Cves'] = self::fit(array_keys($cves), 600);
-                $item['Status'] = SecurityCves::STATUSES[SecurityCves::status($cves)] ?? '';
-                $item['Remediation'] = SecurityCves::remediation($items, $cves, isset($group['updatable']));
+                $item['Status'] = SecurityCves::statusLabel(SecurityCves::status($cves), $context['os'] ?? null, $context['release'] ?? null);
+                $item['Remediation'] = SecurityCves::remediation($items, $cves, isset($group['updatable']), $context['os'] ?? null, $context['release'] ?? null);
                 if (isset($group['updatable'])) {
                     $updatable = $group['updatable'];
                     ksort($updatable);
@@ -920,11 +942,13 @@ class SecurityScanner
      *
      * @param  Collection<int, SecurityFinding>  $open
      * @param  array{old: array<int, array>, new: array<int, array>}  $change
+     * @param  array<string, mixed>  $context  of the device, as the full scan has it (self::context)
      */
-    private static function scanChanged(Device $device, SecurityRule $rule, Collection $open, array $change): array
+    private static function scanChanged(Device $device, SecurityRule $rule, Collection $open, array $change, array $context): array
     {
         $definition = $rule->definition;
-        $found = self::matches($definition, $change['new']);
+        // Judged with what the device offers, as the full scan does: else a change of one item took its update back.
+        $found = self::matches($definition, $change['new'], $context);
         if ($found === [] && $open->isEmpty()) {
             return ['opened' => 0, 'resolved' => 0];
         }

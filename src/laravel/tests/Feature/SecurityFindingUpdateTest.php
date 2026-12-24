@@ -119,4 +119,51 @@ class SecurityFindingUpdateTest extends TestCase
         $this->assertCount(0, $this->open(), 'xxd is no editor');
         $this->assertNotNull($finding->fresh()->resolved_at);
     }
+
+    public function test_an_outdated_remote_access_tool_of_windows_has_an_update_button(): void
+    {
+        $device = new Device;
+        $device->token = hash('sha256', 'pc');
+        $device->name = 'ASUS-PC';
+        $device->data = json_encode([
+            'machine' => ['Hostname' => 'ASUS-PC', 'AgentVersion' => '1.53.7', 'Platform' => 'windows', 'Drives' => []],
+            'packages_updates' => [['Id' => 'TeamViewer.TeamViewer', 'Version' => '15.85.3', 'Avaliable' => '15.85.6', 'Source' => 'winget', 'Scope' => 'machine']],
+        ]);
+        $device->save();
+        $this->registerDeviceKey($device);
+        Device::recordHeartbeat($device->id);
+
+        $this->agentSend('pc', ['software' => [['Name' => 'TeamViewer', 'Version' => '15.85.3', 'Source' => 'registry', 'Running' => true, 'RunUser' => 'SYSTEM', 'Listening' => true]]])->assertStatus(202);
+        $this->artisan('queue:work', ['--queue' => 'security,default', '--stop-when-empty' => true, '--sleep' => 0, '--tries' => 1, '--quiet' => true]);
+        $this->actingAs(User::factory()->create());
+
+        $finding = SecurityFinding::query()->open()->whereHas('rule', fn ($rule) => $rule->where('key', 'software.remote-access-running-outdated'))->sole();
+        $this->assertSame('high', $finding->severity);
+        $this->assertSame(['TeamViewer.TeamViewer'], array_column(FindingUpdateService::targets($finding), 'id'));
+    }
+
+    public function test_a_restart_into_a_newer_kernel_judges_the_kernel_findings_again(): void
+    {
+        $device = $this->device();
+        $select = ['field' => 'SourcePackage', 'op' => 'in', 'value' => ['linux', 'linux-signed']];
+        SecurityRule::query()->create(SecurityRule::attributesFor([
+            'key' => 'org.cve-linux', 'name' => 'linux has known vulnerabilities', 'severity' => 'high', 'platform' => 'linux', 'source' => 'software',
+            'when' => $select, 'select' => $select, 'message' => 'x',
+            'cves' => [['id' => 'CVE-2026-2001', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['linux' => ['resolute' => ['needed', '']]]]],
+        ]) + ['origin' => SecurityRule::CUSTOM]);
+        $software = array_map(fn ($build) => ['Name' => "linux-image-7.0.0-$build-generic", 'Version' => "7.0.0-$build.$build", 'Source' => 'dpkg', 'SourcePackage' => 'linux-signed', 'Origin' => 'Ubuntu'], [34, 35]);
+        $running = function (int $build) use ($software) {
+            $os = ['Id' => 'ubuntu', 'Name' => 'Ubuntu', 'Version' => '26.04', 'Codename' => 'resolute', 'Kernel' => "7.0.0-$build-generic"];
+            $this->agentSend('git', ['software' => $software, 'os' => [$os]])->assertStatus(202);
+            $this->artisan('queue:work', ['--queue' => 'security,default', '--stop-when-empty' => true, '--sleep' => 0, '--tries' => 1, '--quiet' => true]);
+        };
+        $packages = fn () => SecurityFinding::query()->open()->where('device_id', $device->id)->whereHas('rule', fn ($rule) => $rule->where('key', 'org.cve-linux'))->sole()->details['PackageNames'];
+
+        $running(34);
+        $this->assertSame('linux-image-7.0.0-34-generic', $packages());
+
+        // The restart: only the os item changes, the software does not.
+        $running(35);
+        $this->assertSame('linux-image-7.0.0-35-generic', $packages());
+    }
 }

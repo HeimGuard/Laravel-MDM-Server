@@ -9,12 +9,13 @@ use App\Models\Concerns\HasValue;
 use App\Services\ReportInventoryService;
 use App\Support\AgentScript;
 use App\Support\Audit;
-use App\Support\SecurityCves;
 use App\Support\DeviceUsage;
 use App\Support\LiveUpdates;
 use App\Support\MacVendor;
 use App\Support\NetworkMap;
 use App\Support\PingUsage;
+use App\Support\SecurityCves;
+use App\Support\SecurityRules;
 use App\Support\ValueRecorder;
 use Carbon\CarbonInterval;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -97,6 +98,9 @@ class Device extends Model
 
     /** recreateContainer (the second step of a container update: the container runs the pulled image). */
     public const RECREATE_VERSION = '1.48.0';
+
+    /** The inventory names the source package of a dpkg package that is not its own source (SourcePackage): without it, the package is. */
+    public const SOURCE_PACKAGE_VERSION = '1.24.0';
 
     /** At most this many ping-only devices per agent. */
     public const MAX_PING_TARGETS = 32;
@@ -900,7 +904,15 @@ class Device extends Model
             ->groupBy(0)
             ->map(fn ($pairs) => $pairs->pluck(1)->filter()->unique()->implode(', '));
 
-        return $this->fixableFindings->has($name) ? ($this->fixableFindings[$name] ?: '') : null;
+        if ($this->fixableFindings->has($name)) {
+            return $this->fixableFindings[$name] ?: '';
+        }
+        // A new kernel is a package of another name: the row of the meta package (linux-generic) fixes what the finding of
+        // linux-modules-6.8.0-155-generic says.
+        $offered = $this->platform === 'windows' ? null : (SecurityRules::offeredVersions($this->updates)[$name] ?? null);
+        $kernel = $offered === null ? collect() : $this->fixableFindings->filter(fn ($cves, $package) => SecurityCves::kernelUpdatedBy((string) $package, $name, $offered));
+
+        return $kernel->isNotEmpty() ? $kernel->filter()->unique()->implode(', ') : null;
     }
 
     /** CVEs associated by Windows Update with this specific update revision. */

@@ -557,8 +557,17 @@ class SecurityRules
                 return $item;
             }
             $candidate = $offered[strtolower(trim((string) ($item['Name'] ?? '')))] ?? null;
+            if ($candidate === null) {
+                return $item;
+            }
+            $item = array_merge($item, ['Candidate' => $candidate]);
+            // A newer build winget offers is an update of the program, as a newer candidate of apt is (withOffer): without this a rule over
+            // "UpdateAvailable" (a remote access tool that is out of date) took every program of Windows for up to date.
+            if ((VersionService::compare($candidate, $item['Version'] ?? null) ?? 0) <= 0) {
+                return $item;
+            }
 
-            return $candidate !== null ? array_merge($item, ['Candidate' => $candidate]) : $item;
+            return array_merge($item, ['UpdateAvailable' => true, 'Origin' => ($item['Origin'] ?? null) ?: 'winget']);
         }, $items);
     }
 
