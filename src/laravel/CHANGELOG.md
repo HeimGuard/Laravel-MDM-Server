@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- API: `SshPasswordAuthentication` (yes / no) of the posture is no longer removed as a secret, so the finding *sshd: PasswordAuthentication yes* can be checked against the inventory.
 - Security: a CVE of the Windows build of a program only (e.g. PHP's reserved device names, CVE-2026-17545) is no longer a finding of the same program on Linux. The feed marks such CVEs (`"os": ["windows"]`).
 - Security: the rules feed is loaded again. It had outgrown the limits of the server (2048 files, 16 MiB) and listed compliance policies the server does not read, so every run was refused and rules corrected since mid-December never arrived (false findings such as `file` CVEs on `libfile-*-perl`, git CVEs on git-butler, or CVEs Ubuntu says it is not affected by). The feed is now applied a chunk at a time and the devices are rescanned in a job of their own.
 - Security: a finding whose fix the device offers has an **Update** button (and no "Remediate with AI" when the update is all there is to do).
