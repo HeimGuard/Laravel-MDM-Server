@@ -9,10 +9,22 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 - Security: a snap on the `latest` track with no fixed version is no longer told to switch to a newer track (there is none).
 - Security: a device whose agent sends no operating system (before 1.27.0) has its Ubuntu / Debian release read from its system name, so packages of the distribution are no longer judged only by the versions of the project (*no fix available* for backported fixes).
+- Security: the server looks for new rules every three hours instead of once a day at 03:17 UTC. The feed is published later in the night, so new CVEs and fixed versions arrived about a day late.
+- Security: a program of Windows that winget has a newer build of counts as out of date: a running remote access tool (TeamViewer, AnyDesk ...) is *high*, not *medium*, and has an **Update** button.
+- Security: a device with Debian 11 or older (also OSMC, Raspberry Pi OS) was reported no CVEs for the packages the Debian tracker knows (openssl, openssh, curl ...): the tracker has no lines of a release whose support ended, and that was read as *not affected*. The versions of the project decide now; what nothing fixes reads *not assessed: the Debian release is no longer supported*. A Debian device is no longer told that *Ubuntu* has not assessed a CVE.
+- API: `SshPasswordAuthentication` (yes / no) of the posture is no longer removed as a secret, so the finding *sshd: PasswordAuthentication yes* can be checked against the inventory.
+- Security: a CVE of the Windows build of a program only (e.g. PHP's reserved device names, CVE-2026-17545) is no longer a finding of the same program on Linux. The feed marks such CVEs (`"os": ["windows"]`).
+- Security: a package is no longer reported with the CVEs of another program it is only named after (`xdg-desktop-portal-gtk` is not `xdg-desktop-portal`; agents 1.24.0+, which say what a package is built from).
+- Security: the advice of a finding without a fix names Ubuntu Pro only for a package of Ubuntu (it was also written for programs of Windows such as FFmpeg, and for packages of Debian).
+- Security: a finding of a rule without CVEs (e.g. a remote access tool) is resolved as soon as the agent reports the program removed (agents 1.49.0+), not only with the next full scan up to a day later.
+- Agent 1.54.1: containers of two versions of one program (`mariadb:10.6` beside `mariadb:10.6.4`) are both in the inventory. One overwrote the other, so the findings of the older one closed a few minutes after they opened although its containers kept running. The light check no longer replaces what the hourly collection sent with another item of the same key.
+- Security: after a restart into another kernel the kernel findings are judged again with the next report. Until now they named the old kernel, which no longer runs, for up to a day, because the list of software had not changed.
 - Security: the rules feed is loaded again. It had outgrown the limits of the server (2048 files, 16 MiB) and listed compliance policies the server does not read, so every run was refused and rules corrected since mid-December never arrived (false findings such as `file` CVEs on `libfile-*-perl`, git CVEs on git-butler, or CVEs Ubuntu says it is not affected by). The feed is now applied a chunk at a time and the devices are rescanned in a job of their own.
 - Security: a finding whose fix the device offers has an **Update** button (and no "Remediate with AI" when the update is all there is to do).
 - Security: a version of a Windows program such as `7.0.7-50095` is compared as `7.0.7.50095`, so it is no longer reported below the fix it has.
 - `php artisan mdm:user` also takes `--email=` and asks for the e-mail when it is left out (both ended in a console exception).
+- Security: a finding of the running kernel whose fix is a newer kernel has an **Update** button too: it installs the offered `linux-generic` / `linux-image-generic` of the flavour (a restart is still needed), and that row of the Updates tab shows the CVEs it fixes.
+- Read API: `SshPasswordAuthentication` of the posture (and other true / false settings with such a name) is returned again; it was dropped as if it were a password.
 
 - Agent 1.54.0 reports Windows Update CVE IDs and KBs. The update shield uses those IDs across display languages.
 

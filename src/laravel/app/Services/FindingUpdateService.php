@@ -16,6 +16,8 @@ use Illuminate\Support\Collection;
  */
 class FindingUpdateService
 {
+    private const OUTDATED_REMOTE_ACCESS = 'software.remote-access-running-outdated';
+
     /** Whether every CVE of the finding waits for an update (nothing more urgent): updating is the remediation. */
     public static function fixedByUpdateOnly(SecurityFinding $finding): bool
     {
@@ -25,7 +27,8 @@ class FindingUpdateService
     /**
      * The installUpdate parameters of the rows of the update lists that are of the packages an update fixes: of a finding
      * "update available" its packages, of one with a more urgent status the packages of UpdatePackages. Empty when the
-     * finding says no such thing, or the device offers no row for them (a new kernel is a package of another name).
+     * finding says no such thing, or the device offers no row for them. A new kernel is a package of another name: its row is
+     * the one of the meta package (linux-generic).
      *
      * @return array<int, array<string, mixed>>
      */
@@ -38,6 +41,8 @@ class FindingUpdateService
         $names = match (true) {
             filled($details['UpdateCves'] ?? null) => (string) ($details['UpdatePackages'] ?? ''),
             self::fixedByUpdateOnly($finding) => (string) ($details['PackageNames'] ?? $details['Name'] ?? ''),
+            // A rule without CVEs whose finding is the missing update itself: the program is the one of the finding.
+            ($details['UpdateAvailable'] ?? null) === true && $finding->rule?->key === self::OUTDATED_REMOTE_ACCESS => (string) ($details['Name'] ?? ''),
             default => '',
         };
         $names = collect(explode(',', $names))->map(fn ($name) => strtolower(trim($name)))->filter()->flip();
@@ -47,8 +52,11 @@ class FindingUpdateService
             return [];
         }
 
-        return self::rows($device)
+        $rows = self::rows($device);
+
+        return $rows
             ->filter(fn (array $row) => collect($row[0])->contains(fn ($name) => $names->has($name)))
+            ->concat($names->keys()->flatMap(fn (string $name) => self::kernelRows($rows, $name)))
             ->map(fn (array $row) => $device->updateTarget($row[1], $row[2]))
             ->filter()
             ->unique(fn (array $target) => DeviceCommand::targetOf('installUpdate', $target))
@@ -77,6 +85,22 @@ class FindingUpdateService
         }
 
         return $queued ? null : $refusal;
+    }
+
+    /**
+     * The rows of the meta packages that bring a newer kernel for a kernel package: linux-generic (image and headers) when it
+     * is offered, else linux-image-generic.
+     *
+     * @param  Collection<int, array{0: array<int, string>, 1: string, 2: array}>  $rows
+     * @return Collection<int, array{0: array<int, string>, 1: string, 2: array}>
+     */
+    private static function kernelRows(Collection $rows, string $package): Collection
+    {
+        $meta = $rows->filter(fn (array $row) => $row[1] === 'os'
+            && SecurityCves::kernelUpdatedBy($package, $row[0][0], explode(' ', (string) ($row[2]['Title'] ?? ''))[1] ?? ''));
+        $whole = $meta->reject(fn (array $row) => str_starts_with($row[0][0], 'linux-image-'));
+
+        return $whole->isNotEmpty() ? $whole : $meta;
     }
 
     /** @return Collection<int, array{0: array<int, string>, 1: string, 2: array}> the names a row is known by, its section and the row */

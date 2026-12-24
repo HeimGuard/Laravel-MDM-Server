@@ -39,6 +39,9 @@ class SecurityCves
     /** The codename of a Debian release by its VERSION_ID. */
     private const DEBIAN_RELEASES = ['10' => 'buster', '11' => 'bullseye', '12' => 'bookworm', '13' => 'trixie', '14' => 'forky'];
 
+    /** Releases whose LTS has ended: the Debian tracker has no line of them any more, which is not "the release does not have the package". */
+    private const DEBIAN_ENDED = ['buster', 'bullseye'];
+
     /** The release of a device, from its os item (the codename, or the version of Ubuntu / Debian). */
     public static function release(?array $os): ?string
     {
@@ -83,6 +86,27 @@ class SecurityCves
         }
 
         return in_array(self::normalArch($arch), array_map(fn ($a) => self::normalArch((string) $a), $cve['arch']), true);
+    }
+
+    /**
+     * False for a CVE of one system only ("os": ["windows"], e.g. "On Windows, PHP does not reject reserved device names") on a package of
+     * another: the versions of the project are the same on every system, so the ranges alone report a Linux package for it. True when the
+     * system of the package is not known. A container image is Linux whatever the host is.
+     */
+    public static function runsOnOs(array $cve, array $item, ?string $osId): bool
+    {
+        if (! is_array($cve['os'] ?? null) || $cve['os'] === []) {
+            return true;
+        }
+        $source = strtolower(trim((string) ($item['Source'] ?? '')));
+        $platform = match (true) {
+            in_array($source, ['dpkg', 'snap', 'flatpak', 'docker'], true) => 'linux',
+            self::isWindowsSoftware($item) || strtolower((string) $osId) === 'windows' => 'windows',
+            trim((string) $osId) !== '' => 'linux',
+            default => null,
+        };
+
+        return $platform === null || in_array($platform, $cve['os'], true);
     }
 
     /** The kernel packages that are loaded (what a kernel CVE is a hole of) and the ones built from its source that are not. */
@@ -133,6 +157,27 @@ class SecurityCves
             && (bool) preg_match('/^linux-'.self::KERNEL_FLAVOUR.'(?:'.self::KERNEL_LOADED.')\b/', (string) ($item['Name'] ?? ''));
     }
 
+    /**
+     * Whether an offered update brings a newer kernel for a kernel package of a finding. A new kernel is a package of another
+     * name: linux-modules-6.8.0-155-generic is updated by the meta package of its flavour (linux-generic, linux-image-generic,
+     * also their -hwe-24.04 forms; linux-image-amd64 of Debian), which must offer a newer kernel than the package's - the meta
+     * package of an older series (the GA kernel beside the running HWE one) is no update of it.
+     *
+     * @param  string  $package  the name of the installed package
+     * @param  string  $row  the name of the offered package
+     * @param  string  $offered  its version ("6.8.0-163.163", "5.15.0.217.182")
+     */
+    public static function kernelUpdatedBy(string $package, string $row, string $offered): bool
+    {
+        if (! preg_match('/^linux-'.self::KERNEL_FLAVOUR.'(?:'.self::KERNEL_LOADED.')-(\d+\.\d+\.\d+)-(\d+)-([a-z0-9-]+)$/', strtolower($package), $built)
+            || ! preg_match('/^(?:\d+:)?(\d+\.\d+\.\d+)[.-](\d+)/', trim($offered), $new)) {
+            return false;
+        }
+
+        return preg_match('/^linux-(?:image-)?'.preg_quote($built[3], '/').'(?:-hwe-\d+\.\d+)?$/', strtolower($row)) === 1
+            && version_compare($new[1].'.'.$new[2], $built[1].'.'.$built[2], '>');
+    }
+
     /** Which tracker of the CVEs speaks for the distribution of the device: debian, ubuntu (also when it is not known), null for another one. */
     private static function trackerOf(?string $osId): ?string
     {
@@ -144,6 +189,23 @@ class SecurityCves
             $osId === '' || $osId === 'ubuntu' => 'ubuntu',
             default => null,
         };
+    }
+
+    /** Whether the tracker of the distribution has stopped speaking about the release. */
+    private static function isEnded(?string $tracker, ?string $release): bool
+    {
+        return $tracker === 'debian' && in_array($release, self::DEBIAN_ENDED, true);
+    }
+
+    /** The label of a status on a device of a system: "not yet assessed" says by whom, and that nobody will for an ended release. */
+    public static function statusLabel(?string $status, ?string $osId = null, ?string $release = null): string
+    {
+        $tracker = self::trackerOf($osId);
+        if ($status === 'not_triaged' && $tracker === 'debian') {
+            return self::isEnded($tracker, $release) ? 'not assessed: the Debian release is no longer supported' : 'not yet assessed by Debian';
+        }
+
+        return self::STATUSES[$status] ?? '';
     }
 
     /** The name a tracker knows a source package by: the signed kernel packages are built from the unsigned one (linux-signed-aws is linux-aws). */
@@ -186,9 +248,10 @@ class SecurityCves
      * The CVEs of a rule that affect an item.
      *
      * @param  array<int, array>  $cves
+     * @param  bool  $sourcesKnown  the agent sends SourcePackage (agents 1.24.0+): a dpkg package without it is its own source
      * @return array<string, array{id: string, severity: string, cvss: ?float, kev: bool, status: string, fixed: ?string}> by CVE id
      */
-    public static function affecting(array $cves, array $item, ?string $release, ?string $osId = null, ?array $index = null, ?string $arch = null): array
+    public static function affecting(array $cves, array $item, ?string $release, ?string $osId = null, ?array $index = null, ?string $arch = null, bool $sourcesKnown = false): array
     {
         if ($index !== null) {
             $source = self::trackerSource((string) (($item['SourcePackage'] ?? '') !== '' ? $item['SourcePackage'] : ($item['Name'] ?? '')));
@@ -207,10 +270,10 @@ class SecurityCves
             if ($dpkg && $changelog !== '' && str_contains($changelog, ','.strtolower($cve['id']).',')) {
                 continue;
             }
-            if (! self::runsOn($cve, $arch)) {
+            if (! self::runsOn($cve, $arch) || ! self::runsOnOs($cve, $item, $osId)) {
                 continue;
             }
-            $result = $dpkg ? self::dpkg($cve, $item, $release, $osId) : self::upstream($cve, $item);
+            $result = $dpkg ? self::dpkg($cve, $item, $release, $osId, $sourcesKnown) : self::upstream($cve, $item);
             // The files of the package were replaced after it was installed (agents 1.36.0+): the version dpkg recorded is not the
             // one that runs, so the CVE is not judged by it - it is listed to be checked, at the lowest urgency.
             if ($result !== null && $dpkg && ! empty($item['Modified'])) {
@@ -244,7 +307,7 @@ class SecurityCves
     }
 
     /** @return array{status: string, fixed: ?string}|null null when the package is not affected */
-    private static function dpkg(array $cve, array $item, ?string $release, ?string $osId): ?array
+    private static function dpkg(array $cve, array $item, ?string $release, ?string $osId, bool $sourcesKnown = false): ?array
     {
         $version = trim((string) ($item['Version'] ?? ''));
         $candidate = trim((string) ($item['Candidate'] ?? ''));
@@ -256,12 +319,19 @@ class SecurityCves
         $offered = $candidate !== '' && $version !== '' && DpkgVersion::compare($candidate, $version) > 0;
         $distribution = in_array($origin, ['', 'ubuntu', 'debian'], true) || ($origin === 'dpkg/status' && $offered && self::hasSecurityRevision($version));
 
+        // A package of the distribution that is its own source and only carries the name of another one (xdg-desktop-portal-gtk is
+        // not built from xdg-desktop-portal) is not judged by the versions of that other program.
+        if ($distribution && $sourcesKnown && trim((string) ($item['SourcePackage'] ?? '')) === '' && self::isNamedAfterAnotherSource($cve, $source)) {
+            return null;
+        }
+
         $trackerKey = self::trackerOf($osId);
         if ($distribution && $release !== null && $trackerKey !== null) {
             $known = self::tracker($cve[$trackerKey] ?? [], $source);
-            if ($known !== null) {
+            $line = $known[$release] ?? null;
+            // A release the tracker dropped has no line although it has the package: the versions of the project decide below.
+            if ($known !== null && ($line !== null || ! self::isEnded($trackerKey, $release))) {
                 // The tracker knows the package: it decides (a release it has no line for does not have the package).
-                $line = $known[$release] ?? null;
                 if ($line === null) {
                     return null;
                 }
@@ -316,6 +386,25 @@ class SecurityCves
         }
 
         return ['status' => $origin === 'dpkg/status' && ! $offered ? 'no_source' : 'no_fix', 'fixed' => $fixed];
+    }
+
+    /**
+     * Whether the trackers name the source packages the CVE is about, the package is none of them, and its name is one of
+     * theirs with something after it ("xdg-desktop-portal-gtk" beside "xdg-desktop-portal").
+     */
+    private static function isNamedAfterAnotherSource(array $cve, string $source): bool
+    {
+        $named = [];
+        foreach (['ubuntu', 'debian'] as $tracker) {
+            foreach (array_keys($cve[$tracker] ?? []) as $names) {
+                foreach (explode(',', (string) $names) as $name) {
+                    $named[] = self::trackerSource($name);
+                }
+            }
+        }
+
+        return ! in_array($source, $named, true)
+            && array_filter($named, fn (string $name) => $name !== '' && str_starts_with($source, $name.'-')) !== [];
     }
 
     /**
@@ -557,7 +646,7 @@ class SecurityCves
      * @param  array<int, array>  $items  the binary packages of the finding
      * @param  bool  $updatable  an update fixes some of the CVEs, whatever the status of the finding is
      */
-    public static function remediation(array $items, array $affecting, bool $updatable = false): string
+    public static function remediation(array $items, array $affecting, bool $updatable = false, ?string $osId = null, ?string $release = null): string
     {
         $statuses = array_unique(array_column($affecting, 'status'));
         // Some CVEs are fixed by an update the device offers although the most urgent status of the others is "no fix": the update is still advice.
@@ -568,6 +657,9 @@ class SecurityCves
         $names = implode(' ', array_unique(array_filter(array_map(fn ($item) => (string) ($item['Name'] ?? ''), $items))));
         $first = $items[0] ?? [];
         $source = strtolower((string) ($first['Source'] ?? ''));
+        // Ubuntu Pro / ESM covers only packages of Ubuntu: not a program of Windows, a snap, a portable program or a package of Debian or of a vendor.
+        $origin = strtolower((string) ($first['Origin'] ?? ''));
+        $pro = $source === 'dpkg' && ($origin === '' || str_starts_with($origin, 'ubuntu'));
         $lines = [];
         if (in_array('update_available', $statuses, true)) {
             $lines[] = match ($source) {
@@ -580,6 +672,9 @@ class SecurityCves
                 'cargo' => 'Update: cargo install --locked --force '.($first['Name'] ?? ''),
                 default => 'Update the software to a fixed version, see the vendor advisory.',
             };
+            if (array_filter($items, fn ($item) => self::isKernelImage($item))) {
+                $lines[] = 'A new kernel runs only after a restart: reboot after the update.';
+            }
         }
         if (in_array('fix_via_pro', $statuses, true)) {
             $lines[] = 'The fix is only in Ubuntu Pro (ESM): attach the machine (sudo pro attach) and run sudo apt update && sudo apt upgrade.';
@@ -615,18 +710,24 @@ class SecurityCves
             $name = (string) ($first['Name'] ?? '');
             $lines[] = 'The channel of the snap ('.($first['Channel'] ?? '').') has no fixed version: switch to a newer track that has it (snap info '.$name.' lists them; sudo snap refresh '.$name.' --channel=<track>/stable), or remove the snap if it is not needed.';
         } elseif (in_array('no_fix', $statuses, true) && array_filter($items, fn ($item) => self::isKernelImage($item))) {
-            $lines[] = 'The distribution has not released a fixed kernel yet: nothing to remove (this is the running kernel). Install it when it comes (sudo apt update && sudo apt upgrade, then reboot), use Livepatch / Ubuntu Pro if it covers the kernel, and keep untrusted users and workloads off the machine meanwhile.';
+            $lines[] = 'The distribution has not released a fixed kernel yet: nothing to remove (this is the running kernel). Install it when it comes (sudo apt update && sudo apt upgrade, then reboot), '.($pro ? 'use Livepatch / Ubuntu Pro if it covers the kernel, and ' : '').'keep untrusted users and workloads off the machine meanwhile.';
         } elseif (in_array('no_fix', $statuses, true) && $source === 'docker') {
             $lines[] = 'No release of the image tag '.($first['Name'] ?? '').':'.($first['Version'] ?? '').' is known to have the fix: look for a newer tag of the image '
                 .'(change the tag in the compose file or the run command; pulling the same tag does not help), or restrict the use of the container.';
         } elseif (in_array('no_fix', $statuses, true)) {
-            $line = 'The distribution or vendor has not released a fix yet: uninstall '.($names !== '' ? $names : 'it').' if it is not needed, use Ubuntu Pro if it covers the package, or restrict its use';
+            $line = 'The distribution or vendor has not released a fix yet: uninstall '.($names !== '' ? $names : 'it').' if it is not needed, '
+                .($pro ? 'use Ubuntu Pro if it covers the package, ' : '').'or restrict its use';
             $line .= preg_match('/magick/i', (string) ($first['SourcePackage'] ?? $first['Name'] ?? '')) ? ' (policy.xml of ImageMagick).' : '.';
             $lines[] = $line;
         }
 
         if ($statuses === ['not_triaged']) {
-            $lines[] = 'Ubuntu has not assessed whether this affects the package yet: nothing to do until it does, keep the system updated.';
+            $tracker = self::trackerOf($osId);
+            $lines[] = match (true) {
+                self::isEnded($tracker, $release) => 'The Debian security team no longer supports this release and does not say whether it is affected: upgrade the system to a supported release.',
+                $tracker === 'debian' => 'Debian has not assessed whether this affects the package yet: nothing to do until it does, keep the system updated.',
+                default => 'Ubuntu has not assessed whether this affects the package yet: nothing to do until it does, keep the system updated.',
+            };
         }
 
         return implode("\n", $lines);
