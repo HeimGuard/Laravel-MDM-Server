@@ -69,7 +69,7 @@ packages are not read yet and stay out of the CVE rules.
 **Source packages (agents 1.24.0+, Debian / Ubuntu).** A security tracker is about source packages, the inventory
 lists binary ones (`libssl3t64` is `openssl`, `libglib2.0-0t64` and `gir1.2-glib-2.0` are `glib2.0`), and a name
 cannot tell them apart reliably. For every dpkg package whose source package has another name the agent sends it
-as the software field `SourcePackage` (`${source:Package}` of dpkg-query); a package that is its own source has none.
+as the software field `SourcePackage` (`${source:Package}` of dpkg-query); a package that is its own source has none. From agents 1.24.0+ such a package is not judged by the CVEs of another source package whose name it only starts with (`xdg-desktop-portal-gtk` / `xdg-desktop-portal`).
 
 **Where a package comes from (agents 1.29.0+, Debian / Ubuntu; 1.28.0 sent the fields but never filled them: `apt-cache policy` was asked without package names).** For every dpkg package the agent reads `apt-cache policy`
 and sends the `Candidate` (the version apt would install, only when it is another one), the `Origin` of the installed version

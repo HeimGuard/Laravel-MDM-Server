@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a package is no longer reported with the CVEs of another program it is only named after (`xdg-desktop-portal-gtk` is not `xdg-desktop-portal`; agents 1.24.0+, which say what a package is built from).
 - Security: the advice of a finding without a fix names Ubuntu Pro only for a package of Ubuntu (it was also written for programs of Windows such as FFmpeg, and for packages of Debian).
 - Security: a finding of a rule without CVEs (e.g. a remote access tool) is resolved as soon as the agent reports the program removed (agents 1.49.0+), not only with the next full scan up to a day later.
 - Agent 1.54.1: containers of two versions of one program (`mariadb:10.6` beside `mariadb:10.6.4`) are both in the inventory. One overwrote the other, so the findings of the older one closed a few minutes after they opened although its containers kept running. The light check no longer replaces what the hourly collection sent with another item of the same key.

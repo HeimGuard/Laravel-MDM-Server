@@ -703,6 +703,7 @@ class SecurityScanner
 
         return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null,
             'updates' => SecurityRules::offeredVersions(self::offeredUpdates($device)),
+            'source_packages' => $device->agent_version !== null && version_compare($device->agent_version, Device::SOURCE_PACKAGE_VERSION, '>='),
             'packages' => $device->platform === 'windows' ? SecurityRules::offeredPackages($device->apps_packages_updates) : []];
     }
 
@@ -721,7 +722,7 @@ class SecurityScanner
      * with "cves"). Each: fingerprint, message, item (the details), and for a rule with "cves" the
      * severity of its CVEs and "legacy", the fingerprints the packages of the group had when each was a finding.
      *
-     * @param  array{release?: ?string, os?: ?string, kernel?: ?string, arch?: ?string, updates?: array<string, string>}  $context
+     * @param  array{release?: ?string, os?: ?string, kernel?: ?string, arch?: ?string, updates?: array<string, string>, source_packages?: bool}  $context
      * @return array<string, array{fingerprint: string, message: string, item: array, severity?: string, legacy?: array<int, string>}>
      */
     public static function matches(array $definition, array $items, array $context = []): array
@@ -805,7 +806,7 @@ class SecurityScanner
                 if (SecurityCves::isKernelDevelopment($item)) {
                     continue;
                 }
-                $affecting = SecurityCves::affecting($definition['cves'], $item, $context['release'] ?? null, $context['os'] ?? null, $index, $context['arch'] ?? null);
+                $affecting = SecurityCves::affecting($definition['cves'], $item, $context['release'] ?? null, $context['os'] ?? null, $index, $context['arch'] ?? null, ! empty($context['source_packages']));
                 if ($affecting === []) {
                     continue;
                 }

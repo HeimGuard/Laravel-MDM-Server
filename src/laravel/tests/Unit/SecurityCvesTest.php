@@ -330,6 +330,19 @@ class SecurityCvesTest extends TestCase
         $this->assertSame([], SecurityCves::affecting([$cve], ['Version' => '5.15.0-130.140'] + $kernel, 'jammy', 'ubuntu'));
     }
 
+    public function test_a_package_that_is_its_own_source_is_not_judged_as_the_program_it_is_named_after(): void
+    {
+        $cves = [$this->cve('CVE-2026-40354', [[null, '1.20.4', null]], ['xdg-desktop-portal' => ['noble' => ['released', '1.18.4-1ubuntu2.24.04.2']]], 'low')];
+        $gtk = ['Name' => 'xdg-desktop-portal-gtk', 'Version' => '1.15.3-2ubuntu1', 'Source' => 'dpkg', 'Origin' => 'Ubuntu'];
+
+        $this->assertSame([], SecurityCves::affecting($cves, $gtk, 'noble', 'ubuntu', sourcesKnown: true));
+        // An agent before 1.24.0 never sends SourcePackage, so the name is all there is.
+        $this->assertSame(['CVE-2026-40354'], $this->ids(SecurityCves::affecting($cves, $gtk, 'noble', 'ubuntu')));
+        // A binary package of the source says so and is judged by it.
+        $binary = ['Name' => 'xdg-desktop-portal-dev', 'SourcePackage' => 'xdg-desktop-portal'] + $gtk;
+        $this->assertSame(['CVE-2026-40354'], $this->ids(SecurityCves::affecting($cves, $binary, 'noble', 'ubuntu', sourcesKnown: true)));
+    }
+
     public function test_a_key_may_name_several_source_packages(): void
     {
         $cve = ['id' => 'CVE-1', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['linux,linux-aws,linux-azure' => ['jammy' => ['needed', '']]]];
