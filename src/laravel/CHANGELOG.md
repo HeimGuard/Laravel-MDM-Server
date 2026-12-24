@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a finding of a port scan (SMB exposed, HTTP without TLS) linked to a device with an old inventory was marked **stale** and stayed so although every scan saw it again, so it was missing from the open findings. It is now stale only when its address has not been scanned for the stale days, and a scan that sees it makes it current.
 - Security: a snap on the `latest` track with no fixed version is no longer told to switch to a newer track (there is none).
 - Security: a device whose agent sends no operating system (before 1.27.0) has its Ubuntu / Debian release read from its system name, so packages of the distribution are no longer judged only by the versions of the project (*no fix available* for backported fixes).
 - Security: the server looks for new rules every three hours instead of once a day at 03:17 UTC. The feed is published later in the night, so new CVEs and fixed versions arrived about a day late.

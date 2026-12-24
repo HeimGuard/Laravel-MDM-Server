@@ -9,6 +9,7 @@ use App\Models\Device;
 use App\Models\SecurityFinding;
 use App\Models\User;
 use App\Support\AlertEvaluator;
+use App\Support\SecurityScanner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
@@ -82,6 +83,44 @@ class PortScanSecurityTest extends TestCase
         $this->sendResult([['port' => 22, 'service' => 'ssh', 'banner' => 'SSH-2.0-OpenSSH_9.2']])->assertOk();
         $this->assertSame(0, SecurityFinding::query()->active()->count());
         $this->assertSame(2, SecurityFinding::query()->whereNotNull('resolved_at')->count());
+    }
+
+    public function test_a_stale_finding_of_a_port_is_current_again_when_a_scan_sees_it(): void
+    {
+        $this->agent();
+        $ports = [['port' => 23, 'service' => 'telnet', 'banner' => 'telnet']];
+        $this->sendResult($ports)->assertOk();
+        $finding = SecurityFinding::query()->firstOrFail();
+        $finding->forceFill(['stale_at' => now(), 'last_seen_at' => now()->subDays(20)])->save();
+
+        $this->sendResult($ports)->assertOk();
+
+        $this->assertNull($finding->fresh()->stale_at);
+        $this->assertSame(1, SecurityFinding::query()->active()->count());
+    }
+
+    public function test_a_port_finding_is_stale_by_the_age_of_its_scan_not_by_the_reports_of_the_device(): void
+    {
+        $this->agent();
+        $ping = new Device;
+        $ping->kind = 'ping';
+        $ping->token = hash('sha256', 'ping-token');
+        $ping->name = 'synology';
+        $ping->ping_address = '192.168.1.50';
+        $ping->save();
+        // An inventory the device sent long ago and never again (what made every finding of it stale).
+        $ping->securityInventory()->create(['states' => [], 'collected_at' => now()->subDays(40)]);
+        $this->sendResult([['port' => 23, 'service' => 'telnet', 'banner' => 'telnet']])->assertOk();
+        $finding = SecurityFinding::query()->firstOrFail();
+        $this->assertSame($ping->id, $finding->device_id);
+
+        $this->assertSame(0, SecurityScanner::sweep()['stale'], 'the port was scanned just now');
+
+        $this->travel(20)->days();
+        $this->assertSame(1, SecurityScanner::sweep()['stale'], 'nobody has scanned it for 20 days');
+
+        SecurityScanner::scanAllPorts();
+        $this->assertNotNull($finding->fresh()->stale_at, 'new rules over an old scan do not make it current');
     }
 
     public function test_a_finding_links_to_a_managed_device_when_the_address_is_one(): void

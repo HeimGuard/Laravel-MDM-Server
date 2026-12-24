@@ -78,7 +78,9 @@ class SecurityScanner
     /**
      * Housekeeping of the findings of the inventories (daily): acknowledged ones that are older than the expiry open again,
      * the findings of a rule that is off (or not for the platform of the device) are resolved, and the findings of a device
-     * that has not reported for the stale days are marked stale (a report that finds them again makes them current).
+     * that has not reported for the stale days are marked stale (a report that finds them again makes them current). A finding
+     * of a port scan is about what another host saw from the network, so it is stale by the age of that scan, not by the reports
+     * of the device it is linked to (a ping-only one sends none).
      *
      * @return array{reopened: int, resolved: int, stale: int}
      */
@@ -98,7 +100,9 @@ class SecurityScanner
         });
         if (($days = self::staleDays()) > 0) {
             $silent = SecurityInventory::query()->where('collected_at', '<', now()->subDays($days))->pluck('device_id');
-            $result['stale'] = (clone $inventory)->whereIn('device_id', $silent)->whereNull('stale_at')->update(['stale_at' => now()]);
+            $portScan = fn ($rule) => $rule->where('source', 'portscan');
+            $result['stale'] = (clone $inventory)->whereDoesntHave('rule', $portScan)->whereIn('device_id', $silent)->whereNull('stale_at')->update(['stale_at' => now()])
+                + (clone $inventory)->whereHas('rule', $portScan)->where('last_seen_at', '<', now()->subDays($days))->whereNull('stale_at')->update(['stale_at' => now()]);
         }
 
         return $result;
@@ -612,9 +616,14 @@ class SecurityScanner
             ->where('site', $result->site)->where('target_ip', $result->ip)->get()
             ->groupBy('security_rule_id');
 
+        // Seen when the port was scanned, not when the rules run: a new feed re-runs them over stored scans (scanAllPorts).
+        $seen = $result->scanned_at ?? now();
+        $days = self::staleDays();
+        $current = $days === 0 || $seen->gte(now()->subDays($days));
+
         $opened = 0;
         $resolvedIds = [];
-        DB::transaction(function () use ($rules, $items, $target, $open, &$opened, &$resolvedIds) {
+        DB::transaction(function () use ($rules, $items, $target, $open, $seen, $current, &$opened, &$resolvedIds) {
             foreach ($rules as $rule) {
                 $found = self::matches($rule->definition, $items);
                 $ruleOpen = ($open->get($rule->id) ?? collect())->keyBy('fingerprint');
@@ -628,8 +637,8 @@ class SecurityScanner
                             'severity' => $rule->severity,
                             'message' => self::message($match),
                             'details' => json_encode($match['item'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                            'first_seen_at' => now(),
-                            'last_seen_at' => now(),
+                            'first_seen_at' => $seen,
+                            'last_seen_at' => $seen,
                             'created_at' => now(),
                             'updated_at' => now(),
                         ];
@@ -637,8 +646,8 @@ class SecurityScanner
                         continue;
                     }
                     $fresh = ['message' => self::message($match), 'details' => $match['item'], 'severity' => $rule->severity, 'device_id' => $target['device_id'], 'target_mac' => $target['target_mac']];
-                    if ($finding->message !== $fresh['message'] || $finding->details !== $fresh['details'] || $finding->severity !== $fresh['severity'] || $finding->device_id !== $fresh['device_id'] || $finding->last_seen_at->lt(now()->subHour())) {
-                        $finding->update($fresh + ['last_seen_at' => now()]);
+                    if ($finding->message !== $fresh['message'] || $finding->details !== $fresh['details'] || $finding->severity !== $fresh['severity'] || $finding->device_id !== $fresh['device_id'] || $finding->last_seen_at->lt($seen->copy()->subHour()) || ($current && $finding->stale_at !== null)) {
+                        $finding->update($fresh + ['last_seen_at' => $seen] + ($current ? ['stale_at' => null] : []));
                     }
                 }
                 foreach (array_chunk($rows, 100) as $chunk) {
