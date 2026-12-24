@@ -170,6 +170,22 @@ class SoftwareWatchTest extends TestCase
         $this->assertSame([], $device->securityInventory()->first()->items('software'));
     }
 
+    public function test_a_partial_delta_that_removes_the_program_of_a_plain_rule_resolves_the_finding(): void
+    {
+        $this->device();
+        $when = ['field' => 'Name', 'op' => 'eq', 'value' => 'anydesk'];
+        $definition = ['key' => 'remote-anydesk', 'name' => 'AnyDesk', 'severity' => 'medium', 'platform' => 'linux', 'source' => 'software', 'when' => $when, 'message' => '{Name} {Version}'];
+        SecurityRule::query()->create(SecurityRule::attributesFor($definition) + ['origin' => SecurityRule::CUSTOM]);
+        $anydesk = [['Name' => 'anydesk', 'Version' => '6.4.0', 'Source' => 'dpkg']];
+        $this->send(['software' => $anydesk, 'os' => self::OS]);
+        $finding = SecurityFinding::query()->open()->where('message', 'anydesk 6.4.0')->firstOrFail();
+
+        $this->agentPartial('w', 'software', [], $anydesk)->assertStatus(202);
+        $this->runWorker();
+
+        $this->assertNotNull($finding->fresh()->resolved_at);
+    }
+
     public function test_a_partial_delta_with_a_vulnerable_version_opens_a_finding(): void
     {
         $this->device();

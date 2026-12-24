@@ -191,6 +191,23 @@ class SecurityPoliciesTest extends TestCase
         $this->assertContains('developer', $rule['allow_tags']);
     }
 
+    public function test_a_remote_access_tool_winget_has_a_newer_build_of_is_out_of_date(): void
+    {
+        // TeamViewer 15.85.3 on a PC, winget offers 15.85.6: it was "running" (medium), as if it were up to date.
+        $tool = ['Name' => 'TeamViewer', 'Version' => '15.85.3', 'Source' => 'registry', 'Running' => true, 'RunUser' => 'NT AUTHORITY\\SYSTEM', 'Listening' => true];
+        $context = ['packages' => SecurityRules::offeredPackages([['Id' => 'TeamViewer.TeamViewer', 'Version' => '15.85.3', 'Avaliable' => '15.85.6', 'Source' => 'winget']])];
+
+        $this->assertSame([], SecurityScanner::matches($this->rule('software.remote-access-running'), [$tool], $context));
+        $found = array_values(SecurityScanner::matches($this->rule('software.remote-access-running-outdated'), [$tool], $context));
+        $this->assertCount(1, $found);
+        $this->assertStringContainsString('update source: winget', $found[0]['message']);
+
+        // The installed build is the offered one (or newer): nothing to update.
+        $current = ['Version' => '15.85.6'] + $tool;
+        $this->assertSame([], SecurityScanner::matches($this->rule('software.remote-access-running-outdated'), [$current], $context));
+        $this->assertCount(1, SecurityScanner::matches($this->rule('software.remote-access-running'), [$current], $context));
+    }
+
     public function test_remote_access_severity_follows_what_it_does(): void
     {
         $tool = ['Name' => 'teamviewer', 'Version' => '15.59.3', 'Source' => 'dpkg'];

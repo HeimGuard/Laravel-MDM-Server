@@ -47,8 +47,9 @@ Schedule::call(fn () => ProxmoxService::devices()->each(fn (Device $device) => P
 // Alert rules (App\Models\AlertRule): opens and resolves alerts, notifies their users.
 Schedule::call(fn () => AlertEvaluator::run())->everyMinute()->name('mdm:alerts')->withoutOverlapping();
 
-// The rules of the security rules feed (MDM_SECURITY_FEED_URL), once a day when one is set.
-Schedule::job(new SyncSecurityFeed)->dailyAt('03:17')->name('mdm:security-feed')->when(fn () => SecurityFeed::enabled());
+// The rules of the security rules feed (MDM_SECURITY_FEED_URL), when one is set. Every three hours: the feed is built every night and published
+// hours after midnight UTC, at no fixed time, so one check a day took the rules of the day before. A check of an unchanged feed reads its manifest only.
+Schedule::job(new SyncSecurityFeed)->cron('17 */3 * * *')->name('mdm:security-feed')->when(fn () => SecurityFeed::enabled());
 
 // Takes the rules of the feed now, as the Security page does. The files are fetched and applied by jobs of the queue (a worker has to run);
 // without --force nothing happens when the version did not change, --queue leaves even the check to the queue.
