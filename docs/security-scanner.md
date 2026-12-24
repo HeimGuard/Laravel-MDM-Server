@@ -129,6 +129,9 @@ For every package each CVE is judged on its own and the finding names only the C
   **no fix available yet**. Without a word of the tracker the versions of the project (NVD) decide, with the epoch and the
   Debian revision taken off (`8:7.1.2.3+dfsg1-1ubuntu0.1` is `7.1.2.3`);
 - installed must be **below** the fixed version, never equal; Debian versions are compared as `dpkg --compare-versions` does;
+- a Debian release whose LTS has ended (`buster`, `bullseye`; `SecurityCves::DEBIAN_ENDED`) has no lines in the Debian tracker any more, so
+  a missing line is no answer there: the versions of the project decide, and what has a security revision and no offered update is
+  *not assessed: the Debian release is no longer supported* (a CVE with no ranges, of a rule of the trackers, cannot be judged);
 - a package whose repository is none (`dpkg/status`) is **no update source**;
 - no CVE left: no finding, and an open one is resolved.
 

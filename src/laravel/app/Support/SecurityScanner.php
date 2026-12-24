@@ -833,8 +833,8 @@ class SecurityScanner
                 ksort($cves);
                 $item['CveCount'] = count($cves);
                 $item['Cves'] = self::fit(array_keys($cves), 600);
-                $item['Status'] = SecurityCves::STATUSES[SecurityCves::status($cves)] ?? '';
-                $item['Remediation'] = SecurityCves::remediation($items, $cves, isset($group['updatable']));
+                $item['Status'] = SecurityCves::statusLabel(SecurityCves::status($cves), $context['os'] ?? null, $context['release'] ?? null);
+                $item['Remediation'] = SecurityCves::remediation($items, $cves, isset($group['updatable']), $context['os'] ?? null, $context['release'] ?? null);
                 if (isset($group['updatable'])) {
                     $updatable = $group['updatable'];
                     ksort($updatable);
