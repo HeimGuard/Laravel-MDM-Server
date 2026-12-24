@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a device with Debian 11 or older (also OSMC, Raspberry Pi OS) was reported no CVEs for the packages the Debian tracker knows (openssl, openssh, curl ...): the tracker has no lines of a release whose support ended, and that was read as *not affected*. The versions of the project decide now; what nothing fixes reads *not assessed: the Debian release is no longer supported*. A Debian device is no longer told that *Ubuntu* has not assessed a CVE.
 - API: `SshPasswordAuthentication` (yes / no) of the posture is no longer removed as a secret, so the finding *sshd: PasswordAuthentication yes* can be checked against the inventory.
 - Security: a CVE of the Windows build of a program only (e.g. PHP's reserved device names, CVE-2026-17545) is no longer a finding of the same program on Linux. The feed marks such CVEs (`"os": ["windows"]`).
 - Security: a package is no longer reported with the CVEs of another program it is only named after (`xdg-desktop-portal-gtk` is not `xdg-desktop-portal`; agents 1.24.0+, which say what a package is built from).

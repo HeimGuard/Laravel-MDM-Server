@@ -595,6 +595,32 @@ class SecurityCvesTest extends TestCase
         $this->assertSame(['CVE-2026-23'], $this->ids(SecurityCves::affecting([$cve], $items[0], null)));
     }
 
+    public function test_a_debian_release_the_tracker_dropped_is_judged_by_the_versions_of_the_project(): void
+    {
+        // bullseye has had no line in the Debian tracker since its LTS ended: that is not "bullseye does not have the package".
+        $cve = $this->cve('CVE-2025-9230', [['1.1.1', '3.5.4', null]]) + ['debian' => ['openssl' => ['bookworm' => ['released', '3.0.17-1~deb12u3']]]];
+        $openssl = ['Name' => 'openssl', 'Version' => '1.1.1w-0+deb11u8', 'Source' => 'dpkg', 'SourcePackage' => '', 'Origin' => 'Debian'];
+
+        $affecting = SecurityCves::affecting([$cve], $openssl, 'bullseye', 'osmc');
+        $this->assertSame('not_triaged', $affecting['CVE-2025-9230']['status']);
+        $this->assertSame('not assessed: the Debian release is no longer supported', SecurityCves::statusLabel('not_triaged', 'osmc', 'bullseye'));
+        $this->assertStringContainsString('upgrade the system', SecurityCves::remediation([$openssl], $affecting, false, 'osmc', 'bullseye'));
+
+        $offered = ['Candidate' => '1.1.1w-0+deb11u9'] + $openssl;
+        $this->assertSame('update_available', SecurityCves::affecting([$cve], $offered, 'bullseye', 'debian')['CVE-2025-9230']['status']);
+        // A release the tracker still follows: no line means the release does not have the package.
+        $this->assertSame([], SecurityCves::affecting([$cve], $openssl, 'trixie', 'debian'));
+    }
+
+    public function test_a_debian_device_is_not_told_what_ubuntu_has_assessed(): void
+    {
+        $this->assertSame('not yet assessed by Debian', SecurityCves::statusLabel('not_triaged', 'debian', 'bookworm'));
+        $this->assertSame('not yet assessed by Ubuntu', SecurityCves::statusLabel('not_triaged', 'ubuntu', 'noble'));
+        $this->assertSame('no fix available yet', SecurityCves::statusLabel('no_fix', 'debian', 'bullseye'));
+        $text = SecurityCves::remediation([['Name' => 'bash', 'Source' => 'dpkg', 'Origin' => 'Debian']], ['CVE-2026-1' => ['status' => 'not_triaged', 'fixed' => null]], false, 'debian', 'bookworm');
+        $this->assertStringStartsWith('Debian has not assessed', $text);
+    }
+
     public function test_a_cve_of_the_windows_build_is_no_hole_of_a_linux_package(): void
     {
         // CVE-2026-17545: "On Windows, PHP ... do not reject reserved device names"; php8.5-* of Ubuntu was a high finding.

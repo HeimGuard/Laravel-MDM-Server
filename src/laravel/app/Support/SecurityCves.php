@@ -39,6 +39,9 @@ class SecurityCves
     /** The codename of a Debian release by its VERSION_ID. */
     private const DEBIAN_RELEASES = ['10' => 'buster', '11' => 'bullseye', '12' => 'bookworm', '13' => 'trixie', '14' => 'forky'];
 
+    /** Releases whose LTS has ended: the Debian tracker has no line of them any more, which is not "the release does not have the package". */
+    private const DEBIAN_ENDED = ['buster', 'bullseye'];
+
     /** The release of a device, from its os item (the codename, or the version of Ubuntu / Debian). */
     public static function release(?array $os): ?string
     {
@@ -172,6 +175,23 @@ class SecurityCves
         };
     }
 
+    /** Whether the tracker of the distribution has stopped speaking about the release. */
+    private static function isEnded(?string $tracker, ?string $release): bool
+    {
+        return $tracker === 'debian' && in_array($release, self::DEBIAN_ENDED, true);
+    }
+
+    /** The label of a status on a device of a system: "not yet assessed" says by whom, and that nobody will for an ended release. */
+    public static function statusLabel(?string $status, ?string $osId = null, ?string $release = null): string
+    {
+        $tracker = self::trackerOf($osId);
+        if ($status === 'not_triaged' && $tracker === 'debian') {
+            return self::isEnded($tracker, $release) ? 'not assessed: the Debian release is no longer supported' : 'not yet assessed by Debian';
+        }
+
+        return self::STATUSES[$status] ?? '';
+    }
+
     /** The name a tracker knows a source package by: the signed kernel packages are built from the unsigned one (linux-signed-aws is linux-aws). */
     public static function trackerSource(string $source): string
     {
@@ -292,9 +312,10 @@ class SecurityCves
         $trackerKey = self::trackerOf($osId);
         if ($distribution && $release !== null && $trackerKey !== null) {
             $known = self::tracker($cve[$trackerKey] ?? [], $source);
-            if ($known !== null) {
+            $line = $known[$release] ?? null;
+            // A release the tracker dropped has no line although it has the package: the versions of the project decide below.
+            if ($known !== null && ($line !== null || ! self::isEnded($trackerKey, $release))) {
                 // The tracker knows the package: it decides (a release it has no line for does not have the package).
-                $line = $known[$release] ?? null;
                 if ($line === null) {
                     return null;
                 }
@@ -609,7 +630,7 @@ class SecurityCves
      * @param  array<int, array>  $items  the binary packages of the finding
      * @param  bool  $updatable  an update fixes some of the CVEs, whatever the status of the finding is
      */
-    public static function remediation(array $items, array $affecting, bool $updatable = false): string
+    public static function remediation(array $items, array $affecting, bool $updatable = false, ?string $osId = null, ?string $release = null): string
     {
         $statuses = array_unique(array_column($affecting, 'status'));
         // Some CVEs are fixed by an update the device offers although the most urgent status of the others is "no fix": the update is still advice.
@@ -682,7 +703,12 @@ class SecurityCves
         }
 
         if ($statuses === ['not_triaged']) {
-            $lines[] = 'Ubuntu has not assessed whether this affects the package yet: nothing to do until it does, keep the system updated.';
+            $tracker = self::trackerOf($osId);
+            $lines[] = match (true) {
+                self::isEnded($tracker, $release) => 'The Debian security team no longer supports this release and does not say whether it is affected: upgrade the system to a supported release.',
+                $tracker === 'debian' => 'Debian has not assessed whether this affects the package yet: nothing to do until it does, keep the system updated.',
+                default => 'Ubuntu has not assessed whether this affects the package yet: nothing to do until it does, keep the system updated.',
+            };
         }
 
         return implode("\n", $lines);
