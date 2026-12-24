@@ -191,7 +191,8 @@ access tool starts to run is another rule, so it is a new finding). With the set
 (0 or empty, off, by default) an acknowledgement expires after that many days. Findings that the last scan does not
 see are resolved by that scan; once a day the findings of a rule that was switched off are resolved too, and the findings of a
 device that has not reported for *security_stale_days* days of **System > Settings** (default 14, 0 is off) are marked **stale** (they leave the list of what needs
-attention, and become current again when the device reports).
+attention, and become current again when the device reports). A finding of a **port scan** goes by the scan instead: it is stale when its address has not
+been scanned for that many days (whatever the linked device reports), and current again with the next scan that sees it.
 
 The built-in parsers ([`resources/security/parsers.json`](../src/laravel/resources/security/parsers.json))
 make the events `failed_logon` (sshd, 4625), `sudo_failed`, `account_created` (useradd, 4720),
