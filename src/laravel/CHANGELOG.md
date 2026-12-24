@@ -14,6 +14,8 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 - Security: a finding whose fix the device offers has an **Update** button (and no "Remediate with AI" when the update is all there is to do).
 - Security: a version of a Windows program such as `7.0.7-50095` is compared as `7.0.7.50095`, so it is no longer reported below the fix it has.
 - `php artisan mdm:user` also takes `--email=` and asks for the e-mail when it is left out (both ended in a console exception).
+- Security: a finding of the running kernel whose fix is a newer kernel has an **Update** button too: it installs the offered `linux-generic` / `linux-image-generic` of the flavour (a restart is still needed), and that row of the Updates tab shows the CVEs it fixes.
+- Read API: `SshPasswordAuthentication` of the posture (and other true / false settings with such a name) is returned again; it was dropped as if it were a password.
 
 - Agent 1.54.0 reports Windows Update CVE IDs and KBs. The update shield uses those IDs across display languages.
 
