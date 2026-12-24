@@ -137,6 +137,22 @@ class SecurityCvesTest extends TestCase
         $this->assertStringContainsString('policy.xml', $text);
     }
 
+    public function test_ubuntu_pro_is_advised_only_for_a_package_of_ubuntu(): void
+    {
+        $affecting = [['id' => 'CVE-1', 'status' => 'no_fix']];
+        $items = [
+            ['Name' => 'FFmpeg', 'Version' => '9.0.2', 'Source' => 'registry (user)'],
+            ['Name' => 'ffmpeg', 'Version' => '7:7.1.1-1', 'Source' => 'dpkg', 'Origin' => 'Debian'],
+            ['Name' => 'linux-image-6.12.0-9-amd64', 'Version' => '6.12.0-9', 'Source' => 'dpkg', 'Origin' => 'Debian', 'SourcePackage' => 'linux'],
+        ];
+
+        foreach ($items as $item) {
+            $text = SecurityCves::remediation([$item], $affecting);
+            $this->assertStringContainsString('released a fix', $text);
+            $this->assertStringNotContainsString('Ubuntu Pro', $text, $item['Name']);
+        }
+    }
+
     public function test_a_package_that_comes_from_no_repository_has_no_update_source(): void
     {
         $cves = [$this->cve('CVE-1', [[null, '15.60.0', null]])];
@@ -312,6 +328,19 @@ class SecurityCvesTest extends TestCase
         $kernel = ['Name' => 'linux-image-5.15.0-120-generic', 'Version' => '5.15.0-120.130', 'SourcePackage' => 'linux-signed', 'Source' => 'dpkg', 'Origin' => 'Ubuntu'];
         $this->assertCount(1, SecurityCves::affecting([$cve], $kernel, 'jammy', 'ubuntu'));
         $this->assertSame([], SecurityCves::affecting([$cve], ['Version' => '5.15.0-130.140'] + $kernel, 'jammy', 'ubuntu'));
+    }
+
+    public function test_a_package_that_is_its_own_source_is_not_judged_as_the_program_it_is_named_after(): void
+    {
+        $cves = [$this->cve('CVE-2026-40354', [[null, '1.20.4', null]], ['xdg-desktop-portal' => ['noble' => ['released', '1.18.4-1ubuntu2.24.04.2']]], 'low')];
+        $gtk = ['Name' => 'xdg-desktop-portal-gtk', 'Version' => '1.15.3-2ubuntu1', 'Source' => 'dpkg', 'Origin' => 'Ubuntu'];
+
+        $this->assertSame([], SecurityCves::affecting($cves, $gtk, 'noble', 'ubuntu', sourcesKnown: true));
+        // An agent before 1.24.0 never sends SourcePackage, so the name is all there is.
+        $this->assertSame(['CVE-2026-40354'], $this->ids(SecurityCves::affecting($cves, $gtk, 'noble', 'ubuntu')));
+        // A binary package of the source says so and is judged by it.
+        $binary = ['Name' => 'xdg-desktop-portal-dev', 'SourcePackage' => 'xdg-desktop-portal'] + $gtk;
+        $this->assertSame(['CVE-2026-40354'], $this->ids(SecurityCves::affecting($cves, $binary, 'noble', 'ubuntu', sourcesKnown: true)));
     }
 
     public function test_a_key_may_name_several_source_packages(): void

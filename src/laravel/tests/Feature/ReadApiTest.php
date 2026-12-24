@@ -167,6 +167,11 @@ class ReadApiTest extends TestCase
         $this->assertNotNull(Device::find($device->id));
     }
 
+    public function test_the_redaction_keeps_a_switch_named_after_a_password(): void
+    {
+        $this->assertSame(['SshPasswordAuthentication' => true], ApiRedactionService::clean(['SshPasswordAuthentication' => true, 'Password' => 'p']));
+    }
+
     public function test_the_redaction_drops_secrets_at_any_depth(): void
     {
         $clean = ApiRedactionService::clean(['Name' => 'x', 'Switch' => ['Password' => 'p', 'Community' => 'public', 'Port' => 3], 'Steps' => [['Secret' => 's', 'Path' => '/']], 'TlsCertificate' => 'pem', 'private_key' => 'k']);
