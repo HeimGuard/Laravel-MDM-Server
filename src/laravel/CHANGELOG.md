@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Agent 1.54.2: a package on hold (`apt-mark hold`) is in the inventory again. It was left out as if it were not installed, so it had no CVE findings and an existing one was closed although the old version stayed on the device.
 - Security: the tasks of the agent itself (its boot task and the one-off winget task in the session of the user, whose log is in `Windows\Temp`) are no longer findings of *Suspicious startup item*.
 - Security: a finding of a port scan (SMB exposed, HTTP without TLS) linked to a device with an old inventory was marked **stale** and stayed so although every scan saw it again, so it was missing from the open findings. It is now stale only when its address has not been scanned for the stale days, and a scan that sees it makes it current.
 - Security: a snap on the `latest` track with no fixed version is no longer told to switch to a newer track (there is none).
