@@ -573,6 +573,9 @@ class SecurityCves
         $names = implode(' ', array_unique(array_filter(array_map(fn ($item) => (string) ($item['Name'] ?? ''), $items))));
         $first = $items[0] ?? [];
         $source = strtolower((string) ($first['Source'] ?? ''));
+        // Ubuntu Pro / ESM covers only packages of Ubuntu: not a program of Windows, a snap, a portable program or a package of Debian or of a vendor.
+        $origin = strtolower((string) ($first['Origin'] ?? ''));
+        $pro = $source === 'dpkg' && ($origin === '' || str_starts_with($origin, 'ubuntu'));
         $lines = [];
         if (in_array('update_available', $statuses, true)) {
             $lines[] = match ($source) {
@@ -620,12 +623,13 @@ class SecurityCves
             $name = (string) ($first['Name'] ?? '');
             $lines[] = 'The channel of the snap ('.($first['Channel'] ?? '').') has no fixed version: switch to a newer track that has it (snap info '.$name.' lists them; sudo snap refresh '.$name.' --channel=<track>/stable), or remove the snap if it is not needed.';
         } elseif (in_array('no_fix', $statuses, true) && array_filter($items, fn ($item) => self::isKernelImage($item))) {
-            $lines[] = 'The distribution has not released a fixed kernel yet: nothing to remove (this is the running kernel). Install it when it comes (sudo apt update && sudo apt upgrade, then reboot), use Livepatch / Ubuntu Pro if it covers the kernel, and keep untrusted users and workloads off the machine meanwhile.';
+            $lines[] = 'The distribution has not released a fixed kernel yet: nothing to remove (this is the running kernel). Install it when it comes (sudo apt update && sudo apt upgrade, then reboot), '.($pro ? 'use Livepatch / Ubuntu Pro if it covers the kernel, and ' : '').'keep untrusted users and workloads off the machine meanwhile.';
         } elseif (in_array('no_fix', $statuses, true) && $source === 'docker') {
             $lines[] = 'No release of the image tag '.($first['Name'] ?? '').':'.($first['Version'] ?? '').' is known to have the fix: look for a newer tag of the image '
                 .'(change the tag in the compose file or the run command; pulling the same tag does not help), or restrict the use of the container.';
         } elseif (in_array('no_fix', $statuses, true)) {
-            $line = 'The distribution or vendor has not released a fix yet: uninstall '.($names !== '' ? $names : 'it').' if it is not needed, use Ubuntu Pro if it covers the package, or restrict its use';
+            $line = 'The distribution or vendor has not released a fix yet: uninstall '.($names !== '' ? $names : 'it').' if it is not needed, '
+                .($pro ? 'use Ubuntu Pro if it covers the package, ' : '').'or restrict its use';
             $line .= preg_match('/magick/i', (string) ($first['SourcePackage'] ?? $first['Name'] ?? '')) ? ' (policy.xml of ImageMagick).' : '.';
             $lines[] = $line;
         }
