@@ -254,7 +254,7 @@ checks it while you type and shows what it would find on a device before it is s
 ```
 
 **Rules from a git repository.** Besides the bundled rules, a job takes rules from a public git
-repository once a day (and with **Update now**): set `MDM_SECURITY_FEED_URL` (a GitHub address such
+repository every three hours (and with **Update now**): set `MDM_SECURITY_FEED_URL` (a GitHub address such
 as `https://github.com/you/security-rules`, or the base address of the raw files of another host,
 HTTPS only) and optionally `MDM_SECURITY_FEED_REF` (branch or tag, default `main`). The repository
 has a `manifest.json` with a `version` and the SHA-256 of every file (`{"version": "2026.10.1",
@@ -266,7 +266,7 @@ nothing. Invalid definitions are skipped and listed; rules of the feed that disa
 removed. What you switched on or off stays, a rule you added yourself keeps its definition (custom
 over feed over bundled), and a bundled rule the feed replaced comes back when it is dropped.
 
-The daily sync fetches the feed when anything in the manifest changed: the version **or** the hash of any file (the state keeps a `digest` of the
+The scheduled sync fetches the feed when anything in the manifest changed: the version **or** the hash of any file (the state keeps a `digest` of the
 files). A feed that regenerates its rules every night under the same `version` is therefore taken, and a rule that was corrected there closes its
 findings on the next scan (before, the version alone decided, and a fix of a rule made under the old version never arrived).
 

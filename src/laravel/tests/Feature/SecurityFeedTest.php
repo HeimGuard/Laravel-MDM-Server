@@ -7,6 +7,7 @@ use App\Livewire\SecurityScan\Page;
 use App\Models\SecurityRule;
 use App\Models\User;
 use App\Support\SecurityFeed;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
@@ -20,6 +21,13 @@ class SecurityFeedTest extends TestCase
     use RefreshDatabase;
 
     private const RAW = 'https://raw.githubusercontent.com/example/security-rules/main';
+
+    public function test_the_feed_is_checked_several_times_a_day(): void
+    {
+        $event = collect(app(Schedule::class)->events())->firstWhere('description', 'mdm:security-feed');
+
+        $this->assertSame('17 */3 * * *', $event?->expression);
+    }
 
     private function rule(string $key, array $overrides = []): array
     {
