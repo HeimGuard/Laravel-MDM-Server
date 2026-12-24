@@ -69,6 +69,27 @@ class SecurityCves
         return in_array(self::normalArch($arch), array_map(fn ($a) => self::normalArch((string) $a), $cve['arch']), true);
     }
 
+    /**
+     * False for a CVE of one system only ("os": ["windows"], e.g. "On Windows, PHP does not reject reserved device names") on a package of
+     * another: the versions of the project are the same on every system, so the ranges alone report a Linux package for it. True when the
+     * system of the package is not known. A container image is Linux whatever the host is.
+     */
+    public static function runsOnOs(array $cve, array $item, ?string $osId): bool
+    {
+        if (! is_array($cve['os'] ?? null) || $cve['os'] === []) {
+            return true;
+        }
+        $source = strtolower(trim((string) ($item['Source'] ?? '')));
+        $platform = match (true) {
+            in_array($source, ['dpkg', 'snap', 'flatpak', 'docker'], true) => 'linux',
+            self::isWindowsSoftware($item) || strtolower((string) $osId) === 'windows' => 'windows',
+            trim((string) $osId) !== '' => 'linux',
+            default => null,
+        };
+
+        return $platform === null || in_array($platform, $cve['os'], true);
+    }
+
     /** The kernel packages that are loaded (what a kernel CVE is a hole of) and the ones built from its source that are not. */
     private const KERNEL_LOADED = 'image|image-unsigned|modules|modules-extra';
 
@@ -191,7 +212,7 @@ class SecurityCves
             if ($dpkg && $changelog !== '' && str_contains($changelog, ','.strtolower($cve['id']).',')) {
                 continue;
             }
-            if (! self::runsOn($cve, $arch)) {
+            if (! self::runsOn($cve, $arch) || ! self::runsOnOs($cve, $item, $osId)) {
                 continue;
             }
             $result = $dpkg ? self::dpkg($cve, $item, $release, $osId) : self::upstream($cve, $item);

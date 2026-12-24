@@ -143,6 +143,7 @@ no ranges and no `when` (an older server skips them as invalid). They find what 
 with the word of a tracker is not in these.
 
 A CVE of the cores of one CPU family (the rules of the trackers mark the Arm ones with `"arch": ["arm64"]`) is judged only on a device of that architecture (`Arch` of the `os` item; `x86_64` is `amd64`, `aarch64` is `arm64`); a device that sends none (agents before 1.30.0) is judged as before.
+A CVE of the Windows build of a program only (`"os": ["windows"]`, read by the feed from the words of the NVD: "On Windows, ...") is not judged on a Linux package or a container image.
 
 **Severity of a CVE finding** goes by the CVE, as in Nessus or OpenVAS, not by what can be done about it. The severity of a CVE
 (`SecurityCves::effectiveSeverity`) is the more severe of what the feed says and the band of its CVSS score (`cvss` of the CVE in the feed:
