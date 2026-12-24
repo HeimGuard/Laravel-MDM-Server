@@ -140,9 +140,10 @@ class SecurityScanPerformanceTest extends TestCase
 
         fwrite(STDERR, sprintf("\nscan of %d rules x %d items: first %.1f ms, unchanged %.1f ms, one change %.1f ms\n", self::RULES, self::PACKAGES, $first, $unchanged, $typical));
 
-        // Generous limits: they catch a scan that went back to looking at everything, not a slow machine.
-        $this->assertLessThan(25, $unchanged);
-        $this->assertLessThan(250, $typical);
+        // Generous limits: they catch a scan that went back to looking at everything (the first scan: tens of seconds), not a slow
+        // machine (PostgreSQL on a shared runner: 29 ms unchanged, 256 ms for one change).
+        $this->assertLessThan(100, $unchanged);
+        $this->assertLessThan(1000, $typical);
     }
 
     public function test_changing_a_rule_scans_only_that_rule(): void
