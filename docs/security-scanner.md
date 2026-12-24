@@ -135,6 +135,8 @@ For every package each CVE is judged on its own and the finding names only the C
 When the device offers an update that fixes the finding (an apt row of the package, or winget / snap for a program), the finding has an
 **Update** button, the same `installUpdate` command as the row in the Updates tab; "Remediate with AI" is left out when the update is all
 there is to do (*update available*). A fix that comes as a package of another name (a new kernel) has no such button.
+For Windows, a program winget offers a newer build of has `UpdateAvailable` too; a running remote access tool is then
+`software.remote-access-running-outdated` and has the **Update** button.
 
 **Rules of the trackers.** Besides the rules that start from the NVD, the feed has rules that start from the Ubuntu and Debian trackers
 (`org.distro-ubuntu-NN`, `org.distro-debian-NN`): for every source package the critical and high CVEs with their status per release, with

@@ -924,7 +924,8 @@ class SecurityScanner
     private static function scanChanged(Device $device, SecurityRule $rule, Collection $open, array $change): array
     {
         $definition = $rule->definition;
-        $found = self::matches($definition, $change['new']);
+        // Judged with what the device offers, as the full scan does: else a change of one item took its update back.
+        $found = self::matches($definition, $change['new'], self::context($device));
         if ($found === [] && $open->isEmpty()) {
             return ['opened' => 0, 'resolved' => 0];
         }
