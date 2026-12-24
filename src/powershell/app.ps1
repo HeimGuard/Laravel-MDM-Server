@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.54.1'
+$AgentVersion = '1.54.2'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -1646,10 +1646,12 @@ function Get-DpkgSoftware {
     $policy = @{}
     # Names: only these packages (the watch probe, agents 1.49.0+); the same items as the whole list, so the server sees no change.
     [string[]]$only = @($Names | Where-Object { $_ -match '^[A-Za-z0-9][A-Za-z0-9+.:_-]*$' })
-    try { $policy = Get-AptPolicy -Names @(dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\n' @($only | ForEach-Object { $_ }) 2>$null | ForEach-Object { $p = $_ -split "`t"; if ($p.Count -ge 2 -and $p[0] -like 'i*') { $p[1] } }) } catch { }
+    # Installed is what the second letter of the status says ("ii", "hi" of a package on hold, "ri"), not the first one (what is wanted):
+    # not installed (n) and only the configuration left (c, "rc") are not software.
+    try { $policy = Get-AptPolicy -Names @(dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\n' @($only | ForEach-Object { $_ }) 2>$null | ForEach-Object { $p = $_ -split "`t"; if ($p.Count -ge 2 -and $p[0] -match '^.[iUFHWt]') { $p[1] } }) } catch { }
     $dpkg = @(dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\t${Version}\t${Maintainer}\t${source:Package}\n' @($only | ForEach-Object { $_ }) 2>$null | ForEach-Object {
         $parts = $_ -split "`t"
-        if ($parts.Count -ge 4 -and $parts[0] -like 'i*') {
+        if ($parts.Count -ge 4 -and $parts[0] -match '^.[iUFHWt]') {
             $key = "$($parts[1])|$($parts[2])"
             if (-not $cves.ContainsKey($key)) { $cves[$key] = "$(Get-DpkgFixedCves $parts[1])" }
             $used[$key] = $cves[$key]
