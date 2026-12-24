@@ -137,6 +137,22 @@ class SecurityCvesTest extends TestCase
         $this->assertStringContainsString('policy.xml', $text);
     }
 
+    public function test_ubuntu_pro_is_advised_only_for_a_package_of_ubuntu(): void
+    {
+        $affecting = [['id' => 'CVE-1', 'status' => 'no_fix']];
+        $items = [
+            ['Name' => 'FFmpeg', 'Version' => '9.0.2', 'Source' => 'registry (user)'],
+            ['Name' => 'ffmpeg', 'Version' => '7:7.1.1-1', 'Source' => 'dpkg', 'Origin' => 'Debian'],
+            ['Name' => 'linux-image-6.12.0-9-amd64', 'Version' => '6.12.0-9', 'Source' => 'dpkg', 'Origin' => 'Debian', 'SourcePackage' => 'linux'],
+        ];
+
+        foreach ($items as $item) {
+            $text = SecurityCves::remediation([$item], $affecting);
+            $this->assertStringContainsString('released a fix', $text);
+            $this->assertStringNotContainsString('Ubuntu Pro', $text, $item['Name']);
+        }
+    }
+
     public function test_a_package_that_comes_from_no_repository_has_no_update_source(): void
     {
         $cves = [$this->cve('CVE-1', [[null, '15.60.0', null]])];
@@ -312,6 +328,19 @@ class SecurityCvesTest extends TestCase
         $kernel = ['Name' => 'linux-image-5.15.0-120-generic', 'Version' => '5.15.0-120.130', 'SourcePackage' => 'linux-signed', 'Source' => 'dpkg', 'Origin' => 'Ubuntu'];
         $this->assertCount(1, SecurityCves::affecting([$cve], $kernel, 'jammy', 'ubuntu'));
         $this->assertSame([], SecurityCves::affecting([$cve], ['Version' => '5.15.0-130.140'] + $kernel, 'jammy', 'ubuntu'));
+    }
+
+    public function test_a_package_that_is_its_own_source_is_not_judged_as_the_program_it_is_named_after(): void
+    {
+        $cves = [$this->cve('CVE-2026-40354', [[null, '1.20.4', null]], ['xdg-desktop-portal' => ['noble' => ['released', '1.18.4-1ubuntu2.24.04.2']]], 'low')];
+        $gtk = ['Name' => 'xdg-desktop-portal-gtk', 'Version' => '1.15.3-2ubuntu1', 'Source' => 'dpkg', 'Origin' => 'Ubuntu'];
+
+        $this->assertSame([], SecurityCves::affecting($cves, $gtk, 'noble', 'ubuntu', sourcesKnown: true));
+        // An agent before 1.24.0 never sends SourcePackage, so the name is all there is.
+        $this->assertSame(['CVE-2026-40354'], $this->ids(SecurityCves::affecting($cves, $gtk, 'noble', 'ubuntu')));
+        // A binary package of the source says so and is judged by it.
+        $binary = ['Name' => 'xdg-desktop-portal-dev', 'SourcePackage' => 'xdg-desktop-portal'] + $gtk;
+        $this->assertSame(['CVE-2026-40354'], $this->ids(SecurityCves::affecting($cves, $binary, 'noble', 'ubuntu', sourcesKnown: true)));
     }
 
     public function test_a_key_may_name_several_source_packages(): void
@@ -564,5 +593,49 @@ class SecurityCvesTest extends TestCase
         $this->assertSame(['3.12.10', '3.11.9'], array_column($items, 'Version'));
         $cve = $this->cve('CVE-2026-23', [[null, '3.12.11', null]]);
         $this->assertSame(['CVE-2026-23'], $this->ids(SecurityCves::affecting([$cve], $items[0], null)));
+    }
+
+    public function test_a_debian_release_the_tracker_dropped_is_judged_by_the_versions_of_the_project(): void
+    {
+        // bullseye has had no line in the Debian tracker since its LTS ended: that is not "bullseye does not have the package".
+        $cve = $this->cve('CVE-2025-9230', [['1.1.1', '3.5.4', null]]) + ['debian' => ['openssl' => ['bookworm' => ['released', '3.0.17-1~deb12u3']]]];
+        $openssl = ['Name' => 'openssl', 'Version' => '1.1.1w-0+deb11u8', 'Source' => 'dpkg', 'SourcePackage' => '', 'Origin' => 'Debian'];
+
+        $affecting = SecurityCves::affecting([$cve], $openssl, 'bullseye', 'osmc');
+        $this->assertSame('not_triaged', $affecting['CVE-2025-9230']['status']);
+        $this->assertSame('not assessed: the Debian release is no longer supported', SecurityCves::statusLabel('not_triaged', 'osmc', 'bullseye'));
+        $this->assertStringContainsString('upgrade the system', SecurityCves::remediation([$openssl], $affecting, false, 'osmc', 'bullseye'));
+
+        $offered = ['Candidate' => '1.1.1w-0+deb11u9'] + $openssl;
+        $this->assertSame('update_available', SecurityCves::affecting([$cve], $offered, 'bullseye', 'debian')['CVE-2025-9230']['status']);
+        // A release the tracker still follows: no line means the release does not have the package.
+        $this->assertSame([], SecurityCves::affecting([$cve], $openssl, 'trixie', 'debian'));
+    }
+
+    public function test_a_debian_device_is_not_told_what_ubuntu_has_assessed(): void
+    {
+        $this->assertSame('not yet assessed by Debian', SecurityCves::statusLabel('not_triaged', 'debian', 'bookworm'));
+        $this->assertSame('not yet assessed by Ubuntu', SecurityCves::statusLabel('not_triaged', 'ubuntu', 'noble'));
+        $this->assertSame('no fix available yet', SecurityCves::statusLabel('no_fix', 'debian', 'bullseye'));
+        $text = SecurityCves::remediation([['Name' => 'bash', 'Source' => 'dpkg', 'Origin' => 'Debian']], ['CVE-2026-1' => ['status' => 'not_triaged', 'fixed' => null]], false, 'debian', 'bookworm');
+        $this->assertStringStartsWith('Debian has not assessed', $text);
+    }
+
+    public function test_a_cve_of_the_windows_build_is_no_hole_of_a_linux_package(): void
+    {
+        // CVE-2026-17545: "On Windows, PHP ... do not reject reserved device names"; php8.5-* of Ubuntu was a high finding.
+        $cve = $this->cve('CVE-2026-17545', [['8.5.0', '8.5.11', null]], ['php8.5' => ['resolute' => ['ignored', '']]]) + ['os' => ['windows']];
+        $ubuntu = ['Name' => 'php8.5-curl', 'Version' => '8.5.4-0ubuntu1.9', 'Source' => 'dpkg', 'Origin' => 'Ubuntu', 'SourcePackage' => 'php8.5'];
+        $vendor = ['Origin' => 'dpkg/status'] + $ubuntu;
+        $image = ['Name' => 'php', 'Version' => '8.5.4', 'Source' => 'docker'];
+        $windows = ['Name' => 'PHP', 'Version' => '8.5.4', 'Source' => 'registry'];
+
+        $this->assertSame([], SecurityCves::affecting([$cve], $ubuntu, 'resolute', 'ubuntu'));
+        $this->assertSame([], SecurityCves::affecting([$cve], $vendor, 'resolute', 'ubuntu'));
+        $this->assertSame([], SecurityCves::affecting([$cve], $image, null, 'ubuntu'));
+        $this->assertSame(['CVE-2026-17545'], $this->ids(SecurityCves::affecting([$cve], $windows, null, 'windows')));
+        // Without the mark the CVE is judged as before.
+        unset($cve['os']);
+        $this->assertSame(['CVE-2026-17545'], $this->ids(SecurityCves::affecting([$cve], $ubuntu, 'resolute', 'ubuntu')));
     }
 }

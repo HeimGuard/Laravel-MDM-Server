@@ -69,7 +69,7 @@ packages are not read yet and stay out of the CVE rules.
 **Source packages (agents 1.24.0+, Debian / Ubuntu).** A security tracker is about source packages, the inventory
 lists binary ones (`libssl3t64` is `openssl`, `libglib2.0-0t64` and `gir1.2-glib-2.0` are `glib2.0`), and a name
 cannot tell them apart reliably. For every dpkg package whose source package has another name the agent sends it
-as the software field `SourcePackage` (`${source:Package}` of dpkg-query); a package that is its own source has none.
+as the software field `SourcePackage` (`${source:Package}` of dpkg-query); a package that is its own source has none. From agents 1.24.0+ such a package is not judged by the CVEs of another source package whose name it only starts with (`xdg-desktop-portal-gtk` / `xdg-desktop-portal`).
 
 **Where a package comes from (agents 1.29.0+, Debian / Ubuntu; 1.28.0 sent the fields but never filled them: `apt-cache policy` was asked without package names).** For every dpkg package the agent reads `apt-cache policy`
 and sends the `Candidate` (the version apt would install, only when it is another one), the `Origin` of the installed version
@@ -111,7 +111,9 @@ package owns (dpkg file lists, `rpm -qf` asks the database only), the first four
 **Containers** (agents 1.42.0+, `Get-DockerSoftware`): the running containers are software too, `Source` `docker`: one item per image with a version, `Name` the short
 name of the image (`nginx` of `ghcr.io/acme/nginx:1.27.1-alpine`), `Version` from the tag (`1.27.1`), or, when the tag is no version (`latest`), from the
 `NAME_VERSION` variable the image sets (`NGINX_VERSION` of the official nginx); `Publisher` is the repository. Images pinned by digest and images
-without a version are skipped. A tag of one or two numbers (`mysql:8.0`, `redis:7-alpine`) is a series, not a build: it is judged as the newest patch of the series (a CVE counts only when no release of the series fixes it), a full version (`8.0.45`) as it is. A CVE of an image is never *update available* (pulling the same tag does not bring the fix): it is *no update source* (a fixed version is known) or *no fix available yet*, and the finding says to use a newer tag. Nothing is run inside a container (`docker ps`, `docker image inspect`). The packages inside an image (apt in the container) are not read.
+without a version are skipped. Two images of the same product and version are one item. Two versions of one product are two items (agents 1.54.1+:
+the key of such an item has the version besides the name and the source; before, one overwrote the other). When one of two versions goes, its item is
+removed by the next hourly collection, not by the light check. A tag of one or two numbers (`mysql:8.0`, `redis:7-alpine`) is a series, not a build: it is judged as the newest patch of the series (a CVE counts only when no release of the series fixes it), a full version (`8.0.45`) as it is. A CVE of an image is never *update available* (pulling the same tag does not bring the fix): it is *no update source* (a fixed version is known) or *no fix available yet*, and the finding says to use a newer tag. Nothing is run inside a container (`docker ps`, `docker image inspect`). The packages inside an image (apt in the container) are not read.
 
 The CVE rules see these items like any software (`Name`, `Version`): a version is compared with the ranges of the CVE (`SecurityCves::upstream`), a
 item without a version (an AppImage whose name has none) cannot be judged and is only listed. The remediation of a `portable` finding says to replace
@@ -129,12 +131,17 @@ For every package each CVE is judged on its own and the finding names only the C
   **no fix available yet**. Without a word of the tracker the versions of the project (NVD) decide, with the epoch and the
   Debian revision taken off (`8:7.1.2.3+dfsg1-1ubuntu0.1` is `7.1.2.3`);
 - installed must be **below** the fixed version, never equal; Debian versions are compared as `dpkg --compare-versions` does;
+- a Debian release whose LTS has ended (`buster`, `bullseye`; `SecurityCves::DEBIAN_ENDED`) has no lines in the Debian tracker any more, so
+  a missing line is no answer there: the versions of the project decide, and what has a security revision and no offered update is
+  *not assessed: the Debian release is no longer supported* (a CVE with no ranges, of a rule of the trackers, cannot be judged);
 - a package whose repository is none (`dpkg/status`) is **no update source**;
 - no CVE left: no finding, and an open one is resolved.
 
 When the device offers an update that fixes the finding (an apt row of the package, or winget / snap for a program), the finding has an
 **Update** button, the same `installUpdate` command as the row in the Updates tab; "Remediate with AI" is left out when the update is all
-there is to do (*update available*). A fix that comes as a package of another name (a new kernel) has no such button.
+there is to do (*update available*). A new kernel is a package of another name: the button of its finding installs the offered meta
+package of the flavour (`linux-generic`, else `linux-image-generic`, also the `-hwe-` ones) when it is a newer kernel, and the
+machine has to be restarted afterwards. Any other fix that comes as a package of another name has no such button.
 For Windows, a program winget offers a newer build of has `UpdateAvailable` too; a running remote access tool is then
 `software.remote-access-running-outdated` and has the **Update** button.
 
@@ -145,6 +152,7 @@ no ranges and no `when` (an older server skips them as invalid). They find what 
 with the word of a tracker is not in these.
 
 A CVE of the cores of one CPU family (the rules of the trackers mark the Arm ones with `"arch": ["arm64"]`) is judged only on a device of that architecture (`Arch` of the `os` item; `x86_64` is `amd64`, `aarch64` is `arm64`); a device that sends none (agents before 1.30.0) is judged as before.
+A CVE of the Windows build of a program only (`"os": ["windows"]`, read by the feed from the words of the NVD: "On Windows, ...") is not judged on a Linux package or a container image.
 
 **Severity of a CVE finding** goes by the CVE, as in Nessus or OpenVAS, not by what can be done about it. The severity of a CVE
 (`SecurityCves::effectiveSeverity`) is the more severe of what the feed says and the band of its CVSS score (`cvss` of the CVE in the feed:
@@ -167,7 +175,7 @@ The binary packages of one source package (`imagemagick`, `libsoup-3.0-0` and `l
 the packages and the CVEs. Findings that were one per package move to it on the next scan: the one that was acknowledged
 (else the oldest) keeps its history and its acknowledgement. The remediation of a finding says what to do by where the package
 comes from: `sudo apt update && sudo apt upgrade` (`full-upgrade` only for a package that apt keeps back; it is what the agent runs too, `apt-get upgrade`), `sudo snap refresh <name>`, a new version from the vendor for a package
-without a repository, or (no fix yet) to uninstall it if it is not needed, use Ubuntu Pro or restrict its use.
+without a repository, or (no fix yet) to uninstall it if it is not needed, use Ubuntu Pro (named only for a package of Ubuntu) or restrict its use.
 
 **Failed `apt-get update` (agents 1.28.0+).** The agent keeps the result of its last `apt-get update`; when it fails the scanner
 opens a **High** finding (*apt update fails*) naming the repositories that are the problem and the kind: not signed / key

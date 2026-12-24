@@ -141,4 +141,29 @@ class SecurityFindingUpdateTest extends TestCase
         $this->assertSame('high', $finding->severity);
         $this->assertSame(['TeamViewer.TeamViewer'], array_column(FindingUpdateService::targets($finding), 'id'));
     }
+
+    public function test_a_restart_into_a_newer_kernel_judges_the_kernel_findings_again(): void
+    {
+        $device = $this->device();
+        $select = ['field' => 'SourcePackage', 'op' => 'in', 'value' => ['linux', 'linux-signed']];
+        SecurityRule::query()->create(SecurityRule::attributesFor([
+            'key' => 'org.cve-linux', 'name' => 'linux has known vulnerabilities', 'severity' => 'high', 'platform' => 'linux', 'source' => 'software',
+            'when' => $select, 'select' => $select, 'message' => 'x',
+            'cves' => [['id' => 'CVE-2026-2001', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['linux' => ['resolute' => ['needed', '']]]]],
+        ]) + ['origin' => SecurityRule::CUSTOM]);
+        $software = array_map(fn ($build) => ['Name' => "linux-image-7.0.0-$build-generic", 'Version' => "7.0.0-$build.$build", 'Source' => 'dpkg', 'SourcePackage' => 'linux-signed', 'Origin' => 'Ubuntu'], [34, 35]);
+        $running = function (int $build) use ($software) {
+            $os = ['Id' => 'ubuntu', 'Name' => 'Ubuntu', 'Version' => '26.04', 'Codename' => 'resolute', 'Kernel' => "7.0.0-$build-generic"];
+            $this->agentSend('git', ['software' => $software, 'os' => [$os]])->assertStatus(202);
+            $this->artisan('queue:work', ['--queue' => 'security,default', '--stop-when-empty' => true, '--sleep' => 0, '--tries' => 1, '--quiet' => true]);
+        };
+        $packages = fn () => SecurityFinding::query()->open()->where('device_id', $device->id)->whereHas('rule', fn ($rule) => $rule->where('key', 'org.cve-linux'))->sole()->details['PackageNames'];
+
+        $running(34);
+        $this->assertSame('linux-image-7.0.0-34-generic', $packages());
+
+        // The restart: only the os item changes, the software does not.
+        $running(35);
+        $this->assertSame('linux-image-7.0.0-35-generic', $packages());
+    }
 }
