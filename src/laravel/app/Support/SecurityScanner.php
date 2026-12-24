@@ -444,6 +444,8 @@ class SecurityScanner
         $previous = ($scanned['full_at'] ?? 0) > time() - self::FULL_SCAN_AFTER ? ($scanned['rules'] ?? []) : [];
         $next = [];
         $open = null;
+        // Read once, and only when a rule looks at changed items: context() queries the inventory of the device.
+        $context = null;
         $contextState = null;
         $platform = $device->platform;
         foreach (SecurityRule::scanPlan() as $plan) {
@@ -473,7 +475,7 @@ class SecurityScanner
             $rule = $plan['rule'];
             $open ??= self::openFindings($device);
             $findings = $open->get($rule->id, collect());
-            $result = self::guard($rule, $device, function () use ($device, $rule, $active, $findings, $inventory, $before, $mark, $changes) {
+            $result = self::guard($rule, $device, function () use ($device, $rule, $active, $findings, $inventory, $before, $mark, $changes, &$context) {
                 if (! $active) {
                     // Switched off: what it found is gone with it.
                     return ['opened' => 0, 'resolved' => self::resolve($findings)];
@@ -484,7 +486,7 @@ class SecurityScanner
                     && ! isset($rule->definition['threshold']) && ! isset($rule->definition['cves']) && ! isset($rule->definition['group']) && $rule->source !== 'posture';
 
                 return $incremental
-                    ? self::scanChanged($device, $rule, $findings, $change)
+                    ? self::scanChanged($device, $rule, $findings, $change, $context ??= self::context($device))
                     : self::scanInventory($device, $rule, $findings, $inventory->items($rule->source));
             });
             if ($result !== null) {
@@ -931,11 +933,13 @@ class SecurityScanner
      *
      * @param  Collection<int, SecurityFinding>  $open
      * @param  array{old: array<int, array>, new: array<int, array>}  $change
+     * @param  array<string, mixed>  $context  of the device, as the full scan has it (self::context)
      */
-    private static function scanChanged(Device $device, SecurityRule $rule, Collection $open, array $change): array
+    private static function scanChanged(Device $device, SecurityRule $rule, Collection $open, array $change, array $context): array
     {
         $definition = $rule->definition;
-        $found = self::matches($definition, $change['new']);
+        // Judged with what the device offers, as the full scan does: else a change of one item took its update back.
+        $found = self::matches($definition, $change['new'], $context);
         if ($found === [] && $open->isEmpty()) {
             return ['opened' => 0, 'resolved' => 0];
         }

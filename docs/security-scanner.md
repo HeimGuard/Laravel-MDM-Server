@@ -142,6 +142,8 @@ When the device offers an update that fixes the finding (an apt row of the packa
 there is to do (*update available*). A new kernel is a package of another name: the button of its finding installs the offered meta
 package of the flavour (`linux-generic`, else `linux-image-generic`, also the `-hwe-` ones) when it is a newer kernel, and the
 machine has to be restarted afterwards. Any other fix that comes as a package of another name has no such button.
+For Windows, a program winget offers a newer build of has `UpdateAvailable` too; a running remote access tool is then
+`software.remote-access-running-outdated` and has the **Update** button.
 
 **Rules of the trackers.** Besides the rules that start from the NVD, the feed has rules that start from the Ubuntu and Debian trackers
 (`org.distro-ubuntu-NN`, `org.distro-debian-NN`): for every source package the critical and high CVEs with their status per release, with

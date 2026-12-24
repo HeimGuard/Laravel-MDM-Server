@@ -16,6 +16,8 @@ use Illuminate\Support\Collection;
  */
 class FindingUpdateService
 {
+    private const OUTDATED_REMOTE_ACCESS = 'software.remote-access-running-outdated';
+
     /** Whether every CVE of the finding waits for an update (nothing more urgent): updating is the remediation. */
     public static function fixedByUpdateOnly(SecurityFinding $finding): bool
     {
@@ -39,6 +41,8 @@ class FindingUpdateService
         $names = match (true) {
             filled($details['UpdateCves'] ?? null) => (string) ($details['UpdatePackages'] ?? ''),
             self::fixedByUpdateOnly($finding) => (string) ($details['PackageNames'] ?? $details['Name'] ?? ''),
+            // A rule without CVEs whose finding is the missing update itself: the program is the one of the finding.
+            ($details['UpdateAvailable'] ?? null) === true && $finding->rule?->key === self::OUTDATED_REMOTE_ACCESS => (string) ($details['Name'] ?? ''),
             default => '',
         };
         $names = collect(explode(',', $names))->map(fn ($name) => strtolower(trim($name)))->filter()->flip();
