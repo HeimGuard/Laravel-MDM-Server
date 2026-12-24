@@ -345,9 +345,9 @@ class SecurityScanner
     }
 
     /**
-     * The rules that judge groups of packages (CVEs, groups of a tool) on the items a partial delta changed, with the other items of
-     * their groups (the CVEs of a package are judged with its siblings of one source package): a finding of such a group is
-     * resolved when the package is gone or fixed, and opened or updated when a vulnerable version came. The other rules and the
+     * The software rules on the items a partial delta changed. A rule that judges groups of packages (CVEs, groups of a tool) is
+     * given the other items of their groups too (the CVEs of a package are judged with its siblings of one source package). A
+     * finding is resolved when the package is gone or fixed, and opened or updated when a vulnerable version came. Only the
      * thresholds are left to the next full collection.
      *
      * @param  array<string, array{old: array<int, array>, new: array<int, array>}>  $changes  from applyPartial
@@ -378,16 +378,25 @@ class SecurityScanner
             $rule = $plan['rule'];
             $definition = $rule->definition;
             if ($plan['event'] || $plan['source'] !== 'software' || ! $plan['enabled'] || ! ($plan['platform'] === 'any' || $plan['platform'] === $device->platform)
-                || self::allowed($rule, $device) || isset($definition['threshold']) || ! (isset($definition['cves']) || isset($definition['group']))) {
+                || self::allowed($rule, $device) || isset($definition['threshold'])) {
                 continue;
             }
+            // Which finding an item belongs to: the group of a CVE or grouping rule, else the item itself. A rule of the second
+            // kind was left to the next full collection, so its finding stayed open up to a day after the program was removed.
+            $finding = isset($definition['cves']) || isset($definition['group'])
+                ? fn (array $item) => self::groupOf($definition, $item)[0]
+                : fn (array $item) => SecurityRules::fingerprint($definition, $item);
             $touched = [];
             foreach ($touchedItems as $item) {
-                $touched[self::groupOf($definition, $item)[0]] = true;
+                $touched[$finding($item)] = true;
             }
-            $subset = array_values(array_filter($all, fn ($item) => isset($touched[self::groupOf($definition, $item)[0]])));
+            $subset = array_values(array_filter($all, fn ($item) => isset($touched[$finding($item)])));
             $open ??= self::openFindings($device);
             $findings = $open->get($rule->id, collect());
+            // A rule of single items that finds nothing and has nothing open has nothing to write (most of the thousands of rules).
+            if ($findings->isEmpty() && $subset === []) {
+                continue;
+            }
             $result = self::guard($rule, $device, function () use ($device, $rule, $definition, $subset, $touched, $findings, $context) {
                 $found = self::matches($definition, $subset, $context);
                 $byFingerprint = $findings->keyBy('fingerprint');
