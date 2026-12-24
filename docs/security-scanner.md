@@ -75,9 +75,9 @@ as the software field `SourcePackage` (`${source:Package}` of dpkg-query); a pac
 and sends the `Candidate` (the version apt would install, only when it is another one), the `Origin` of the installed version
 (`Ubuntu`, `Debian`, the host of another repository, or `dpkg/status` when no active repository has it: it was installed from
 a file or its repository is gone), and `UpdateAvailable` / `NoUpdateSource`. Snap packages have their `Channel` and, when a refresh would bring a version, their `Candidate` (`snap refresh --list`): a snap whose
-channel has no fixed version (lxd on `5.0/stable`) is *no fix available yet* and the advice is to change the track. The `Origin` is what
+channel has no fixed version (lxd on `5.0/stable`) is *no fix available yet* and the advice is to change the track. On the `latest` track there is no newer one, so the advice is to keep the snap refreshed or remove it. The `Origin` is what
 the repository calls itself (`o=` of its release line: Ubuntu, Debian, Docker, Google LLC). The `os` item
-has the `Codename` of the release (`resolute`). Remote access tools and packages without a source of updates also get
+has the `Codename` of the release (`resolute`). For an agent that sends no `os` item (before 1.27.0) the release is read from the name of the system of the device (`Ubuntu 25.10`, `Debian ... 12`). Remote access tools and packages without a source of updates also get
 `Running`, `RunUser` and `Listening` (a process and a port on a non-loopback address that carry the first word of the name).
 
 **File scan** (agents 1.34.0+ Windows, 1.35.0+ Linux, off by default: `file_scan` is `on` in `config.json`, `-FileScan on` at install, or the

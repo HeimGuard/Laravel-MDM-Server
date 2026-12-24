@@ -51,6 +51,22 @@ class SecurityCves
         return $codename !== '' ? $codename : (in_array(strtolower((string) ($os['Id'] ?? '')), ['debian', 'osmc', 'raspbian'], true) ? (self::DEBIAN_RELEASES[$version] ?? null) : (self::UBUNTU_RELEASES[$version] ?? null));
     }
 
+    /**
+     * The os item of a device whose agent sends none (agents before 1.27.0), from the name of its system ("Ubuntu 25.10",
+     * "Debian GNU/Linux 12 (bookworm)"), null for any other. Without it the release is not known and every package of the
+     * distribution is judged by the versions of the project: each backported fix is "no fix available".
+     *
+     * @return array{Id: string, Version: string}|null
+     */
+    public static function osOfName(?string $name): ?array
+    {
+        if (! preg_match('/^(?:(ubuntu)\s+(\d+\.\d+)|(debian)\D+?(\d+))/i', trim((string) $name), $m)) {
+            return null;
+        }
+
+        return $m[1] !== '' ? ['Id' => 'ubuntu', 'Version' => $m[2]] : ['Id' => 'debian', 'Version' => $m[4]];
+    }
+
     /** amd64 for x86_64, arm64 for aarch64: the names of dpkg, whatever `uname -m` says. */
     public static function normalArch(?string $arch): string
     {
@@ -592,7 +608,10 @@ class SecurityCves
                     .'Without a repository install a current version by hand from the vendor, or uninstall the package if it is not needed.';
             }
         }
-        if (in_array('no_fix', $statuses, true) && $source === 'snap') {
+        if (in_array('no_fix', $statuses, true) && $source === 'snap' && str_starts_with((string) ($first['Channel'] ?? ''), 'latest/')) {
+            // "latest" is the newest track of a snap: there is no other one to switch to.
+            $lines[] = 'The channel of the snap ('.$first['Channel'].') has no fixed version yet, and there is no newer track than latest: keep the snap refreshed (sudo snap refresh '.($first['Name'] ?? '').'), or remove it if it is not needed.';
+        } elseif (in_array('no_fix', $statuses, true) && $source === 'snap') {
             $name = (string) ($first['Name'] ?? '');
             $lines[] = 'The channel of the snap ('.($first['Channel'] ?? '').') has no fixed version: switch to a newer track that has it (snap info '.$name.' lists them; sudo snap refresh '.$name.' --channel=<track>/stable), or remove the snap if it is not needed.';
         } elseif (in_array('no_fix', $statuses, true) && array_filter($items, fn ($item) => self::isKernelImage($item))) {

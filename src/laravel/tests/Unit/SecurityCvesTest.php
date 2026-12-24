@@ -220,6 +220,27 @@ class SecurityCvesTest extends TestCase
         $this->assertSame('update_available', SecurityCves::affecting($cves, ['Channel' => null] + $lxd, 'jammy')['CVE-2025-54289']['status']);
     }
 
+    public function test_the_latest_track_of_a_snap_has_no_newer_one_to_switch_to(): void
+    {
+        $mesa = ['Name' => 'mesa-2404', 'Version' => '25.2.8-snap288', 'Source' => 'snap', 'Channel' => 'latest/stable'];
+        $affecting = SecurityCves::affecting([$this->cve('CVE-2026-40393', [[null, '25.3.6', null]])], $mesa, 'resolute');
+
+        $this->assertSame('no_fix', $affecting['CVE-2026-40393']['status']);
+        $text = SecurityCves::remediation([$mesa], $affecting);
+        $this->assertStringContainsString('sudo snap refresh mesa-2404', $text);
+        $this->assertStringNotContainsString('--channel=', $text);
+    }
+
+    public function test_the_os_of_a_device_that_sends_none_is_read_from_its_name(): void
+    {
+        $this->assertSame('questing', SecurityCves::release(SecurityCves::osOfName('Ubuntu 25.10')));
+        $this->assertSame('noble', SecurityCves::release(SecurityCves::osOfName('Ubuntu 24.04.5 LTS')));
+        $this->assertSame('bookworm', SecurityCves::release(SecurityCves::osOfName('Debian GNU/Linux 12 (bookworm)')));
+        $this->assertNull(SecurityCves::osOfName('Open Source Media Center'));
+        $this->assertNull(SecurityCves::osOfName('Microsoft Windows 11 Enterprise (10.0.26300)'));
+        $this->assertNull(SecurityCves::osOfName(null));
+    }
+
     public function test_a_cve_ubuntu_has_not_triaged_is_the_least_urgent(): void
     {
         $cve = $this->cve('CVE-2026-0864', [[null, '3.10.21', null]], ['python3.10' => ['jammy' => ['needs-triage', '']]]);
