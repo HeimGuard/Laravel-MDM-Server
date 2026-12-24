@@ -156,7 +156,7 @@ $ReverbKey = "$($LegacyOptions['ReverbKey'])"
 # Not left for the functions (they would see them through dynamic scoping).
 Remove-Variable -Name i, name, value -ErrorAction SilentlyContinue
 # Reported to the server, which offers an update when it serves a newer agent.
-$AgentVersion = '1.54.0'
+$AgentVersion = '1.54.1'
 $AllowedCommands = @('turnOff', 'restart', 'doUpdates', 'installUpdate', 'updateAgent', 'runScripts', 'sync', 'checkUpdates', 'wake', 'pingNow', 'scanNetwork', 'scanPorts', 'signConfig', 'pullContainerImage', 'recreateContainer')
 # What installUpdate may install on its own, with the pattern its id must match (as on the server).
 $UpdateKinds = @{
@@ -2093,6 +2093,9 @@ function Get-DockerSoftware {
 
     [string[]]$images = @(docker ps --format '{{.Image}}' 2>$null | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object { $_.Trim() } | Sort-Object -Unique)
     if ($LASTEXITCODE -ne 0) { return }
+    # One item per product and version: two images with the same version (another registry, "10.6.4-focal" beside "10.6.4") are
+    # one item, the first one.
+    [System.Collections.Specialized.OrderedDictionary]$found = [ordered]@{}
     foreach ($reference in $images) {
         if ($reference -match '^sha256:' -or $reference -match '@sha256:') { continue }
         # registry:5000/team/nginx:1.27.1-alpine -> repository, tag ("latest" when there is none)
@@ -2110,7 +2113,18 @@ function Get-DockerSoftware {
             }
         }
         if (-not $imageVersion) { continue }
-        [PSCustomObject]@{ Name = ConvertTo-SecurityText $product 300; Version = $imageVersion; Publisher = ConvertTo-SecurityText $repository 200; Source = 'docker' }
+        [string]$identity = "$($product.ToLowerInvariant()) $imageVersion"
+        if (-not $found.Contains($identity)) {
+            $found[$identity] = [PSCustomObject]@{ Name = ConvertTo-SecurityText $product 300; Version = $imageVersion; Publisher = ConvertTo-SecurityText $repository 200; Source = 'docker' }
+        }
+    }
+    # Containers of two versions of one product ("mariadb:10.6" and "mariadb:10.6.4-focal") are two items (agents 1.54.1+): with the key
+    # of name and source alone one of them overwrote the other and its CVEs were not found, see Get-SecurityItemKey.
+    [hashtable]$versions = @{}
+    foreach ($item in $found.Values) { $versions[$item.Name] = 1 + [int]$versions[$item.Name] }
+    foreach ($item in $found.Values) {
+        if ($versions[$item.Name] -gt 1) { $item | Add-Member -NotePropertyName ByVersion -NotePropertyValue $true }
+        $item
     }
 }
 
@@ -5798,12 +5812,16 @@ function Send-WatchDelta {
     # software
     $upsert = New-Object System.Collections.Generic.List[object]
     $remove = New-Object System.Collections.Generic.List[string]
-    $present = @{}
+    # One item per key, the last one, as Get-SecurityDeltas of the hourly collection takes it: two items of one key sent as they came
+    # (the first one differs from what the server has, the last one does not) replaced the item of the collection with the other one.
+    [System.Collections.Specialized.OrderedDictionary]$present = [ordered]@{}
     foreach ($item in @($Result.items)) {
         if ($null -eq $item) { continue }
-        $key = Get-SecurityItemKey 'software' $item
+        $present[[string](Get-SecurityItemKey 'software' $item)] = $item
+    }
+    foreach ($key in @($present.Keys)) {
+        $item = $present[[string]$key]
         $hash = Get-SecurityItemHash 'software' $item
-        $present[$key] = $true
         if ((& $known 'software' $key) -ne $hash) {
             $upsert.Add(@($key, $hash, $item))
             $applied["software:$key"] = $hash
@@ -5812,7 +5830,7 @@ function Send-WatchDelta {
     foreach ($entry in @(@($Result.asked) + @($Result.missing_files))) {
         if ($null -eq $entry) { continue }
         $key = Get-SecurityItemKey 'software' ([PSCustomObject]@{ Name = "$($entry.Name)"; Source = "$($entry.Source)" })
-        if ($present.ContainsKey($key)) { continue }
+        if ($present.Contains($key)) { continue }
         if ((& $known 'software' $key) -ne '') {
             $remove.Add($key)
             $applied["software:$key"] = ''
@@ -5971,7 +5989,10 @@ function Get-SecurityShortHash ([string]$Text) {
 function Get-SecurityItemKey ([string]$Source, $Item) {
     # Tells an item apart from the others of its source (posture is one item).
     if ($Source -eq 'posture') { return 'posture' }
-    $parts = foreach ($field in $SecurityKeyFields[$Source]) { (ConvertTo-SecurityCanon $Item.$field).ToLowerInvariant() }
+    [string[]]$parts = @(foreach ($field in $SecurityKeyFields[$Source]) { (ConvertTo-SecurityCanon $Item.$field).ToLowerInvariant() })
+    # Software that is there in more than one version at once (agents 1.54.1+, containers): the version tells the items apart. The server
+    # keeps the key the agent sends.
+    if ($Item.ByVersion) { $parts += (ConvertTo-SecurityCanon $Item.Version).ToLowerInvariant() }
     return Get-SecurityShortHash ($parts -join [string][char]0x1f)
 }
 

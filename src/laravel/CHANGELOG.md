@@ -8,10 +8,16 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 ## [Unreleased]
 
 - Security: a package is no longer reported with the CVEs of another program it is only named after (`xdg-desktop-portal-gtk` is not `xdg-desktop-portal`; agents 1.24.0+, which say what a package is built from).
+- Security: the advice of a finding without a fix names Ubuntu Pro only for a package of Ubuntu (it was also written for programs of Windows such as FFmpeg, and for packages of Debian).
+- Security: a finding of a rule without CVEs (e.g. a remote access tool) is resolved as soon as the agent reports the program removed (agents 1.49.0+), not only with the next full scan up to a day later.
+- Agent 1.54.1: containers of two versions of one program (`mariadb:10.6` beside `mariadb:10.6.4`) are both in the inventory. One overwrote the other, so the findings of the older one closed a few minutes after they opened although its containers kept running. The light check no longer replaces what the hourly collection sent with another item of the same key.
+- Security: after a restart into another kernel the kernel findings are judged again with the next report. Until now they named the old kernel, which no longer runs, for up to a day, because the list of software had not changed.
 - Security: the rules feed is loaded again. It had outgrown the limits of the server (2048 files, 16 MiB) and listed compliance policies the server does not read, so every run was refused and rules corrected since mid-December never arrived (false findings such as `file` CVEs on `libfile-*-perl`, git CVEs on git-butler, or CVEs Ubuntu says it is not affected by). The feed is now applied a chunk at a time and the devices are rescanned in a job of their own.
 - Security: a finding whose fix the device offers has an **Update** button (and no "Remediate with AI" when the update is all there is to do).
 - Security: a version of a Windows program such as `7.0.7-50095` is compared as `7.0.7.50095`, so it is no longer reported below the fix it has.
 - `php artisan mdm:user` also takes `--email=` and asks for the e-mail when it is left out (both ended in a console exception).
+- Security: a finding of the running kernel whose fix is a newer kernel has an **Update** button too: it installs the offered `linux-generic` / `linux-image-generic` of the flavour (a restart is still needed), and that row of the Updates tab shows the CVEs it fixes.
+- Read API: `SshPasswordAuthentication` of the posture (and other true / false settings with such a name) is returned again; it was dropped as if it were a password.
 
 - Agent 1.54.0 reports Windows Update CVE IDs and KBs. The update shield uses those IDs across display languages.
 

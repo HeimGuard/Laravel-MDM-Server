@@ -117,6 +117,27 @@ class SecurityCves
             && (bool) preg_match('/^linux-'.self::KERNEL_FLAVOUR.'(?:'.self::KERNEL_LOADED.')\b/', (string) ($item['Name'] ?? ''));
     }
 
+    /**
+     * Whether an offered update brings a newer kernel for a kernel package of a finding. A new kernel is a package of another
+     * name: linux-modules-6.8.0-155-generic is updated by the meta package of its flavour (linux-generic, linux-image-generic,
+     * also their -hwe-24.04 forms; linux-image-amd64 of Debian), which must offer a newer kernel than the package's - the meta
+     * package of an older series (the GA kernel beside the running HWE one) is no update of it.
+     *
+     * @param  string  $package  the name of the installed package
+     * @param  string  $row  the name of the offered package
+     * @param  string  $offered  its version ("6.8.0-163.163", "5.15.0.217.182")
+     */
+    public static function kernelUpdatedBy(string $package, string $row, string $offered): bool
+    {
+        if (! preg_match('/^linux-'.self::KERNEL_FLAVOUR.'(?:'.self::KERNEL_LOADED.')-(\d+\.\d+\.\d+)-(\d+)-([a-z0-9-]+)$/', strtolower($package), $built)
+            || ! preg_match('/^(?:\d+:)?(\d+\.\d+\.\d+)[.-](\d+)/', trim($offered), $new)) {
+            return false;
+        }
+
+        return preg_match('/^linux-(?:image-)?'.preg_quote($built[3], '/').'(?:-hwe-\d+\.\d+)?$/', strtolower($row)) === 1
+            && version_compare($new[1].'.'.$new[2], $built[1].'.'.$built[2], '>');
+    }
+
     /** Which tracker of the CVEs speaks for the distribution of the device: debian, ubuntu (also when it is not known), null for another one. */
     private static function trackerOf(?string $osId): ?string
     {
@@ -578,6 +599,9 @@ class SecurityCves
         $names = implode(' ', array_unique(array_filter(array_map(fn ($item) => (string) ($item['Name'] ?? ''), $items))));
         $first = $items[0] ?? [];
         $source = strtolower((string) ($first['Source'] ?? ''));
+        // Ubuntu Pro / ESM covers only packages of Ubuntu: not a program of Windows, a snap, a portable program or a package of Debian or of a vendor.
+        $origin = strtolower((string) ($first['Origin'] ?? ''));
+        $pro = $source === 'dpkg' && ($origin === '' || str_starts_with($origin, 'ubuntu'));
         $lines = [];
         if (in_array('update_available', $statuses, true)) {
             $lines[] = match ($source) {
@@ -590,6 +614,9 @@ class SecurityCves
                 'cargo' => 'Update: cargo install --locked --force '.($first['Name'] ?? ''),
                 default => 'Update the software to a fixed version, see the vendor advisory.',
             };
+            if (array_filter($items, fn ($item) => self::isKernelImage($item))) {
+                $lines[] = 'A new kernel runs only after a restart: reboot after the update.';
+            }
         }
         if (in_array('fix_via_pro', $statuses, true)) {
             $lines[] = 'The fix is only in Ubuntu Pro (ESM): attach the machine (sudo pro attach) and run sudo apt update && sudo apt upgrade.';
@@ -622,12 +649,13 @@ class SecurityCves
             $name = (string) ($first['Name'] ?? '');
             $lines[] = 'The channel of the snap ('.($first['Channel'] ?? '').') has no fixed version: switch to a newer track that has it (snap info '.$name.' lists them; sudo snap refresh '.$name.' --channel=<track>/stable), or remove the snap if it is not needed.';
         } elseif (in_array('no_fix', $statuses, true) && array_filter($items, fn ($item) => self::isKernelImage($item))) {
-            $lines[] = 'The distribution has not released a fixed kernel yet: nothing to remove (this is the running kernel). Install it when it comes (sudo apt update && sudo apt upgrade, then reboot), use Livepatch / Ubuntu Pro if it covers the kernel, and keep untrusted users and workloads off the machine meanwhile.';
+            $lines[] = 'The distribution has not released a fixed kernel yet: nothing to remove (this is the running kernel). Install it when it comes (sudo apt update && sudo apt upgrade, then reboot), '.($pro ? 'use Livepatch / Ubuntu Pro if it covers the kernel, and ' : '').'keep untrusted users and workloads off the machine meanwhile.';
         } elseif (in_array('no_fix', $statuses, true) && $source === 'docker') {
             $lines[] = 'No release of the image tag '.($first['Name'] ?? '').':'.($first['Version'] ?? '').' is known to have the fix: look for a newer tag of the image '
                 .'(change the tag in the compose file or the run command; pulling the same tag does not help), or restrict the use of the container.';
         } elseif (in_array('no_fix', $statuses, true)) {
-            $line = 'The distribution or vendor has not released a fix yet: uninstall '.($names !== '' ? $names : 'it').' if it is not needed, use Ubuntu Pro if it covers the package, or restrict its use';
+            $line = 'The distribution or vendor has not released a fix yet: uninstall '.($names !== '' ? $names : 'it').' if it is not needed, '
+                .($pro ? 'use Ubuntu Pro if it covers the package, ' : '').'or restrict its use';
             $line .= preg_match('/magick/i', (string) ($first['SourcePackage'] ?? $first['Name'] ?? '')) ? ' (policy.xml of ImageMagick).' : '.';
             $lines[] = $line;
         }
