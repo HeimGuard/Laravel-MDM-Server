@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a kernel finding whose fixed kernel is installed but not running (the device waits for a restart) says to **restart** (status *restart required* when that is all there is), not `apt update && apt upgrade` with nothing to install.
 - Agent 1.54.2: a package on hold (`apt-mark hold`) is in the inventory again. It was left out as if it were not installed, so it had no CVE findings and an existing one was closed although the old version stayed on the device.
 - Security: the advice of a finding where some CVEs have an action (an update, a newer image tag) and others no fix said both at once (*No release of the image tag has the fix (fixed in 10.6.28)* and *... is known to have the fix*). The second line now says it is about the CVEs without a fix.
 - Security: the tasks of the agent itself (its boot task and the one-off winget task in the session of the user, whose log is in `Windows\Temp`) are no longer findings of *Suspicious startup item*.

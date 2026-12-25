@@ -806,6 +806,8 @@ class SecurityScanner
     {
         $groups = [];
         $index = isset($definition['cves']) ? SecurityCves::index($definition['cves']) : null;
+        // A fixed kernel may be installed already and only wait for a restart: then there is nothing to update.
+        $waiting = isset($definition['cves']) ? SecurityCves::waitingKernel($matching, $context['kernel'] ?? null) : null;
         foreach ($matching as $item) {
             $affecting = [];
             if (isset($definition['cves'])) {
@@ -827,6 +829,10 @@ class SecurityScanner
             $groups[$fingerprint]['legacy'][] = SecurityRules::fingerprint($definition, $item);
             $groups[$fingerprint]['group'] = $group;
             foreach ($affecting as $id => $cve) {
+                if ($cve['status'] === 'update_available' && $waiting !== null && SecurityCves::isKernelImage($item)
+                    && ! empty($cve['fixed']) && DpkgVersion::compare($waiting, $cve['fixed']) >= 0) {
+                    $cve = ['status' => 'restart_required', 'installed' => $waiting] + $cve;
+                }
                 // The status of a CVE is its most urgent one over the packages of the group, which hides that an update fixes it for one of them:
                 // that is kept apart (the finding says "no fix", the row of the update still has to say what it fixes).
                 if ($cve['status'] === 'update_available') {

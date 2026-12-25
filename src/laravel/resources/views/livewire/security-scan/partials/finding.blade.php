@@ -70,7 +70,8 @@
             @endif
         @endif
         {{-- What an update alone fixes needs no script. --}}
-        @if ($aiAvailable && ! $finding->acknowledged_at && ! $finding->resolved_at && ! $finding->rule?->isEvent && ! ($updates && \App\Services\FindingUpdateService::fixedByUpdateOnly($finding)))
+        @if ($aiAvailable && ! $finding->acknowledged_at && ! $finding->resolved_at && ! $finding->rule?->isEvent && ! ($updates && \App\Services\FindingUpdateService::fixedByUpdateOnly($finding))
+            && ($finding->details['Status'] ?? null) !== \App\Support\SecurityCves::STATUSES['restart_required'])
             <button class="btn btn-sm btn-outline-primary text-nowrap text-start flex-fill flex-md-grow-0" type="button" wire:click="remediateWithAi({{ $finding->id }})" wire:loading.attr="disabled" wire:target="remediateWithAi({{ $finding->id }})" title="{{ __('The AI writes a remediation script for you to review') }}">
                 {{-- Both labels share one cell, so the button (and the buttons stretched to it) keeps its width while it writes. --}}
                 <span class="d-grid">
