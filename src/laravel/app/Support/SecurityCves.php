@@ -26,6 +26,7 @@ class SecurityCves
         'no_source' => 'no update source',
         'fix_via_pro' => 'fix available via Ubuntu Pro / ESM',
         'update_available' => 'update available',
+        'restart_required' => 'restart required',
         'not_triaged' => 'not yet assessed by Ubuntu',
         'modified' => 'files changed outside the package manager, version not verified',
     ];
@@ -176,6 +177,33 @@ class SecurityCves
 
         return preg_match('/^linux-(?:image-)?'.preg_quote($built[3], '/').'(?:-hwe-\d+\.\d+)?$/', strtolower($row)) === 1
             && version_compare($new[1].'.'.$new[2], $built[1].'.'.$built[2], '>');
+    }
+
+    /**
+     * The version of the newest installed kernel image of the running flavour that is newer than the running one (`uname -r`):
+     * what the next restart boots. Null when there is none.
+     *
+     * @param  array<int, array>  $items  the software of the device
+     */
+    public static function waitingKernel(array $items, ?string $running): ?string
+    {
+        if ($running === null || ! preg_match('/^(\d+\.\d+\.\d+-\d+)-([a-z0-9-]+)$/', trim($running), $now)) {
+            return null;
+        }
+        $newest = null;
+        foreach ($items as $item) {
+            $version = trim((string) ($item['Version'] ?? ''));
+            if (strtolower((string) ($item['Source'] ?? '')) !== 'dpkg' || $version === ''
+                || ! preg_match('/^linux-image-(?:unsigned-)?(\d+\.\d+\.\d+-\d+)-'.preg_quote($now[2], '/').'$/', (string) ($item['Name'] ?? ''), $built)
+                || version_compare(str_replace('-', '.', $built[1]), str_replace('-', '.', $now[1]), '<=')) {
+                continue;
+            }
+            if ($newest === null || DpkgVersion::compare($version, $newest) > 0) {
+                $newest = $version;
+            }
+        }
+
+        return $newest;
     }
 
     /** Which tracker of the CVEs speaks for the distribution of the device: debian, ubuntu (also when it is not known), null for another one. */
@@ -675,6 +703,10 @@ class SecurityCves
             if (array_filter($items, fn ($item) => self::isKernelImage($item))) {
                 $lines[] = 'A new kernel runs only after a restart: reboot after the update.';
             }
+        }
+        if (in_array('restart_required', $statuses, true)) {
+            $kernels = array_values(array_unique(array_filter(array_column($affecting, 'installed'))));
+            $lines[] = 'The fixed kernel ('.implode(', ', $kernels).') is installed but not running: restart the device, there is nothing to install.';
         }
         if (in_array('fix_via_pro', $statuses, true)) {
             $lines[] = 'The fix is only in Ubuntu Pro (ESM): attach the machine (sudo pro attach) and run sudo apt update && sudo apt upgrade.';

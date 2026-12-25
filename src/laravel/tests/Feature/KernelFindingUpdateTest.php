@@ -9,6 +9,7 @@ use App\Models\SecurityRule;
 use App\Models\User;
 use App\Services\FindingUpdateService;
 use App\Support\SecurityCves;
+use App\Support\SecurityScanner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -59,6 +60,34 @@ class KernelFindingUpdateTest extends TestCase
             ->call('installFindingUpdate', $finding->id)
             ->assertSet('remediateError', null);
         $this->assertSame(['installUpdate'], $device->commands()->pluck('command')->all());
+    }
+
+    /** The fixed kernel is installed (apt upgrade ran), only the restart is missing: nothing to update, the advice is the restart. */
+    public function test_an_installed_fixed_kernel_needs_a_restart_not_an_update(): void
+    {
+        $select = ['field' => 'SourcePackage', 'op' => 'in', 'value' => ['linux', 'linux-signed']];
+        $definition = ['key' => 'org.distro-ubuntu-kernel-noble', 'name' => 'Ubuntu kernel', 'severity' => 'critical', 'source' => 'software', 'when' => $select, 'select' => $select,
+            'cves' => [['id' => 'CVE-2026-3001', 'severity' => 'critical', 'ranges' => [], 'ubuntu' => ['linux' => ['noble' => ['released', '6.8.0-163.163']]]]]];
+        $items = [];
+        foreach (['155.155', '163.163'] as $build) {
+            $abi = strtok($build, '.');
+            $items[] = ['Name' => "linux-image-6.8.0-$abi-generic", 'Version' => "6.8.0-$build", 'Source' => 'dpkg', 'SourcePackage' => 'linux-signed', 'Origin' => 'Ubuntu'];
+            $items[] = ['Name' => "linux-modules-6.8.0-$abi-generic", 'Version' => "6.8.0-$build", 'Source' => 'dpkg', 'SourcePackage' => 'linux', 'Origin' => 'Ubuntu'];
+        }
+        $context = ['release' => 'noble', 'os' => 'ubuntu', 'kernel' => '6.8.0-155-generic'];
+
+        $found = array_values(SecurityScanner::matches($definition, $items, $context));
+
+        $this->assertCount(1, $found);
+        $this->assertSame(SecurityCves::STATUSES['restart_required'], $found[0]['item']['Status']);
+        $this->assertStringContainsString('restart the device', $found[0]['item']['Remediation']);
+        $this->assertStringNotContainsString('apt upgrade', $found[0]['item']['Remediation']);
+        $this->assertArrayNotHasKey('UpdateCves', $found[0]['item']);
+
+        // Without the newer kernel on the device it is still the update; after the restart the finding is gone.
+        $old = array_values(SecurityScanner::matches($definition, array_slice($items, 0, 2), $context));
+        $this->assertSame(SecurityCves::STATUSES['update_available'], $old[0]['item']['Status']);
+        $this->assertSame([], SecurityScanner::matches($definition, $items, ['kernel' => '6.8.0-163-generic'] + $context));
     }
 
     /** @return array<string, array{0: string, 1: string, 2: string, 3: bool}> */

@@ -142,6 +142,8 @@ When the device offers an update that fixes the finding (an apt row of the packa
 there is to do (*update available*). A new kernel is a package of another name: the button of its finding installs the offered meta
 package of the flavour (`linux-generic`, else `linux-image-generic`, also the `-hwe-` ones) when it is a newer kernel, and the
 machine has to be restarted afterwards. Any other fix that comes as a package of another name has no such button.
+When the fixed kernel is already installed but the machine still runs the old one (`uname -r`), the CVE is **restart required**: no update
+is offered or advised, only the restart; "Remediate with AI" is left out when that is all there is.
 For Windows, a program winget offers a newer build of has `UpdateAvailable` too; a running remote access tool is then
 `software.remote-access-running-outdated` and has the **Update** button.
 
