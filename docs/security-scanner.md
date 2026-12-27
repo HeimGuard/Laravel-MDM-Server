@@ -137,6 +137,10 @@ For every package each CVE is judged on its own and the finding names only the C
 - a package whose repository is none (`dpkg/status`) is **no update source**;
 - no CVE left: no finding, and an open one is resolved.
 
+A newer kernel that is **installed but not running** (the image of the same flavour is on the disk, `uname -r` is older) changes what the finding of
+the running kernel says: the CVEs that the newer one no longer has are **restart required** (`RestartCves`, `RestartKernel`), neither an update nor
+something without a fix. The advice says to restart the device; a finding where that is all there is to do has no "Remediate with AI".
+
 When the device offers an update that fixes the finding (an apt row of the package, or winget / snap for a program), the finding has an
 **Update** button, the same `installUpdate` command as the row in the Updates tab; "Remediate with AI" is left out when the update is all
 there is to do (*update available*). A new kernel is a package of another name: the button of its finding installs the offered meta
