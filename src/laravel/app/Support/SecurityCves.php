@@ -26,6 +26,8 @@ class SecurityCves
         'no_source' => 'no update source',
         'fix_via_pro' => 'fix available via Ubuntu Pro / ESM',
         'update_available' => 'update available',
+        // A kernel whose fix is installed already: a newer kernel is on the disk, the device still runs the old one.
+        'restart_required' => 'restart required',
         'not_triaged' => 'not yet assessed by Ubuntu',
         'modified' => 'files changed outside the package manager, version not verified',
     ];
@@ -132,6 +134,57 @@ class SecurityCves
         }
 
         return $built[1] !== $now[1];
+    }
+
+    /**
+     * The flavour and the build of a kernel image or its modules (linux-image-5.15.0-100-generic: ['generic', '5.15.0.100']),
+     * null for any other package.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    public static function kernelBuild(array $item): ?array
+    {
+        if (strtolower((string) ($item['Source'] ?? '')) !== 'dpkg'
+            || ! preg_match('/^linux-'.self::KERNEL_FLAVOUR.'(?:'.self::KERNEL_LOADED.')-(\d+\.\d+\.\d+)-(\d+)-([a-z0-9-]+)$/', (string) ($item['Name'] ?? ''), $m)) {
+            return null;
+        }
+
+        return [$m[3], $m[1].'.'.$m[2]];
+    }
+
+    /**
+     * For each flavour of kernel where an image newer than the running one is installed: that newest build and its packages.
+     * A device that has one runs it after a restart, so what it fixes needs no update.
+     *
+     * @param  array<int, array>  $items
+     * @param  string|null  $running  `uname -r`, 5.15.0-100-generic
+     * @return array<string, array{build: string, items: array<int, array>}> by flavour
+     */
+    public static function newerKernels(array $items, ?string $running): array
+    {
+        if ($running === null || ! preg_match('/^(\d+\.\d+\.\d+)-(\d+)-([a-z0-9-]+)$/', trim($running), $now)) {
+            return [];
+        }
+        $newer = [];
+        foreach ($items as $item) {
+            $built = self::kernelBuild($item);
+            // Only an image boots: modules left beside a removed image are not a kernel the device can start.
+            if ($built === null || $built[0] !== $now[3] || ! str_starts_with((string) $item['Name'], 'linux-image-')
+                || version_compare($built[1], $now[1].'.'.$now[2], '<=')) {
+                continue;
+            }
+            if (! isset($newer[$built[0]]) || version_compare($built[1], $newer[$built[0]]['build'], '>')) {
+                $newer[$built[0]] = ['build' => $built[1], 'items' => []];
+            }
+        }
+        foreach ($items as $item) {
+            $built = self::kernelBuild($item);
+            if ($built !== null && isset($newer[$built[0]]) && $newer[$built[0]]['build'] === $built[1]) {
+                $newer[$built[0]]['items'][] = $item;
+            }
+        }
+
+        return $newer;
     }
 
     /**
@@ -675,6 +728,10 @@ class SecurityCves
             if (array_filter($items, fn ($item) => self::isKernelImage($item))) {
                 $lines[] = 'A new kernel runs only after a restart: reboot after the update.';
             }
+        }
+        if (in_array('restart_required', $statuses, true)) {
+            $restart = count(array_filter($affecting, fn ($cve) => ($cve['status'] ?? '') === 'restart_required'));
+            $lines[] = 'A newer kernel that fixes '.($restart === 1 ? '1 of these CVEs' : $restart.' of these CVEs').' is already installed: restart the device to run it.';
         }
         if (in_array('fix_via_pro', $statuses, true)) {
             $lines[] = 'The fix is only in Ubuntu Pro (ESM): attach the machine (sudo pro attach) and run sudo apt update && sudo apt upgrade.';

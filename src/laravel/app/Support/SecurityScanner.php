@@ -806,6 +806,15 @@ class SecurityScanner
     {
         $groups = [];
         $index = isset($definition['cves']) ? SecurityCves::index($definition['cves']) : null;
+        $affects = fn (array $item) => SecurityCves::affecting($definition['cves'], $item, $context['release'] ?? null, $context['os'] ?? null, $index, $context['arch'] ?? null, ! empty($context['source_packages']));
+        // What a newer kernel that is installed but not running yet still has: the rest of the CVEs of the running one a restart fixes.
+        $newer = [];
+        foreach (isset($definition['cves']) ? SecurityCves::newerKernels($matching, $context['kernel'] ?? null) : [] as $flavour => $kernel) {
+            $newer[$flavour] = ['cves' => [], 'build' => $kernel['build']];
+            foreach ($kernel['items'] as $one) {
+                $newer[$flavour]['cves'] += $affects($one);
+            }
+        }
         foreach ($matching as $item) {
             $affecting = [];
             if (isset($definition['cves'])) {
@@ -817,12 +826,20 @@ class SecurityScanner
                 if (SecurityCves::isKernelDevelopment($item)) {
                     continue;
                 }
-                $affecting = SecurityCves::affecting($definition['cves'], $item, $context['release'] ?? null, $context['os'] ?? null, $index, $context['arch'] ?? null, ! empty($context['source_packages']));
+                $affecting = $affects($item);
                 if ($affecting === []) {
                     continue;
                 }
             }
             [$fingerprint, $group] = self::groupOf($definition, $item);
+            $built = $newer === [] ? null : SecurityCves::kernelBuild($item);
+            if ($built !== null && isset($newer[$built[0]])) {
+                foreach (array_keys(array_diff_key($affecting, $newer[$built[0]]['cves'])) as $id) {
+                    $affecting[$id]['status'] = 'restart_required';
+                    $groups[$fingerprint]['restart'][$id] = true;
+                    $groups[$fingerprint]['restartKernel'] = $newer[$built[0]]['build'].'-'.$built[0];
+                }
+            }
             $groups[$fingerprint]['items'][] = $item;
             $groups[$fingerprint]['legacy'][] = SecurityRules::fingerprint($definition, $item);
             $groups[$fingerprint]['group'] = $group;
@@ -862,6 +879,12 @@ class SecurityScanner
                     ksort($updatable);
                     $item['UpdateCves'] = self::fit(array_keys($updatable), 600);
                     $item['UpdatePackages'] = implode(', ', array_keys($group['updatePackages']));
+                }
+                if (isset($group['restart'])) {
+                    $restart = $group['restart'];
+                    ksort($restart);
+                    $item['RestartCves'] = self::fit(array_keys($restart), 600);
+                    $item['RestartKernel'] = $group['restartKernel'];
                 }
                 $item['Severity'] = $match['severity'] = SecurityCves::severity($cves, $definition['severity'] ?? 'medium');
                 // What a vulnerability scanner shows beside the severity: the highest CVSS score and the CVEs exploited in the wild (CISA KEV).
