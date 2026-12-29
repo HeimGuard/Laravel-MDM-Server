@@ -20,7 +20,7 @@ use App\Services\VersionService;
  */
 class SecurityCves
 {
-    /** What can be done about a CVE, the more urgent first (the status of a finding is its most urgent one). */
+    /** What can be done about a CVE, the more urgent first (the status of a finding is its most urgent one, see findingStatus). */
     public const STATUSES = [
         'no_fix' => 'no fix available yet',
         'no_source' => 'no update source',
@@ -302,7 +302,8 @@ class SecurityCves
      *
      * @param  array<int, array>  $cves
      * @param  bool  $sourcesKnown  the agent sends SourcePackage (agents 1.24.0+): a dpkg package without it is its own source
-     * @return array<string, array{id: string, severity: string, cvss: ?float, kev: bool, status: string, fixed: ?string}> by CVE id
+     * @return array<string, array{id: string, severity: string, cvss: ?float, kev: bool, status: string, fixed: ?string, offered?: bool}> by CVE id
+     *                                                                                                                             ("offered": the update the device offers brings the fix)
      */
     public static function affecting(array $cves, array $item, ?string $release, ?string $osId = null, ?array $index = null, ?string $arch = null, bool $sourcesKnown = false): array
     {
@@ -400,7 +401,7 @@ class SecurityCves
                         return null;
                     }
                     if ($candidate !== '' && DpkgVersion::compare(self::sourceVersion($candidate, $source), $fixed) >= 0) {
-                        return ['status' => 'update_available', 'fixed' => $fixed];
+                        return ['status' => 'update_available', 'fixed' => $fixed, 'offered' => true];
                     }
 
                     return ['status' => stripos($fixed, 'esm') !== false ? 'fix_via_pro' : 'update_available', 'fixed' => $fixed];
@@ -421,7 +422,7 @@ class SecurityCves
         $fixed = self::fixedIn($cve['ranges'] ?? [], $upstream, $project);
         if ($candidate !== '' && DpkgVersion::compare($candidate, $version) > 0
             && ! self::inRanges($cve['ranges'] ?? [], DpkgVersion::upstream($candidate), $project)) {
-            return ['status' => 'update_available', 'fixed' => $fixed];
+            return ['status' => 'update_available', 'fixed' => $fixed, 'offered' => true];
         }
 
         // The package is a build of the distribution that has had security updates (2:8.2.3995-1ubuntu2.36, 1:9.16.50-1~deb11u5), and the
@@ -432,7 +433,7 @@ class SecurityCves
             // The device offers a newer build of the package (2:8.2.3995-1ubuntu2.37 for ...2.36) with the same upstream version: that is where the
             // distribution puts its backports, so the update is what to do, not "nothing to do until Ubuntu assesses it".
             if ($candidate !== '' && DpkgVersion::compare($candidate, $version) > 0) {
-                return ['status' => 'update_available', 'fixed' => $fixed];
+                return ['status' => 'update_available', 'fixed' => $fixed, 'offered' => true];
             }
 
             return ['status' => 'not_triaged', 'fixed' => $fixed];
@@ -501,7 +502,7 @@ class SecurityCves
         if (strtolower((string) ($item['Source'] ?? '')) === 'snap' && trim((string) ($item['Channel'] ?? '')) !== '') {
             $candidate = trim((string) ($item['Candidate'] ?? ''));
             if ($candidate !== '' && ! self::inRanges($cve['ranges'] ?? [], $candidate, $order)) {
-                return ['status' => 'update_available', 'fixed' => $fixed];
+                return ['status' => 'update_available', 'fixed' => $fixed, 'offered' => true];
             }
 
             return ['status' => 'no_fix', 'fixed' => $fixed];
@@ -513,7 +514,7 @@ class SecurityCves
         if (self::isWindowsSoftware($item)) {
             $candidate = trim((string) ($item['Candidate'] ?? ''));
             if ($candidate !== '' && SecurityRules::versionOrder($candidate, $version) > 0 && ! self::inRanges($cve['ranges'] ?? [], $candidate, $order)) {
-                return ['status' => 'update_available', 'fixed' => $fixed];
+                return ['status' => 'update_available', 'fixed' => $fixed, 'offered' => true];
             }
 
             return ['status' => $fixed !== null ? 'no_source' : 'no_fix', 'fixed' => $fixed];
@@ -597,6 +598,15 @@ class SecurityCves
         }
 
         return null;
+    }
+
+    /**
+     * The status of a finding: "update available" when an update the device offers fixes any of its CVEs, whatever the rest
+     * of them wait for (that update is what to do now, the advice says which CVEs stay), else their most urgent status.
+     */
+    public static function findingStatus(array $affecting, bool $offered): ?string
+    {
+        return $offered ? 'update_available' : self::status($affecting);
     }
 
     /** The most urgent status of the CVEs (null for none). */

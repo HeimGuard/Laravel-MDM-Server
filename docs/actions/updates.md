@@ -62,9 +62,9 @@ does not change its severity because of them: the severity is `warning` with ope
 
 - **Linux and applications** (`Device::cvesFixedByUpdate($name)`): the name is the first word of an APT title, or the `Id` of an
   application row. A row is marked when an **open** finding (`SecurityFinding::open()`) of this device says the update is the
-  fix: its most urgent status is *update available* (`SecurityCves::STATUSES['update_available']`), or it lists `UpdateCves` and
-  `UpdatePackages` (server 1.43+; the finding whose most urgent status is *no fix available yet* still names the CVEs that this update
-  does fix). The CVEs of the title are `UpdateCves`, else `Cves`. *Fix via Ubuntu Pro / ESM* and *no fix available yet* are not
+  fix: its status is *update available* (`SecurityCves::STATUSES['update_available']`: an offered update fixes some of its CVEs,
+  or that is the most urgent status of them), or it lists `UpdateCves` and `UpdatePackages` (server 1.43+; a finding with another
+  status, for example a fix the device is not offered yet beside CVEs without a fix, still names what an update fixes). The CVEs of the title are `UpdateCves`, else `Cves`. *Fix via Ubuntu Pro / ESM* and *no fix available yet* are not
   an update of the list: no mark.
 - **Windows Update** (`Device::cvesFixedByWindowsUpdate($title)`): only a *cumulative* or *security update* of the operating system, never a
   preview, .NET, Defender / intelligence updates, Edge or Flash. It fixes the open finding "the update 10.0.x.y is missing (n CVEs)" of the

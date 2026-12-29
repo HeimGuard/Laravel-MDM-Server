@@ -18,15 +18,15 @@ class FindingUpdateService
 {
     private const OUTDATED_REMOTE_ACCESS = 'software.remote-access-running-outdated';
 
-    /** Whether every CVE of the finding waits for an update (nothing more urgent): updating is the remediation. */
-    public static function fixedByUpdateOnly(SecurityFinding $finding): bool
+    /** Whether the status of the finding is "update available": updating is what to do now, no script is needed. */
+    public static function statusIsUpdate(SecurityFinding $finding): bool
     {
         return ($finding->details['Status'] ?? null) === SecurityCves::STATUSES['update_available'];
     }
 
     /**
-     * The installUpdate parameters of the rows of the update lists that are of the packages an update fixes: of a finding
-     * "update available" its packages, of one with a more urgent status the packages of UpdatePackages. Empty when the
+     * The installUpdate parameters of the rows of the update lists that are of the packages an update fixes: the packages of
+     * UpdatePackages, else of a finding "update available" its packages. Empty when the
      * finding says no such thing, or the device offers no row for them. A new kernel is a package of another name: its row is
      * the one of the meta package (linux-generic).
      *
@@ -40,7 +40,7 @@ class FindingUpdateService
         }
         $names = match (true) {
             filled($details['UpdateCves'] ?? null) => (string) ($details['UpdatePackages'] ?? ''),
-            self::fixedByUpdateOnly($finding) => (string) ($details['PackageNames'] ?? $details['Name'] ?? ''),
+            self::statusIsUpdate($finding) => (string) ($details['PackageNames'] ?? $details['Name'] ?? ''),
             // A rule without CVEs whose finding is the missing update itself: the program is the one of the finding.
             ($details['UpdateAvailable'] ?? null) === true && $finding->rule?->key === self::OUTDATED_REMOTE_ACCESS => (string) ($details['Name'] ?? ''),
             default => '',
