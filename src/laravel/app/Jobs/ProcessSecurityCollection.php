@@ -39,6 +39,13 @@ class ProcessSecurityCollection implements ShouldQueue
 
     public int $timeout = 300;
 
+    /**
+     * Seconds the job may be tried for, from when it was queued. A worker killed in the job (its timeout, a
+     * restart of the container) leaves it reserved for `retry_after` (1860 s in the image): with an hour, the
+     * second interruption made the third try fail with MaxAttemptsExceededException and the collection was lost.
+     */
+    public const RETRY_WINDOW = 3 * 3600;
+
     public function __construct(public int $deviceId, public string $cacheKey)
     {
         $this->onQueue(SecurityInbox::QUEUE);
@@ -46,7 +53,7 @@ class ProcessSecurityCollection implements ShouldQueue
 
     public function retryUntil(): \DateTimeInterface
     {
-        return now()->addHour();
+        return now()->addSeconds(self::RETRY_WINDOW);
     }
 
     /** @return array<int, int> */

@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a collection of a device whose processing was interrupted twice (a restart of the server, a job that ran too long) is tried again instead of failing with *has been attempted too many times* and being dropped.
 - Security: a kernel finding whose fix is in a kernel that is installed but not running (the device was not restarted) says to restart the device. It told to run `apt upgrade`, which had nothing left to install, or that there is no fix. Such a finding is *restart required* when the restart is all there is to do.
 - Agent 1.54.2: a package on hold (`apt-mark hold`) is in the inventory again. It was left out as if it were not installed, so it had no CVE findings and an existing one was closed although the old version stayed on the device.
 - Security: the advice of a finding where some CVEs have an action (an update, a newer image tag) and others no fix said both at once (*No release of the image tag has the fix (fixed in 10.6.28)* and *... is known to have the fix*). The second line now says it is about the CVEs without a fix.
