@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: the findings can be grouped by finding (the same problem on many hosts) or by device, with *Update all* and *Acknowledge* for a whole group.
 - Security: a package of Ubuntu that is in no repository any more (left over from an upgrade of the release, e.g. `python3.12` of 24.10 on 26.04) is advised to be removed. It was told that the repository of a vendor is missing.
 - Security: a kernel finding whose fix is in a kernel that is installed but not running (the device was not restarted) says to restart the device. It told to run `apt upgrade`, which had nothing left to install, or that there is no fix. Such a finding is *restart required* when the restart is all there is to do.
 - Agent 1.54.2: a package on hold (`apt-mark hold`) is in the inventory again. It was left out as if it were not installed, so it had no CVE findings and an existing one was closed although the old version stayed on the device.

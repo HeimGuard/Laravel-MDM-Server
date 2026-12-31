@@ -265,6 +265,11 @@
                         <option value="{{ $level }}">{{ __(ucfirst($level)) }}</option>
                     @endforeach
                 </select>
+                <select class="form-select form-select-sm w-auto" wire:model.live="group" aria-label="{{ __('Grouping') }}">
+                    <option value="">{{ __('No grouping') }}</option>
+                    <option value="finding">{{ __('Group by finding') }}</option>
+                    <option value="device">{{ __('Group by device') }}</option>
+                </select>
                 <x-search-input class="w-auto flex-grow-1" placeholder="{{ __('Search device, rule or finding') }}" wire:model.live.debounce.300ms="search" />
                 @if ($findings->isNotEmpty())
                     <x-button icon="fas fa-file-alt" class="ms-auto" :href="route('security.export', array_filter(['status' => $status, 'severity' => $severity, 'search' => $search], fn ($value) => $value !== ''))" download title="{{ __('The findings of the filters as a Markdown report') }}">{{ __('Export Markdown') }}</x-button>
@@ -279,15 +284,42 @@
 @if ($remediateDone)
                 <x-notice type="success">{{ $remediateDone }}</x-notice>
             @endif
-            <div class="card overflow-hidden">
-                <div class="list-group list-group-flush">
-                    @forelse ($findings as $finding)
-                        @include('livewire.security-scan.partials.finding', ['finding' => $finding, 'showDevice' => true])
-                    @empty
-                        <x-empty-state :icon="$status === 'open' ? 'fas fa-shield-alt text-success' : null">{{ $status === 'open' ? __('Nothing needs attention.') : __('Nothing here.') }}</x-empty-state>
-                    @endforelse
+            @if ($groups->isNotEmpty())
+                @foreach ($groups as $entry)
+                    {{-- wire:ignore.self: an opened group stays open when the list is rendered again. --}}
+                    <details class="card overflow-hidden mb-2" wire:key="security-group-{{ $group }}-{{ $entry['key'] }}" wire:ignore.self>
+                        <summary class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
+                            <x-badge :color="$entry['color']" size="sm" variant="subtle">{{ __(ucfirst($entry['severity'])) }}</x-badge>
+                            <span class="fw-semibold text-break">{{ $entry['title'] }}</span>
+                            <span class="small text-body-secondary me-auto">
+                                {{ trans_choice(':count finding|:count findings', $entry['findings']->count()) }}@if ($group === 'finding') · {{ trans_choice(':count device|:count devices', $entry['devices']) }}@endif
+                            </span>
+                            @if ($entry['updatable'] > 0)
+                                <x-button icon="fas fa-download" tone="primary" loading="installGroup('{{ $entry['key'] }}')" wire:click.stop="installGroup('{{ $entry['key'] }}')" wire:loading.attr="disabled" wire:target="installGroup('{{ $entry['key'] }}')"
+                                    wire:confirm="{{ trans_choice('Install the updates of :count finding?|Install the updates of :count findings?', $entry['updatable']) }}">{{ __('Update all') }} ({{ $entry['updatable'] }})</x-button>
+                            @endif
+                            @if ($status === 'open')
+                                <x-button icon="fas fa-check" wire:click.stop="acknowledgeGroup('{{ $entry['key'] }}')" wire:confirm="{{ __('Acknowledge the :count findings shown?', ['count' => $entry['findings']->count()]) }}">{{ __('Acknowledge') }}</x-button>
+                            @endif
+                        </summary>
+                        <div class="list-group list-group-flush border-top">
+                            @foreach ($entry['findings'] as $finding)
+                                @include('livewire.security-scan.partials.finding', ['finding' => $finding, 'showDevice' => true])
+                            @endforeach
+                        </div>
+                    </details>
+                @endforeach
+            @else
+                <div class="card overflow-hidden">
+                    <div class="list-group list-group-flush">
+                        @forelse ($findings as $finding)
+                            @include('livewire.security-scan.partials.finding', ['finding' => $finding, 'showDevice' => true])
+                        @empty
+                            <x-empty-state :icon="$status === 'open' ? 'fas fa-shield-alt text-success' : null">{{ $status === 'open' ? __('Nothing needs attention.') : __('Nothing here.') }}</x-empty-state>
+                        @endforelse
+                    </div>
                 </div>
-            </div>
+            @endif
             @if ($findings->count() >= Page::LIMIT)
                 <div class="small text-body-secondary mt-2">{{ __('The first :count are shown, narrow the search.', ['count' => Page::LIMIT]) }}</div>
             @endif
