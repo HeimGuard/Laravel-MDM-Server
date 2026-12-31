@@ -74,6 +74,7 @@ final class LivewireActions
                 'refreshAgentUpdates' => $user, // an agent reads its updates again (checkUpdates / sync command, installs nothing)
                 'refreshProxmoxPackages' => $user, // asks a Proxmox node for a new package list (apt update, the Updates tab)
                 'installContainer' => $user,    // any signed-in user by design: no roles (pulls the newer image and recreates the container on it)
+                'toggleContainerSensitive' => $user, // any signed-in user by design: no roles (leaves a container out of the updates)
                 'resetDeviceKey' => $admin,
                 'deviceChanged' => $ui,
             ],
@@ -201,6 +202,8 @@ final class LivewireActions
                 'acknowledge' => $user,
                 'reopen' => $user,
                 'acknowledgeAll' => $user,
+                'acknowledgeGroup' => $user,
+                'installGroup' => $user,         // any signed-in user by design: no roles (the Update of every finding of a group)
                 'toggleRule' => $admin,
                 'addRule' => $admin,
                 'editRule' => $admin,

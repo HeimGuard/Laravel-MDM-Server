@@ -124,6 +124,18 @@ class DeviceDetail extends Component
         }
     }
 
+    /** Marks a container as sensitive (the portal does not update it) or takes the mark off. */
+    public function toggleContainerSensitive(string $container): void
+    {
+        $device = Device::find($this->selectedDeviceId);
+        if ($device === null || $container === '') {
+            return;
+        }
+        $sensitive = ! $device->isContainerSensitive($container);
+        $device->setContainerSensitive($container, $sensitive);
+        Audit::device($device, 'settings', $sensitive ? __('Container :container marked as sensitive', ['container' => $container]) : __('Container :container is not sensitive any more', ['container' => $container]), ['container' => $container], auth()->user());
+    }
+
     public function installAll(): void
     {
         $device = Device::find($this->selectedDeviceId);

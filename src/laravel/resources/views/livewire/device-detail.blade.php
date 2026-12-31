@@ -440,7 +440,7 @@
                         @endif
                         </div>
                         <ul class="list-group">
-                            @foreach ($containerRows as $containerIndex => ['container' => $container, 'pull' => $pull, 'recreate' => $recreate, 'busy' => $busy, 'actionButton' => $actionButton, 'pullWaits' => $pullWaits, 'recreateWaits' => $recreateWaits])
+                            @foreach ($containerRows as $containerIndex => ['container' => $container, 'pull' => $pull, 'recreate' => $recreate, 'busy' => $busy, 'actionButton' => $actionButton, 'pullWaits' => $pullWaits, 'recreateWaits' => $recreateWaits, 'sensitive' => $sensitive])
                                 {{-- The Pull button only when docker_actions is on in the approved config (agents 1.47.0+). Otherwise the owner pulls the image and recreates the container. --}}
                                 <li class="list-group-item d-flex align-items-center gap-2" wire:key="container-update-{{ $containerIndex }}" x-show="!search || @js($containerSearch[$containerIndex]).includes(search.toLowerCase())">
                                     <span class="flex-grow-1 min-w-0">
@@ -470,7 +470,9 @@
                                                 {{-- Why the last recreation did not work (the old container is back under its name). --}}
                                                 <x-status-label icon="fas fa-exclamation-triangle" tone="danger" title="{{ $recreate->displayMessage }}">{{ __('Recreate failed') }}</x-status-label>
                                             @endif
-                                            @if ($selectedDevice->dockerActionsOn)
+                                            @if ($sensitive)
+                                                <x-status-label icon="fas fa-lock" tone="warning" title="{{ __('The container is marked as sensitive, it is not updated') }}">{{ __('Sensitive') }}</x-status-label>
+                                            @elseif ($selectedDevice->dockerActionsOn)
                                                 <x-button icon="fas fa-download" tone="primary" compact class="text-nowrap" title="{{ __('Pulls the newer image (unless it is on the device already) and recreates the container on it.') }}" aria-label="{{ __('Install') }}"
                                                     wire:click="installContainer({{ \Illuminate\Support\Js::from($container['Name'] ?? '') }}, {{ \Illuminate\Support\Js::from($container['Image'] ?? '') }})" wire:loading.attr="disabled" :disabled="$selectedDevice->offline">{{ __('Install') }}</x-button>
                                             @endif
@@ -606,6 +608,9 @@
                                                     </span>
                                                     <div class="min-w-0">
                                                         <span class="fw-semibold">{{ $container['Name'] ?? '' }}</span>
+                                                        @php $isSensitive = $selectedDevice->isContainerSensitive($container['Name'] ?? ''); @endphp
+                                                        <button type="button" class="btn btn-sm btn-link p-0 ms-1 align-baseline {{ $isSensitive ? 'text-warning' : 'text-body-tertiary' }}" wire:click="toggleContainerSensitive({{ \Illuminate\Support\Js::from($container['Name'] ?? '') }})"
+                                                            aria-pressed="{{ $isSensitive ? 'true' : 'false' }}" aria-label="{{ __('Sensitive') }}" title="{{ $isSensitive ? __('Sensitive: it is not updated. Click to allow updates.') : __('Mark as sensitive: it will not be updated.') }}"><i class="fas {{ $isSensitive ? 'fa-lock' : 'fa-lock-open' }}"></i></button>
                                                         @if (\App\Support\SecurityParsers::readsImage($logImages, (string) ($container['Image'] ?? '')))
                                                             <i class="fas fa-file-alt text-body-secondary ms-1" title="{{ __('The log of this container is read and parsed for events') }}"></i>
                                                         @endif
