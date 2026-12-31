@@ -27,10 +27,13 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use SteelAnts\LaravelBoilerplate\Types\SettingDataType;
 
 class Device extends Model
 {
     use HasDeviceSettings, HasFactory, HasInventory, HasValue;
+
+    private const SENSITIVE_CONTAINER = 'docker.sensitive.';
 
     /** The settings are read with every device (a few rows each), so reading them costs no query per device. */
     protected $with = ['settings', 'pingValues'];
@@ -521,6 +524,8 @@ class Device extends Model
                 'time' => $this->updated_at?->diffForHumans() ?? '-',
             ]),
             $command === 'pullContainerImage' && ! collect($this->containerUpdates())->contains('Image', $params['image'] ?? null) => __('No newer image is reported for this container'),
+            $command === 'pullContainerImage' && collect($this->containerUpdates())->where('Image', $params['image'] ?? null)->every(fn ($container) => $this->isContainerSensitive((string) (((array) $container)['Name'] ?? ''))) => __('The container is marked as sensitive, it is not updated'),
+            $command === 'recreateContainer' && $this->isContainerSensitive((string) ($params['container'] ?? '')) => __('The container is marked as sensitive, it is not updated'),
             $command === 'recreateContainer' && version_compare((string) $this->agent_version, self::RECREATE_VERSION, '<') => __('Needs agent :version or newer', ['version' => self::RECREATE_VERSION]),
             $command === 'recreateContainer' && ! $this->dockerActionsOn => __('Docker actions are off on this device (docker_actions in its approved config, as of its last report :time)', [
                 'time' => $this->updated_at?->diffForHumans() ?? '-',
@@ -1357,10 +1362,33 @@ class Device extends Model
         return collect($this->docker['containers'] ?? [])->where('ImageUpdate', true)->values()->all();
     }
 
-    /** The containers whose newer image the portal can pull now: docker_actions on (see containerUpdates). They are updates like the others. */
+    /**
+     * The containers whose newer image the portal can pull now: docker_actions on (see containerUpdates). They are updates like
+     * the others. A sensitive container is not among them.
+     */
     public function pullableContainerUpdates(): array
     {
-        return $this->dockerActionsOn ? $this->containerUpdates() : [];
+        if (! $this->dockerActionsOn) {
+            return [];
+        }
+
+        return array_values(array_filter($this->containerUpdates(), fn ($container) => ! $this->isContainerSensitive((string) (((array) $container)['Name'] ?? ''))));
+    }
+
+    /** Marked sensitive by a user: the portal never updates it (a setting docker.sensitive.<name>, it stays over a recreation). */
+    public function isContainerSensitive(string $container): bool
+    {
+        return $this->settings->contains('index', self::SENSITIVE_CONTAINER.$container);
+    }
+
+    public function setContainerSensitive(string $container, bool $sensitive): void
+    {
+        if ($sensitive) {
+            $this->settings()->updateOrCreate(['index' => self::SENSITIVE_CONTAINER.$container], ['value' => '1', 'type' => SettingDataType::STRING]);
+        } else {
+            $this->settings()->where('index', self::SENSITIVE_CONTAINER.$container)->delete();
+        }
+        $this->unsetRelation('settings');
     }
 
     /** The last recreateContainer of a container of this device (its status in the Docker list), or null. */
@@ -1472,7 +1500,7 @@ class Device extends Model
             $name = (string) ($container['Name'] ?? '');
             $image = (string) ($container['Image'] ?? '');
             $pull = $name !== '' && $image !== '' ? $this->pullCommandOf($image, $name) : null;
-            if ($pull?->status !== 'succeeded') {
+            if ($pull?->status !== 'succeeded' || $this->isContainerSensitive($name)) {
                 continue;
             }
             $last = $this->recreateCommandOf($name);
@@ -1490,7 +1518,7 @@ class Device extends Model
     {
         foreach (collect($this->docker['containers'] ?? [])->where('Image', $image) as $container) {
             $name = (string) ($container['Name'] ?? '');
-            if ($name !== '') {
+            if ($name !== '' && ! $this->isContainerSensitive($name)) {
                 $this->issueCommand('recreateContainer', ['container' => $name, 'image' => $image]);
             }
         }

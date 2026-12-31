@@ -135,11 +135,12 @@ class DeviceDetailService
 
         return [
             'container' => $container,
+            'sensitive' => $device->isContainerSensitive($container['Name'] ?? ''),
             'pull' => $pull,
             'recreate' => $recreate,
             'busy' => $busy,
             // The blue text only where no button is shown: the button says the same.
-            'actionButton' => $device->dockerActionsOn && ! $busy,
+            'actionButton' => $device->dockerActionsOn && ! $busy && ! $device->isContainerSensitive($container['Name'] ?? ''),
             'pullWaits' => $waits($pull),
             'recreateWaits' => $waits($recreate),
         ];
