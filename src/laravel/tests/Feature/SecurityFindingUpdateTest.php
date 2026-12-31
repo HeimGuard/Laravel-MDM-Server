@@ -49,6 +49,24 @@ class SecurityFindingUpdateTest extends TestCase
         return $device->fresh();
     }
 
+    public function test_a_finding_of_a_container_image_has_the_docker_icon(): void
+    {
+        $device = $this->device();
+        $this->vimRule();
+        $rule = SecurityRule::query()->where('key', 'org.cve-vim')->firstOrFail();
+        foreach (['docker' => 'mariadb affected', 'dpkg' => 'vim affected'] as $source => $message) {
+            SecurityFinding::query()->create([
+                'device_id' => $device->id, 'security_rule_id' => $rule->id, 'fingerprint' => $source, 'severity' => 'high',
+                'message' => $message, 'details' => ['Source' => $source], 'first_seen_at' => now(), 'last_seen_at' => now(),
+            ]);
+        }
+
+        $this->assertTrue(SecurityFinding::query()->where('fingerprint', 'docker')->firstOrFail()->isContainer);
+        $this->assertFalse(SecurityFinding::query()->where('fingerprint', 'dpkg')->firstOrFail()->isContainer);
+        $html = Livewire::actingAs(User::factory()->create())->test(DeviceSecurity::class, ['deviceId' => $device->id])->html();
+        $this->assertSame(1, substr_count($html, 'fab fa-docker'));
+    }
+
     private function vimRule(): void
     {
         // As the feed writes it: the source package vim, without the helper xxd (another program).
