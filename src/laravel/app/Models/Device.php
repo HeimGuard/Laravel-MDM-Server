@@ -899,7 +899,7 @@ class Device extends Model
         if ($name === '') {
             return null;
         }
-        // A finding says "update available" when that is its most urgent status; when others (no fix yet) are more urgent, the CVEs an update
+        // A finding says "update available" when an offered update fixes some of it; the CVEs an update
         // fixes are in UpdateCves, of the packages in UpdatePackages (details of the scanner of the server 1.43+, older findings: the status).
         $this->fixableFindings ??= $this->securityFindings()->open()->get()
             ->filter(fn (SecurityFinding $finding) => ($finding->details['Status'] ?? null) === SecurityCves::STATUSES['update_available'] || filled($finding->details['UpdateCves'] ?? null))
