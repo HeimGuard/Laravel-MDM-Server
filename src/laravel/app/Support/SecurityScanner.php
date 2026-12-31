@@ -716,7 +716,9 @@ class SecurityScanner
         $os = SecurityInventory::query()->where('device_id', $device->id)->first()?->items('os')[0] ?? SecurityCves::osOfName($device->os);
 
         return ['release' => SecurityCves::release($os), 'os' => $os['Id'] ?? null, 'kernel' => $os['Kernel'] ?? null, 'arch' => $os['Arch'] ?? null,
-            'updates' => SecurityRules::offeredVersions(self::offeredUpdates($device)),
+            // An apt update of a package wins over a release of the same name.
+            'updates' => SecurityRules::offeredVersions(self::offeredUpdates($device))
+                + ($device->platform === 'windows' ? [] : SecurityRules::offeredReleases($device->apps_packages_updates)),
             'source_packages' => $device->agent_version !== null && version_compare($device->agent_version, Device::SOURCE_PACKAGE_VERSION, '>='),
             'packages' => $device->platform === 'windows' ? SecurityRules::offeredPackages($device->apps_packages_updates) : []];
     }

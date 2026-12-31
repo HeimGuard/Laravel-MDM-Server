@@ -15,7 +15,8 @@ class SecurityInstalledKernelTest extends TestCase
 
         $this->assertSame('CVE-2026-1', $item['RestartCves']);
         $this->assertSame('5.15.0.120-generic', $item['RestartKernel']);
-        $this->assertSame('no fix available yet', $item['Status']);
+        // The restart is what to do now, although CVE-2026-2 has no fix anywhere.
+        $this->assertSame(SecurityCves::STATUSES['restart_required'], $item['Status']);
         $this->assertArrayNotHasKey('UpdateCves', $item);
         $this->assertStringContainsString('restart the device', $item['Remediation']);
         $this->assertStringNotContainsString('apt upgrade (sudo apt full-upgrade', $item['Remediation']);

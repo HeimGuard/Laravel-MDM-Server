@@ -611,11 +611,17 @@ class SecurityCves
 
     /**
      * The status of a finding: "update available" when an update the device offers fixes any of its CVEs, whatever the rest
-     * of them wait for (that update is what to do now, the advice says which CVEs stay), else their most urgent status.
+     * of them wait for (that update is what to do now, the advice says which CVEs stay); else "restart required" when a restart
+     * into an installed kernel fixes any of them, for the same reason (the running kernel also has CVEs nobody has fixed yet,
+     * and "no fix available yet" hid that most of them are one restart away); else their most urgent status.
      */
     public static function findingStatus(array $affecting, bool $offered): ?string
     {
-        return $offered ? 'update_available' : self::status($affecting);
+        if ($offered) {
+            return 'update_available';
+        }
+
+        return in_array('restart_required', array_column($affecting, 'status'), true) ? 'restart_required' : self::status($affecting);
     }
 
     /** The most urgent status of the CVEs (null for none). */
