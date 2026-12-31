@@ -81,13 +81,13 @@
             @endif
         @else
             <div class="row g-4">
-                {{-- The device list: beside the detail on wide screens, behind a button on phones. --}}
+                {{-- The device list: beside the detail on wide screens (stays in view and scrolls on its own, .device-switcher), behind a button on phones. --}}
                 <aside class="col-12 col-lg-3" x-data="{ open: false }">
                     <button class="btn btn-light w-100 d-flex align-items-center d-lg-none" type="button" x-on:click="open = ! open" x-bind:aria-expanded="open">
                         <i class="fas fa-list me-2"></i>{{ __('Devices') }} <span class="text-body-secondary ms-1">{{ $total }}</span>
                         <i class="fas fa-chevron-down ms-auto small" x-bind:class="{ 'fa-rotate-180': open }"></i>
                     </button>
-                    <div class="device-switcher d-lg-block mt-2 mt-lg-0" x-bind:class="{ 'd-none': ! open }">
+                    <div class="device-switcher d-lg-flex mt-2 mt-lg-0" x-bind:class="{ 'd-none': ! open }">
                         <div class="position-relative mb-2">
                             <i class="fas fa-search position-absolute top-50 translate-middle-y text-body-secondary small" style="left: .75rem"></i>
                             <input aria-label="{{ __('Search devices') }}" class="form-control form-control-sm" placeholder="{{ __('Search devices, OS, IP…') }}" style="padding-left: 2rem" type="search" wire:model.live.debounce.300ms="search">
@@ -99,11 +99,11 @@
                                 @endforeach
                             </div>
                         @endif
-                        <div class="list-group">
+                        <div class="device-switcher-list list-group">
                             @forelse ($rows as $row)
                                 @php($item = $row['device'])
                                 <a class="list-group-item list-group-item-action d-flex align-items-start gap-2 py-2 {{ $item->id === $selectedDevice?->id ? 'active' : '' }}"
-                                    href="{{ route('devices', ['selectedDeviceId' => $item->id]) }}" wire:click.prevent="selectDevice({{ $item->id }})" x-on:click="open = false; $el.parentElement.querySelector('.active')?.classList.remove('active'); $el.classList.add('active')" wire:key="switch-device-{{ $item->id }}"
+                                    href="{{ route('devices', ['selectedDeviceId' => $item->id]) }}" wire:click.prevent="selectDevice({{ $item->id }})" x-on:click="open = false; $el.parentElement.querySelector('.active')?.classList.remove('active'); $el.classList.add('active'); $el.closest('.layout-content')?.scrollTo(0, 0); window.scrollTo(0, 0)" wire:key="switch-device-{{ $item->id }}"
                                     @if ($item->id === $selectedDevice?->id) aria-current="true" @endif>
                                     <span aria-label="{{ $item->offline ? __('Offline') : __('Online') }}" class="device-dot mt-2 {{ $item->offline ? 'is-offline' : 'is-online' }}" role="img" title="{{ $item->offline ? __('Offline') : __('Online') }}"></span>
                                     <span class="min-w-0 flex-grow-1">

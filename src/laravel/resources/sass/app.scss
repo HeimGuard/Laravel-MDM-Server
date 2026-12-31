@@ -161,6 +161,26 @@ label.mdm-tag {
     }
 }
 
+// The list of devices beside the detail: it stays in view while the detail scrolls and scrolls on its own, the search
+// above it and "Add device" below stay in place.
+.device-switcher {
+    @include desktop() {
+        position: sticky;
+        top: 1rem;
+        flex-direction: column;
+        // Room for the breadcrumb, so "Add device" is on the screen at the top of the page too.
+        max-height: calc(100vh - 5rem - env(safe-area-inset-top, 0px));
+    }
+}
+
+.device-switcher-list {
+    @include desktop() {
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+}
+
 .device-dot {
     flex-shrink: 0;
     width: .5rem;

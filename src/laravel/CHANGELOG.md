@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Devices: on wide screens the list of devices and the detail of a device scroll independently. The list stays in view with its search and *Add device*, and a clicked device opens at its top.
 - Security: a finding about a container image has the Docker icon beside its title (also on the header of a group by finding and in the dashboard widget).
 - Security: a finding of a running kernel where a restart into an installed newer kernel fixes some of the CVEs is *restart required* (no *Remediate with AI*), even when other CVEs have no fix yet. It said *no fix available yet*; the advice still says which part has no fix.
 - Security: PowerShell installed from a downloaded .deb with a newer release offered in the Updates tab is *update available* (with the **Update** button). It said *no update source*.
