@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a finding about a container image has the Docker icon beside its title (also on the header of a group by finding and in the dashboard widget).
 - Security: a finding of a running kernel where a restart into an installed newer kernel fixes some of the CVEs is *restart required* (no *Remediate with AI*), even when other CVEs have no fix yet. It said *no fix available yet*; the advice still says which part has no fix.
 - Security: PowerShell installed from a downloaded .deb with a newer release offered in the Updates tab is *update available* (with the **Update** button). It said *no update source*.
 - Performance: tabs of a device switch at once. A tab seen before keeps its content while it is read again, a new one shows a spinner instead of an empty page. A clicked device is highlighted at once and the old detail is dimmed until the new one is there.

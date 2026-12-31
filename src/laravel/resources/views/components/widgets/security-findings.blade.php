@@ -28,6 +28,9 @@
                     <span class="text-truncate">
                         <x-badge :color="$finding->severityColor" size="sm" variant="subtle">{{ __(ucfirst($finding->severity)) }}</x-badge>
                         <a wire:navigate href="{{ route('devices', ['selectedDeviceId' => $finding->device_id]) }}">{{ $finding->device?->DisplayName }}</a>
+                        @if ($finding->isContainer)
+                            <i class="fab fa-docker text-info" title="{{ __('Vulnerability in a container') }}" aria-label="{{ __('Vulnerability in a container') }}"></i>
+                        @endif
                         <span class="text-body-secondary">{{ $finding->message ?: $finding->rule?->name }}</span>
                     </span>
                     <span class="text-body-secondary text-nowrap">{{ $finding->last_seen_at?->diffForHumans() }}</span>

@@ -291,6 +291,9 @@
                         <summary class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
                             <x-badge :color="$entry['color']" size="sm" variant="subtle">{{ __(ucfirst($entry['severity'])) }}</x-badge>
                             <span class="fw-semibold text-break">{{ $entry['title'] }}</span>
+                            @if ($entry['container'])
+                                <i class="fab fa-docker text-info" title="{{ __('Vulnerability in a container') }}" aria-label="{{ __('Vulnerability in a container') }}"></i>
+                            @endif
                             <span class="small text-body-secondary me-auto">
                                 {{ trans_choice(':count finding|:count findings', $entry['findings']->count()) }}@if ($group === 'finding') · {{ trans_choice(':count device|:count devices', $entry['devices']) }}@endif
                             </span>

@@ -42,6 +42,7 @@
     "Loading…": "Caricamento…",
     "This update fixes known vulnerabilities: :cves": "Questo aggiornamento corregge vulnerabilità note: :cves",
     "Fixes a vulnerability": "Corregge una vulnerabilità",
+    "Vulnerability in a container": "Vulnerabilità in un container",
     ":current → :latest": ":current → :latest",
     ":device (:mac) is at :to now, the portal pings :from: its address is dynamic. Confirm the new address on the device (smart alert), and reserve it for the MAC address in the router (static DHCP lease) or set it on the device.": ":device (:mac) è ora a :to, il portale pinga :from: il suo indirizzo è dinamico. Conferma il nuovo indirizzo sul dispositivo (avviso intelligente) e riservalo per l'indirizzo MAC nel router (lease DHCP statico) o impostalo sul dispositivo.",
     ":device appeared in :network (:details), seen by :agent.": ":device è apparso in :network (:details), visto da :agent.",

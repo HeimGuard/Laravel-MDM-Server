@@ -230,6 +230,8 @@ class Page extends Component
         return $findings->groupBy(fn (SecurityFinding $finding) => $this->groupKey($finding))->map(fn (Collection $group, string $key) => [
             'key' => $key,
             'title' => $this->group === 'device' ? $group->first()->targetLabel : $group->first()->title,
+            // Of a group of one finding in many places; a device has findings of both, so its header says nothing.
+            'container' => $this->group === 'finding' && $group->contains(fn (SecurityFinding $finding) => $finding->isContainer),
             'severity' => $group->first()->severity,
             'color' => $group->first()->severityColor,
             'devices' => $group->unique(fn (SecurityFinding $finding) => $finding->device_id ?? $finding->target_ip)->count(),

@@ -158,6 +158,12 @@ class SecurityFinding extends Model
         return $name;
     }
 
+    /** Whether the finding is about a container: its package is the image of one (software of the source "docker"). */
+    public function getIsContainerAttribute(): bool
+    {
+        return strtolower((string) ($this->details['Source'] ?? '')) === 'docker';
+    }
+
     /**
      * Links of the finding: for CVEs, the CVEs it lists (the links of a rule with CVEs are of its first CVEs, not of the ones
      * this device has), else the links of the rule. At most MAX_CVE_LINKS.

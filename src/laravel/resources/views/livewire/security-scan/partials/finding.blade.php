@@ -6,6 +6,9 @@
         <div class="d-flex flex-wrap align-items-center column-gap-2">
             <x-badge :color="$finding->severityColor" size="sm" variant="subtle">{{ __(ucfirst($finding->severity)) }}</x-badge>
             <span class="fw-semibold">{{ $finding->title }}</span>
+            @if ($finding->isContainer)
+                <i class="fab fa-docker text-info" title="{{ __('Vulnerability in a container') }}" aria-label="{{ __('Vulnerability in a container') }}"></i>
+            @endif
             @if ($showDevice ?? false)
                 <span class="text-body-secondary">·</span>
                 @if ($finding->device_id)
