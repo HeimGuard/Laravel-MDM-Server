@@ -23,6 +23,13 @@ pull, `Device::pullCommandOf($image, $container)`): a newer image of the same ta
 row shows why (*Recreate failed*), *Install* tries again. The recreated container keeps the network aliases (the name of a compose
 service; agents 1.52.3+).
 
+## Sensitive containers
+
+The lock next to a container in the Docker tab marks it as sensitive (the setting `docker.sensitive.<name>` of the device,
+`Device::isContainerSensitive`). The portal never updates it: it is not in *Install all*, the update alert or its count,
+it has no *Install* button, a recreation is refused and not sent after a pull. An image shared with a container that is not
+sensitive is still pulled, only that other one is recreated. A command queued before the mark still runs.
+
 ## The name of the image (agents 1.52.1+)
 
 `docker ps` shows the **ID** of the image instead of its name once the tag points to another image (right after the pull), so the

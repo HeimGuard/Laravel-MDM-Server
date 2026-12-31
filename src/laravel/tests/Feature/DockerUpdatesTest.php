@@ -160,4 +160,21 @@ class DockerUpdatesTest extends TestCase
         $device->fresh()->recreatePending($user);
         $this->assertSame(1, DeviceCommand::query()->where('command', 'recreateContainer')->count());
     }
+
+    public function test_a_sensitive_container_is_left_out_of_the_updates(): void
+    {
+        $device = $this->device('on', [$this->container()]);
+        $user = User::factory()->create();
+        $device->setContainerSensitive('web', true);
+        $device = $device->fresh();
+
+        $this->assertSame([], $device->pullableContainerUpdates());
+        $this->assertNull(collect(SmartAlerts::for($device))->firstWhere('key', 'updates'));
+        $this->assertNotNull($device->installContainer('web', 'nginx:1.25', $user));
+        $device->recreateAfterPull('nginx:1.25');
+        $this->assertSame(0, DeviceCommand::query()->count());
+
+        $device->setContainerSensitive('web', false);
+        $this->assertNull($device->fresh()->installContainer('web', 'nginx:1.25', $user));
+    }
 }

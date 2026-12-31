@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Livewire\DeviceSecurity;
+use App\Livewire\SecurityScan\Page;
 use App\Models\Device;
 use App\Models\SecurityFinding;
 use App\Models\SecurityRule;
@@ -165,5 +166,20 @@ class SecurityFindingUpdateTest extends TestCase
         // The restart: only the os item changes, the software does not.
         $running(35);
         $this->assertSame('linux-image-7.0.0-35-generic', $packages());
+    }
+
+    public function test_findings_are_grouped_and_a_group_is_updated_at_once(): void
+    {
+        $this->device(['vim '.self::NEW]);
+        $this->vimRule();
+        $this->send(['vim'], self::OLD);
+        $this->actingAs(User::factory()->create());
+        $finding = $this->open()->sole();
+
+        $page = Livewire::test(Page::class)->set('group', 'finding')->assertSee('Update all');
+        $page->call('installGroup', md5($finding->security_rule_id.'|'.$finding->title))->assertSet('remediateError', null);
+
+        $this->assertSame(1, $finding->device->commands()->where('command', 'installUpdate')->count());
+        Livewire::test(Page::class)->set('group', 'device')->assertSee('server-git');
     }
 }

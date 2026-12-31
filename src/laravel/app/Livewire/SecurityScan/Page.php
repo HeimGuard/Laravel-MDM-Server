@@ -11,9 +11,11 @@ use App\Services\SyslogUnparsedService;
 use App\Models\SecurityFinding;
 use App\Models\SecurityInventory;
 use App\Models\SecurityRule;
+use App\Services\FindingUpdateService;
 use App\Support\SecurityFeed;
 use App\Support\SecurityInbox;
 use App\Support\SecurityRules;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
@@ -41,6 +43,10 @@ class Page extends Component
 
     #[Url(except: '')]
     public string $search = '';
+
+    /** How the findings are grouped: '' (a flat list), finding (the same problem on many hosts) or device. */
+    #[Url(except: '')]
+    public string $group = '';
 
     #[Url(except: '')]
     public string $eventType = '';
@@ -161,6 +167,77 @@ class Page extends Component
         alert()->success(__('Scanning all devices.'))->now();
     }
 
+    /** Queues the updates of every finding of the group shown: the same problem on many hosts, or everything of one host. */
+    public function installGroup(string $key): void
+    {
+        $this->remediateError = $this->remediateDone = null;
+        $queued = 0;
+        $refusal = null;
+        foreach ($this->group($key) as $finding) {
+            if ($finding->rule?->isEvent || FindingUpdateService::targets($finding) === []) {
+                continue;
+            }
+            $error = FindingUpdateService::install($finding, auth()->user());
+            if ($error === null) {
+                $queued++;
+            } else {
+                $refusal ??= $finding->targetLabel.': '.$error;
+            }
+        }
+        $this->remediateError = $refusal ?? ($queued === 0 ? __('The list of updates changed, try again.') : null);
+        if ($queued > 0) {
+            $this->remediateDone = trans_choice('Updates of :count finding are queued.|Updates of :count findings are queued.', $queued);
+        }
+    }
+
+    public function acknowledgeGroup(string $key): void
+    {
+        foreach ($this->group($key)->whereNull('acknowledged_at') as $finding) {
+            $finding->acknowledge(auth()->user());
+        }
+    }
+
+    /** The findings of one group among the ones shown (the buttons of a group act on no more than the reader sees). */
+    private function group(string $key): Collection
+    {
+        return $this->shownFindings()->filter(fn (SecurityFinding $finding) => $this->groupKey($finding) === $key)->values();
+    }
+
+    private function shownFindings(): Collection
+    {
+        return $this->findings()->bySeverity()->limit(self::LIMIT)->get();
+    }
+
+    /** Of a CVE rule that covers many packages the title names the package, so each package is a group of its own. */
+    private function groupKey(SecurityFinding $finding): string
+    {
+        return md5($this->group === 'device'
+            ? ($finding->device_id !== null ? 'device:'.$finding->device_id : 'host:'.$finding->site.'|'.$finding->network.'|'.$finding->target_ip)
+            : $finding->security_rule_id.'|'.$finding->title);
+    }
+
+    /**
+     * The groups of the findings, in the order of the findings (the group of the most severe one first).
+     *
+     * @param  Collection<int, SecurityFinding>  $findings
+     */
+    private function groups(Collection $findings): Collection
+    {
+        if (! in_array($this->group, ['finding', 'device'], true)) {
+            return collect();
+        }
+
+        return $findings->groupBy(fn (SecurityFinding $finding) => $this->groupKey($finding))->map(fn (Collection $group, string $key) => [
+            'key' => $key,
+            'title' => $this->group === 'device' ? $group->first()->targetLabel : $group->first()->title,
+            'severity' => $group->first()->severity,
+            'color' => $group->first()->severityColor,
+            'devices' => $group->unique(fn (SecurityFinding $finding) => $finding->device_id ?? $finding->target_ip)->count(),
+            'updatable' => $group->filter(fn (SecurityFinding $finding) => ! $finding->rule?->isEvent && FindingUpdateService::targets($finding) !== [])->count(),
+            'findings' => $group,
+        ])->values();
+    }
+
     #[On('securityRuleSaved')]
     public function refresh(): void {}
 
@@ -196,9 +273,12 @@ class Page extends Component
             $events = $events->take($this->eventLimit);
         }
 
+        $findings = $this->tab === 'findings' ? $this->shownFindings() : collect();
+
         return view('livewire.security-scan.page', [
             'counts' => collect(SecurityRules::SEVERITIES)->map(fn ($rank, $severity) => (int) ($active[$severity] ?? 0)),
-            'findings' => $this->tab === 'findings' ? $this->findings()->bySeverity()->limit(self::LIMIT)->get() : collect(),
+            'findings' => $findings,
+            'groups' => $this->groups($findings),
             'events' => $events,
             'moreEvents' => $moreEvents ?? false,
             'eventDevices' => $this->tab === 'events' ? Device::query()->whereIn('id', SecurityEvent::query()->where('eventable_type', (new Device)->getMorphClass())->select('eventable_id')->distinct())->orWhereIn('id', SyslogUnparsedService::events()->pluck('eventable_id')->unique()->all())->get()->mapWithKeys(fn ($device) => [$device->id => $device->displayName])->sort() : collect(),
