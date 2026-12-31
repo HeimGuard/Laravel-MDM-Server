@@ -105,6 +105,11 @@ Rules for the look:
   otherwise a lighter check in PHP; the agent itself is never run by the tests.
 - The cloud sessions of Claude have PHP 8.3 and no access to `git.steelants.cz` (SteelAnts packages), so
   `composer install` fails there: the tests run only in CI. Push, then read the job log of the `tests` check.
+  To run or measure the app there anyway, use a **copy** of `src/` outside the repository (never commit it): in its
+  `composer.json` remove `repositories` and `steelants/laravel-boilerplate.dashboard`, pin the other `steelants/*`,
+  `laravel/framework` and `livewire/livewire` to the versions of the lock, require the `symfony/*` components `^7.4`,
+  then `composer update --prefer-source --ignore-platform-req=php`. Remove `Route::dashboard`, `DashboardPolicy` and the two
+  `*dashboard*` migrations; only `DashboardTest` fails then.
 
 Things that have broken tests before:
 

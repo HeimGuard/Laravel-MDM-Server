@@ -103,7 +103,7 @@
                             @forelse ($rows as $row)
                                 @php($item = $row['device'])
                                 <a class="list-group-item list-group-item-action d-flex align-items-start gap-2 py-2 {{ $item->id === $selectedDevice?->id ? 'active' : '' }}"
-                                    href="{{ route('devices', ['selectedDeviceId' => $item->id]) }}" wire:click.prevent="selectDevice({{ $item->id }})" x-on:click="open = false" wire:key="switch-device-{{ $item->id }}"
+                                    href="{{ route('devices', ['selectedDeviceId' => $item->id]) }}" wire:click.prevent="selectDevice({{ $item->id }})" x-on:click="open = false; $el.parentElement.querySelector('.active')?.classList.remove('active'); $el.classList.add('active')" wire:key="switch-device-{{ $item->id }}"
                                     @if ($item->id === $selectedDevice?->id) aria-current="true" @endif>
                                     <span aria-label="{{ $item->offline ? __('Offline') : __('Online') }}" class="device-dot mt-2 {{ $item->offline ? 'is-offline' : 'is-online' }}" role="img" title="{{ $item->offline ? __('Offline') : __('Online') }}"></span>
                                     <span class="min-w-0 flex-grow-1">
@@ -140,7 +140,8 @@
                         </div>
                     </div>
                 </aside>
-                <div class="col-12 col-lg-9">
+                {{-- The detail of the old device is dimmed (and takes no clicks) until the one of the clicked device is there. --}}
+                <div class="col-12 col-lg-9" wire:loading.delay.shortest.class="opacity-50 pe-none" wire:target="selectDevice">
                     @if ($selectedDevice)
                         @livewire('device-detail', ['selectedDeviceId' => $selectedDevice->id], key($selectedDevice->id))
                     @endif

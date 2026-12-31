@@ -6,8 +6,19 @@ const kept = (el) => el instanceof HTMLElement
     && (el.matches('[data-bs-toggle="tab"]') || el.matches('.tab-pane'))
     && el.closest('[data-keep-tab]') !== null;
 
+const placeholder = (el) => el.querySelector(':scope > [data-tab-placeholder]') !== null;
+
+const stale = (el, toEl) => el instanceof HTMLElement && el.matches('.tab-pane') && el.closest('[data-keep-tab]') !== null
+    && placeholder(toEl) && !placeholder(el) && el.querySelector('[wire\\:id]') === null;
+
 document.addEventListener('livewire:init', () => {
-    window.Livewire.hook('morph.updating', ({ el, toEl }) => {
+    window.Livewire.hook('morph.updating', ({ el, toEl, skip }) => {
+        // A pane the user left keeps its content, so going back shows it at once; the request then brings it up to date.
+        // Not a pane with Livewire components in it: the server drops those with the pane and mounts new ones.
+        if (stale(el, toEl)) {
+            skip();
+            return;
+        }
         if (!kept(el) || !kept(toEl)) {
             return;
         }

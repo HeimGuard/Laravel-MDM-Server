@@ -321,28 +321,32 @@ class DeviceCommand extends Model
     public static function expireStale(?int $deviceId = null): int
     {
         $expired = 0;
-        foreach (self::TIMEOUTS as $command => $timeout) {
-            $stale = self::query()->where('command', $command)
-                ->when($deviceId, fn ($query) => $query->where('device_id', $deviceId))
-                ->where(fn ($query) => $query
-                    ->where(fn ($query) => $query->where('status', 'queued')->where('updated_at', '<', now()->subSeconds(self::QUEUE_TTL)))
-                    ->orWhere(fn ($query) => $query->whereIn('status', ['sent', 'running'])->where('updated_at', '<', now()->subSeconds($timeout))))
-                ->get(['id', 'device_id', 'command', 'status', 'target', 'params']);
-            foreach ($stale as $row) {
-                // A magic packet that went out: the device did not come online.
-                $message = $row->command === 'wake' && $row->status === 'running'
-                    ? __('Magic packet sent, but :device did not come online within :minutes minutes', ['device' => $row->params['title'] ?? '?', 'minutes' => intdiv($timeout, 60)])
-                    : __('No result from the device');
-                $done = self::query()->whereKey($row->id)->whereIn('status', self::ACTIVE)->toBase()->update([
-                    'status' => 'expired',
-                    'message' => $message,
-                    'finished_at' => now(),
-                    'updated_at' => now(),
-                ]);
-                if ($done === 1) {
-                    $expired++;
-                    self::announce($row->device_id, $row->target);
+        // One query for every command and its timeout: this runs on each render of a device, and several times in one request.
+        $stale = self::query()
+            ->whereIn('status', self::ACTIVE)
+            ->when($deviceId, fn ($query) => $query->where('device_id', $deviceId))
+            ->where(function ($query) {
+                foreach (self::TIMEOUTS as $command => $timeout) {
+                    $query->orWhere(fn ($query) => $query->where('command', $command)->where(fn ($query) => $query
+                        ->where(fn ($query) => $query->where('status', 'queued')->where('updated_at', '<', now()->subSeconds(self::QUEUE_TTL)))
+                        ->orWhere(fn ($query) => $query->whereIn('status', ['sent', 'running'])->where('updated_at', '<', now()->subSeconds($timeout)))));
                 }
+            })
+            ->get(['id', 'device_id', 'command', 'status', 'target', 'params']);
+        foreach ($stale as $row) {
+            // A magic packet that went out: the device did not come online.
+            $message = $row->command === 'wake' && $row->status === 'running'
+                ? __('Magic packet sent, but :device did not come online within :minutes minutes', ['device' => $row->params['title'] ?? '?', 'minutes' => intdiv(self::TIMEOUTS[$row->command], 60)])
+                : __('No result from the device');
+            $done = self::query()->whereKey($row->id)->whereIn('status', self::ACTIVE)->toBase()->update([
+                'status' => 'expired',
+                'message' => $message,
+                'finished_at' => now(),
+                'updated_at' => now(),
+            ]);
+            if ($done === 1) {
+                $expired++;
+                self::announce($row->device_id, $row->target);
             }
         }
 
