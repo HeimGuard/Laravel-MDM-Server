@@ -163,6 +163,22 @@ class SecurityCvesTest extends TestCase
         $this->assertStringContainsString('vendor', SecurityCves::remediation([$item], $affecting));
     }
 
+    public function test_a_package_left_over_from_an_earlier_ubuntu_release_is_to_be_removed_not_given_a_repository(): void
+    {
+        // python3.12 of Ubuntu 24.10 on a laptop upgraded to 26.04: in no repository, built by Ubuntu.
+        $item = ['Name' => 'libpython3.12-minimal', 'Version' => '3.12.7-1ubuntu2.2', 'Source' => 'dpkg', 'SourcePackage' => 'python3.12',
+            'Origin' => 'dpkg/status', 'Publisher' => 'Ubuntu Core Developers <ubuntu-devel-discuss@lists.ubuntu.com>'];
+        $affecting = ['CVE-2025-13836' => ['id' => 'CVE-2025-13836', 'status' => 'no_source', 'fixed' => null]];
+
+        $text = SecurityCves::remediation([$item], $affecting);
+        $this->assertStringContainsString('sudo apt remove libpython3.12-minimal', $text);
+        $this->assertStringNotContainsString('vendor repository', $text);
+
+        // A .deb of a vendor with its own maintainer is still told about its repository.
+        $vendor = ['Name' => 'zabbix-agent2', 'Version' => '1:7.2-1+ubuntu22.04', 'Source' => 'dpkg', 'Origin' => 'dpkg/status', 'Publisher' => 'Zabbix SIA <packager@zabbix.com>'];
+        $this->assertStringContainsString('vendor repository', SecurityCves::remediation([$vendor], $affecting));
+    }
+
     public function test_remediation_by_source(): void
     {
         // A4: PowerShell 7.6.6 from snap, CVE-2026-96251 and CVE-2026-96303 fixed in 7.6.7.

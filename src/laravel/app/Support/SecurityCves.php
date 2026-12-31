@@ -350,6 +350,15 @@ class SecurityCves
         return (bool) preg_match('/^(?:\d+:)?1snap\d+-/', trim((string) ($item['Version'] ?? '')));
     }
 
+    /** A package of the archive of Ubuntu (its maintainer and revision) whose build is in no repository any more (dpkg/status). */
+    private static function isLeftOverOfUbuntu(array $item): bool
+    {
+        return strtolower((string) ($item['Source'] ?? '')) === 'dpkg'
+            && strtolower((string) ($item['Origin'] ?? '')) === 'dpkg/status'
+            && str_contains(strtolower((string) ($item['Publisher'] ?? '')), '@lists.ubuntu.com')
+            && str_contains(strtolower((string) ($item['Version'] ?? '')), 'ubuntu');
+    }
+
     /**
      * Whether a version starts with a number (after "v", "n", "version-", "release-"): a snap may call its content
      * anything (chromium-ffmpeg "Oct02-Aug25-127365-May18-etc"), and such a text is not below or above any fix.
@@ -751,6 +760,13 @@ class SecurityCves
                 $lines[] = 'No update of this software is offered on the device (winget, Windows Update)'
                     .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
                     .'install a current version from the vendor, or uninstall it if it is not needed.';
+            } elseif (array_filter($items, fn ($item) => ! self::isLeftOverOfUbuntu($item)) === []) {
+                // Built by Ubuntu and in no repository of the release: what an upgrade of the distribution leaves behind (python3.12
+                // of 24.10 on 26.04). No vendor repository is missing and apt has nothing newer: it is removed.
+                $lines[] = 'The package was built by Ubuntu but is in no repository of this system'
+                    .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').', usually left over from an upgrade of the release or from a removed PPA: '
+                    .'if nothing needs it (a virtual environment or a program built against it), remove it with sudo apt autoremove, or sudo apt remove '
+                    .($names !== '' ? $names : '<package>').' (check the list of what apt would remove first).';
             } else {
                 $lines[] = 'The package is not from any repository, so apt never updates it'
                     .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
