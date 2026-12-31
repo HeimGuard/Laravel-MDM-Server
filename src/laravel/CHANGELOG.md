@@ -7,6 +7,8 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a finding of a running kernel where a restart into an installed newer kernel fixes some of the CVEs is *restart required* (no *Remediate with AI*), even when other CVEs have no fix yet. It said *no fix available yet*; the advice still says which part has no fix.
+- Security: PowerShell installed from a downloaded .deb with a newer release offered in the Updates tab is *update available* (with the **Update** button). It said *no update source*.
 - Performance: tabs of a device switch at once. A tab seen before keeps its content while it is read again, a new one shows a spinner instead of an empty page. A clicked device is highlighted at once and the old detail is dimmed until the new one is there.
 - Performance: the list of devices is much faster with many devices (the lists of the reports are read without a model per row, commands that timed out are looked up with one query instead of 15, with new indexes on `device_commands`), so clicks no longer wait behind the live refresh.
 - Security: the findings can be grouped by finding (the same problem on many hosts) or by device, with *Update all* and *Acknowledge* for a whole group.

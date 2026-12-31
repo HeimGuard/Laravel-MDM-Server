@@ -490,6 +490,27 @@ class SecurityRules
     }
 
     /**
+     * The releases the agent offers on Linux for a program installed from a downloaded .deb, by package name (lower case): PowerShell
+     * from its GitHub releases (a `package_update` row, not an apt update), so apt has no candidate for it.
+     *
+     * @param  iterable<array<string, mixed>>  $rows  the `package_update` rows
+     * @return array<string, string>
+     */
+    public static function offeredReleases(iterable $rows): array
+    {
+        $offered = [];
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            $available = trim((string) ($row['Avaliable'] ?? $row['Available'] ?? ''));
+            if (($row['Source'] ?? null) === 'github.com/PowerShell' && $available !== '') {
+                $offered['powershell'] = $available;
+            }
+        }
+
+        return $offered;
+    }
+
+    /**
      * The software items with the candidate that the list of updates names for packages the agent did not send one for.
      *
      * @param  array<int, array>  $items
