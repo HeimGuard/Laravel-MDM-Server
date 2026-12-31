@@ -474,3 +474,8 @@ label.mdm-tag {
 @media (max-width: 575.98px) {
     .nm-scan-btn { width: 2rem; height: 2rem; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: .8rem; }
 }
+
+// Tabs of the device switch at once: Bootstrap waits for the fade of the old pane (150 ms) before it shows the new one.
+[data-keep-tab] .tab-pane.fade {
+    transition: none;
+}

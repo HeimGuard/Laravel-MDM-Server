@@ -39,6 +39,7 @@
     ":count unknown|:count unknown": ":count neznámé|:count neznámé|:count neznámých",
     ":count update available|:count updates available": ":count dostupná aktualizace|:count dostupné aktualizace|:count dostupných aktualizací",
     "Connected through": "Připojeno přes",
+    "Loading…": "Načítání…",
     "This update fixes known vulnerabilities: :cves": "Tato aktualizace opravuje známé zranitelnosti: :cves",
     "Fixes a vulnerability": "Opravuje zranitelnost",
     ":current → :latest": ":current → :latest",

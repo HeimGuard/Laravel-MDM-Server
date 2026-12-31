@@ -198,6 +198,7 @@
 
         <div class="tab-content pt-3">
             <div aria-labelledby="overview-tab" class="tab-pane fade {{ $activeTab === 'overview' ? 'show active' : '' }}" id="overview-tab-pane" role="tabpanel" tabindex="0">
+                @if ($activeTab !== 'overview') <x-tab-placeholder /> @endif
                 @if ($activeTab === 'overview')
                 {{-- Ping-only devices have no report, but alerts of their own, above the graph like the ones of the other devices (another address, a failed wake). --}}
                 @if (!empty($selectedDevice->data) || $selectedDevice->isPingOnly)
@@ -227,6 +228,7 @@
             </div>
             @if (!empty($selectedDevice->drives) || $diskHealth !== null)
                 <div aria-labelledby="drives-tab" class="tab-pane fade {{ $activeTab === 'drives' ? 'show active' : '' }}" id="drives-tab-pane" role="tabpanel" tabindex="0">
+                    @if ($activeTab !== 'drives') <x-tab-placeholder /> @endif
                     @if ($activeTab === 'drives')
                     @if (!empty($selectedDevice->drives))
                     <div class="row g-3">
@@ -302,6 +304,7 @@
 
             @if ($hasUpdates)
                 <div aria-labelledby="updates-tab" class="tab-pane fade {{ $activeTab === 'updates' ? 'show active' : '' }}" id="updates-tab-pane" role="tabpanel" tabindex="0" x-data="{ search: '' }">
+                    @if ($activeTab !== 'updates') <x-tab-placeholder /> @endif
                     @if ($activeTab === 'updates')
                     @if ($selectedDevice->data->os_updates_error ?? null)
                         <x-notice type="warning">{{ __('The check for OS updates failed, the list may be out of date: :error', ['error' => $selectedDevice->data->os_updates_error]) }}</x-notice>
@@ -484,6 +487,7 @@
 
             @if (count($selectedDevice->networks) > 0)
                 <div aria-labelledby="networks-tab" class="tab-pane fade {{ $activeTab === 'networks' ? 'show active' : '' }}" id="networks-tab-pane" role="tabpanel" tabindex="0">
+                    @if ($activeTab !== 'networks') <x-tab-placeholder /> @endif
                     @if ($activeTab === 'networks')
                     <ul class="list-group">
                         @if (\App\Models\Device::isPublicIp($selectedDevice->public_ip))
@@ -526,6 +530,7 @@
 
             @if (count($services) > 0)
                 <div aria-labelledby="services-tab" class="tab-pane fade {{ $activeTab === 'services' ? 'show active' : '' }}" id="services-tab-pane" role="tabpanel" tabindex="0" x-data="{ search: '' }">
+                    @if ($activeTab !== 'services') <x-tab-placeholder /> @endif
                     @if ($activeTab === 'services')
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
                         <x-search-input x-model="search" />
@@ -568,6 +573,7 @@
 
             @if ($docker !== null)
                 <div aria-labelledby="docker-tab" class="tab-pane fade {{ $activeTab === 'docker' ? 'show active' : '' }}" id="docker-tab-pane" role="tabpanel" tabindex="0" x-data="{ search: '' }">
+                    @if ($activeTab !== 'docker') <x-tab-placeholder /> @endif
                     @if ($activeTab === 'docker')
                     @if ($docker['error'])
                         <x-notice icon="fab fa-docker" type="warning">{{ __('Docker is installed but the agent cannot read the containers: :error', ['error' => $docker['error']]) }}</x-notice>
@@ -644,6 +650,7 @@
 
             @if ($scriptRuns->isNotEmpty())
                 <div aria-labelledby="scripts-tab" class="tab-pane fade {{ $activeTab === 'scripts' ? 'show active' : '' }}" id="scripts-tab-pane" role="tabpanel" tabindex="0">
+                    @if ($activeTab !== 'scripts') <x-tab-placeholder /> @endif
                     @if ($activeTab === 'scripts')
                     @livewire('script-run.data-table', ['deviceId' => $selectedDevice->id], key('device-script-runs-'.$selectedDevice->id))
                     @unless ($selectedDevice->scriptsEnabled)
@@ -655,6 +662,7 @@
 
             @if ($hasSecurity || $securityFindings->isNotEmpty())
                 <div aria-labelledby="security-tab" class="tab-pane fade {{ $activeTab === 'security' ? 'show active' : '' }}" id="security-tab-pane" role="tabpanel" tabindex="0">
+                    @if ($activeTab !== 'security') <x-tab-placeholder /> @endif
                     @if ($activeTab === 'security')
                     @livewire('device-security', ['deviceId' => $selectedDevice->id], key('device-security-'.$selectedDevice->id))
                     @endif
@@ -662,6 +670,7 @@
             @endif
 
                 <div aria-labelledby="history-tab" class="tab-pane fade {{ $activeTab === 'history' ? 'show active' : '' }}" id="history-tab-pane" role="tabpanel" tabindex="0">
+                    @if ($activeTab !== 'history') <x-tab-placeholder /> @endif
                     @if ($activeTab === 'history')
                     {{-- Parsed from the audit log (App\Support\Audit): commands with their status, other actions as they were logged. --}}
                     @if ($history->isEmpty())
@@ -712,6 +721,7 @@
                 </div>
             @unless ($selectedDevice->isPingOnly)
             <div aria-labelledby="agent-tab" class="tab-pane fade {{ $activeTab === 'agent' ? 'show active' : '' }}" id="agent-tab-pane" role="tabpanel" tabindex="0">
+                @if ($activeTab !== 'agent') <x-tab-placeholder /> @endif
                 @if ($activeTab === 'agent')
                 @php $row = 'd-flex justify-content-between align-items-center gap-3 py-2 border-top'; @endphp
                 <div class="row g-3">

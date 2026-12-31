@@ -139,7 +139,7 @@ class ReportInventoryService
      */
     public static function read(Device $device, string $section): mixed
     {
-        return self::compose($section, self::definitions([$device->id], $section)->get($device->id, collect()));
+        return self::compose($section, self::definitions([$device->id], $section)[$device->id] ?? []);
     }
 
     /**
@@ -156,42 +156,50 @@ class ReportInventoryService
         $all = [];
         foreach ($ids as $id) {
             foreach ($sections as $section) {
-                $all[$id][$section] = self::compose($section, $definitions->get($id, collect()));
+                $all[$id][$section] = self::compose($section, $definitions[$id] ?? []);
             }
         }
 
         return $all;
     }
 
-    /** @return Collection<int, Collection<int, InventoryDefinition>> the definitions of the kinds of the sections, by device */
-    private static function definitions(array $ids, string ...$sections): Collection
+    /**
+     * The current rows of the sections, by device and kind. Plain rows, not models: a list of many devices reads tens of
+     * thousands of them, and hydrating each one (and filtering them once per section) cost more than the query.
+     *
+     * @return array<int, array<string, array<int, mixed>>> [device id => [kind => [data, ...]]] in the order of the report
+     */
+    private static function definitions(array $ids, string ...$sections): array
     {
         $kinds = [];
         foreach ($sections as $section) {
             array_push($kinds, ...(isset(self::ROWS[$section]) ? [self::ROWS[$section]] : ($section === 'docker' ? ['docker', 'container'] : ['disk_health'])));
         }
         if ($ids === [] || $kinds === []) {
-            return collect();
+            return [];
         }
-        $found = collect();
+        $found = [];
         foreach (array_chunk($ids, 500) as $chunk) {
-            $found = $found->merge(InventoryDefinition::query()->where('inventorable_type', (new Device)->getMorphClass())->whereIn('inventorable_id', $chunk)
-                ->whereIn('key', array_unique($kinds))->whereNotNull('last_data')->orderByRaw('case when position is null then 1 else 0 end')->orderBy('position')->orderBy('id')->get(['inventorable_id', 'key', 'position', 'last_data']));
+            $rows = InventoryDefinition::query()->where('inventorable_type', (new Device)->getMorphClass())->whereIn('inventorable_id', $chunk)
+                ->whereIn('key', array_unique($kinds))->whereNotNull('last_data')->orderByRaw('case when position is null then 1 else 0 end')->orderBy('position')->orderBy('id')
+                ->toBase()->get(['inventorable_id', 'key', 'last_data']);
+            foreach ($rows as $row) {
+                $found[$row->inventorable_id][$row->key][] = json_decode((string) $row->last_data, true);
+            }
         }
 
-        return $found->groupBy('inventorable_id');
+        return $found;
     }
 
-    /** @param  Collection<int, InventoryDefinition>  $definitions  of one device */
-    private static function compose(string $section, Collection $definitions): mixed
+    /** @param  array<string, array<int, mixed>>  $kinds  the rows of one device by kind */
+    private static function compose(string $section, array $kinds): mixed
     {
-        $rows = fn (string $kind) => $definitions->where('key', $kind)->map(fn (InventoryDefinition $definition) => $definition->last_data)->values()->all();
         $decode = fn (mixed $value) => json_decode(json_encode($value));
 
         return match ($section) {
-            'docker' => ($marker = $definitions->firstWhere('key', 'docker')) === null ? null : $decode($marker->last_data + ['containers' => $rows('container')]),
-            'disk_health' => ($record = $definitions->firstWhere('key', 'disk_health')) === null ? null : $decode($record->last_data),
-            default => ($list = $rows(self::ROWS[$section])) === [] ? null : $decode($list),
+            'docker' => isset($kinds['docker']) ? $decode($kinds['docker'][0] + ['containers' => $kinds['container'] ?? []]) : null,
+            'disk_health' => isset($kinds['disk_health']) ? $decode($kinds['disk_health'][0]) : null,
+            default => isset($kinds[self::ROWS[$section]]) ? $decode($kinds[self::ROWS[$section]]) : null,
         };
     }
 }

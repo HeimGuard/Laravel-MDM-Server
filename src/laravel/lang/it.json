@@ -39,6 +39,7 @@
     ":count unknown|:count unknown": ":count sconosciuto|:count sconosciuti",
     ":count update available|:count updates available": ":count aggiornamento disponibile|:count aggiornamenti disponibili",
     "Connected through": "Collegato tramite",
+    "Loading…": "Caricamento…",
     "This update fixes known vulnerabilities: :cves": "Questo aggiornamento corregge vulnerabilità note: :cves",
     "Fixes a vulnerability": "Corregge una vulnerabilità",
     ":current → :latest": ":current → :latest",
