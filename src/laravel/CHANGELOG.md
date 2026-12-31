@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Security: a finding where an update the device offers fixes some of the CVEs is *update available* (the **Update** button, no *Remediate with AI*), even when other CVEs of the package have no fix yet. It said *no fix available yet*; the advice still says which part has no fix.
 - Security: a collection of a device whose processing was interrupted twice (a restart of the server, a job that ran too long) is tried again instead of failing with *has been attempted too many times* and being dropped.
 - Security: a package of Ubuntu that is in no repository any more (left over from an upgrade of the release, e.g. `python3.12` of 24.10 on 26.04) is advised to be removed. It was told that the repository of a vendor is missing.
 - Security: a kernel finding whose fix is in a kernel that is installed but not running (the device was not restarted) says to restart the device. It told to run `apt upgrade`, which had nothing left to install, or that there is no fix. Such a finding is *restart required* when the restart is all there is to do.

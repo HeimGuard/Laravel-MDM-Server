@@ -101,8 +101,9 @@ class SecurityPoliciesTest extends TestCase
 
     public function test_an_update_that_fixes_some_cves_is_advice_even_when_others_have_no_fix_yet(): void
     {
-        // vim: one CVE is released in 2:9.1.0016-1ubuntu7.21 (the device offers it), the other is still needed. The finding says "no fix"
-        // (the most urgent), but the update has to be offered: UpdateCves / UpdatePackages say what it fixes and the advice has the apt line.
+        // vim: one CVE is released in 2:9.1.0016-1ubuntu7.21 (the device offers it), the other is still needed. The finding is "update
+        // available" (it said "no fix available yet" and offered a script of the AI beside the Update button); UpdateCves / UpdatePackages
+        // say what the update fixes and the advice still names the CVEs without a fix.
         $cves = [
             ['id' => 'CVE-2026-1', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['vim' => ['noble' => ['released', '2:9.1.0016-1ubuntu7.21']]]],
             ['id' => 'CVE-2026-2', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['vim' => ['noble' => ['needed', '']]]],
@@ -117,12 +118,39 @@ class SecurityPoliciesTest extends TestCase
 
         $this->assertCount(1, $found);
         $item = $found[0]['item'];
-        $this->assertSame('no fix available yet', $item['Status']);
+        $this->assertSame('update available', $item['Status']);
         $this->assertSame('CVE-2026-1', $item['UpdateCves']);
         $this->assertSame('vim, vim-common, xxd', $item['UpdatePackages'], 'the tracker has the fix for every binary package of vim');
         $this->assertStringContainsString('sudo apt update', $item['Remediation']);
         // The rest of the advice is about the other CVEs, not about all of them.
         $this->assertStringContainsString('For the CVEs without a fix: the distribution or vendor has not released a fix yet', $item['Remediation']);
+    }
+
+    public function test_a_fix_the_device_is_not_offered_does_not_hide_the_cves_without_a_fix(): void
+    {
+        // Released by Ubuntu, but the device offers no such version (the package lists are old, the package is held).
+        $cves = [
+            ['id' => 'CVE-2026-1', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['vim' => ['noble' => ['released', '2:9.1.0016-1ubuntu7.21']]]],
+            ['id' => 'CVE-2026-2', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['vim' => ['noble' => ['needed', '']]]],
+        ];
+        $found = array_values(SecurityScanner::matches($this->cveRule($cves, '^vim'), [$this->deb('vim', '2:9.1.0016-1ubuntu7.20')], ['release' => 'noble', 'os' => 'ubuntu']));
+
+        $this->assertSame('no fix available yet', $found[0]['item']['Status']);
+    }
+
+    public function test_an_update_listed_by_the_device_makes_the_finding_update_available(): void
+    {
+        // The inventory has no candidate, the list of updates of the device (os_update / package_update) has the newer build.
+        $cves = [
+            ['id' => 'CVE-2026-1', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['vim' => ['jammy' => ['released', '2:8.2.3995-1ubuntu2.38']]]],
+            ['id' => 'CVE-2026-2', 'severity' => 'high', 'ranges' => [], 'ubuntu' => ['vim' => ['jammy' => ['needed', '']]]],
+        ];
+        $items = [$this->deb('vim-common', '2:8.2.3995-1ubuntu2.36', 'vim')];
+        $context = ['release' => 'jammy', 'os' => 'ubuntu', 'updates' => ['vim-common' => '2:8.2.3995-1ubuntu2.38']];
+
+        $found = array_values(SecurityScanner::matches($this->cveRule($cves, '^vim'), $items, $context));
+
+        $this->assertSame('update available', $found[0]['item']['Status']);
     }
 
     public function test_a_finding_without_an_update_has_no_update_fields(): void
