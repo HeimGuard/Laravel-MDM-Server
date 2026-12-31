@@ -9,6 +9,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 - Performance: tabs of a device switch at once. A tab seen before keeps its content while it is read again, a new one shows a spinner instead of an empty page. A clicked device is highlighted at once and the old detail is dimmed until the new one is there.
 - Performance: the list of devices is much faster with many devices (the lists of the reports are read without a model per row, commands that timed out are looked up with one query instead of 15, with new indexes on `device_commands`), so clicks no longer wait behind the live refresh.
+- Security: a full scan of a device read its whole inventory again for every rule. On a device with much software the collection ran past its time limit and was dropped with *ProcessSecurityCollection has been attempted too many times*; the inventory is now read once per scan.
 - Security: the findings can be grouped by finding (the same problem on many hosts) or by device, with *Update all* and *Acknowledge* for a whole group.
 - Docker: a container can be marked as sensitive (the lock in the Docker tab). The portal does not update it: not by *Install all*, the update alert or by itself.
 - Security: a finding where an update the device offers fixes some of the CVEs is *update available* (the **Update** button, no *Remediate with AI*), even when other CVEs of the package have no fix yet. It said *no fix available yet*; the advice still says which part has no fix.
