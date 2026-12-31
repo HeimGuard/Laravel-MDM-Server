@@ -448,7 +448,8 @@ class SecurityScanner
         $previous = ($scanned['full_at'] ?? 0) > time() - self::FULL_SCAN_AFTER ? ($scanned['rules'] ?? []) : [];
         $next = [];
         $open = null;
-        // Read once, and only when a rule looks at changed items: context() queries the inventory of the device.
+        // Read once per scan and only when a rule needs it: context() loads the whole inventory of the device. Read by every rule
+        // of a full scan (thousands of rules of the feed) it made the job outlast its timeout on a device with much software.
         $context = null;
         $contextState = null;
         $platform = $device->platform;
@@ -467,7 +468,7 @@ class SecurityScanner
             // The CVEs of a package are judged with the updates the device offers and with its system (release, running kernel): a new
             // list of updates or a restart into another kernel is a new state for these rules, although the software did not change.
             if (isset($plan['rule']->definition['cves'])) {
-                $contextState ??= md5(json_encode(self::context($device)));
+                $contextState ??= md5(json_encode($context ??= self::context($device)));
                 $mark[1] .= '+'.$contextState;
             }
             $before = $previous[$plan['id']] ?? null;
@@ -489,9 +490,11 @@ class SecurityScanner
                     && $change['base'] === $before[1] && $change['state'] === $mark[1]
                     && ! isset($rule->definition['threshold']) && ! isset($rule->definition['cves']) && ! isset($rule->definition['group']) && $rule->source !== 'posture';
 
+                $context ??= self::context($device);
+
                 return $incremental
-                    ? self::scanChanged($device, $rule, $findings, $change, $context ??= self::context($device))
-                    : self::scanInventory($device, $rule, $findings, $inventory->items($rule->source));
+                    ? self::scanChanged($device, $rule, $findings, $change, $context)
+                    : self::scanInventory($device, $rule, $findings, $inventory->items($rule->source), $context);
             });
             if ($result !== null) {
                 $next[$rule->id] = $mark;
@@ -951,10 +954,13 @@ class SecurityScanner
         return implode(', ', $shown).(count($shown) < count($ids) ? ' and '.(count($ids) - count($shown)).' more' : '');
     }
 
-    /** @param Collection<int, SecurityFinding> $open */
-    private static function scanInventory(Device $device, SecurityRule $rule, Collection $open, array $items): array
+    /**
+     * @param  Collection<int, SecurityFinding>  $open
+     * @param  array<string, mixed>  $context  of the device (self::context), read once for all rules of a scan
+     */
+    private static function scanInventory(Device $device, SecurityRule $rule, Collection $open, array $items, array $context): array
     {
-        $found = self::matches($rule->definition, $items, self::context($device));
+        $found = self::matches($rule->definition, $items, $context);
         $byFingerprint = $open->keyBy('fingerprint');
 
         $opened = self::write($device, $rule, $found, $byFingerprint);
