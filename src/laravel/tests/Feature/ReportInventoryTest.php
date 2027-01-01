@@ -142,4 +142,18 @@ class ReportInventoryTest extends TestCase
         $this->assertSame(1, $queries);
         $this->assertSame([['nginx'], ['p1']], $names[0]);
     }
+
+    public function test_the_failed_services_are_those_of_the_whole_list_by_name(): void
+    {
+        $device = new Device;
+        $device->token = hash('sha256', 'failed-services');
+        $device->name = 'failed-services';
+        $device->data = json_encode(['machine' => [], 'services' => [
+            ['Name' => 'zeta', 'State' => 'failed'], ['Name' => 'nginx', 'State' => 'running'], ['Name' => 'Alpha', 'State' => 'failed'],
+        ]]);
+        $device->save();
+
+        $this->assertSame(['Alpha', 'zeta'], array_column($device->fresh()->failedServices, 'Name'));
+        $this->assertSame(array_values(array_filter($device->fresh()->services, fn ($service) => $service['State'] === 'failed')), $device->fresh()->failedServices);
+    }
 }

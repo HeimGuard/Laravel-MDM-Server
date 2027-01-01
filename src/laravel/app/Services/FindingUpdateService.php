@@ -30,29 +30,19 @@ class FindingUpdateService
      * finding says no such thing, or the device offers no row for them. A new kernel is a package of another name: its row is
      * the one of the meta package (linux-generic).
      *
+     * @param  array<int, Collection>  $rowsByDevice  the rows of the update lists read before, by device (for many findings at once)
      * @return array<int, array<string, mixed>>
      */
-    public static function targets(SecurityFinding $finding): array
+    public static function targets(SecurityFinding $finding, array &$rowsByDevice = []): array
     {
-        $details = (array) $finding->details;
-        if ($finding->resolved_at !== null || $finding->device_id === null) {
-            return [];
-        }
-        $names = match (true) {
-            filled($details['UpdateCves'] ?? null) => (string) ($details['UpdatePackages'] ?? ''),
-            self::statusIsUpdate($finding) => (string) ($details['PackageNames'] ?? $details['Name'] ?? ''),
-            // A rule without CVEs whose finding is the missing update itself: the program is the one of the finding.
-            ($details['UpdateAvailable'] ?? null) === true && $finding->rule?->key === self::OUTDATED_REMOTE_ACCESS => (string) ($details['Name'] ?? ''),
-            default => '',
-        };
-        $names = collect(explode(',', $names))->map(fn ($name) => strtolower(trim($name)))->filter()->flip();
+        $names = self::packageNames($finding);
         // Looked up only for a finding an update fixes: a list of hundreds of findings reads no device for the others.
         $device = $names->isEmpty() ? null : $finding->device;
         if ($device === null) {
             return [];
         }
 
-        $rows = self::rows($device);
+        $rows = $rowsByDevice[$device->id] ??= self::rows($device);
 
         return $rows
             ->filter(fn (array $row) => collect($row[0])->contains(fn ($name) => $names->has($name)))
@@ -62,6 +52,54 @@ class FindingUpdateService
             ->unique(fn (array $target) => DeviceCommand::targetOf('installUpdate', $target))
             ->values()
             ->all();
+    }
+
+    /**
+     * What the Update buttons of a list of findings need, read for all of them at once: the targets of each finding and
+     * the commands on their way of the devices that have any. One finding at a time costs queries per device.
+     *
+     * @param  Collection<int, SecurityFinding>  $findings  with device and rule loaded
+     * @return array{targets: array<int, array<int, array<string, mixed>>>, commands: Collection<int, Collection<int, DeviceCommand>>}
+     */
+    public static function preload(Collection $findings): array
+    {
+        $updatable = $findings->filter(fn (SecurityFinding $finding) => ! $finding->rule?->isEvent && self::packageNames($finding)->isNotEmpty() && $finding->device !== null);
+        Device::loadSections($updatable->map->device->unique('id'), ['os_updates', 'packages_updates']);
+
+        $targets = $rows = $devices = [];
+        foreach ($updatable as $finding) {
+            $targets[$finding->id] = self::targets($finding, $rows);
+            if ($targets[$finding->id] !== []) {
+                $devices[$finding->device_id] = true;
+            }
+        }
+        if ($devices === []) {
+            return ['targets' => $targets, 'commands' => collect()];
+        }
+        DeviceCommand::expireStale();
+
+        return [
+            'targets' => $targets,
+            'commands' => DeviceCommand::query()->active()->whereIn('device_id', array_keys($devices))->orderBy('id')->get()->groupBy('device_id'),
+        ];
+    }
+
+    /** The lower-cased names of the packages an update fixes (as keys); empty when no update fixes the finding. */
+    private static function packageNames(SecurityFinding $finding): Collection
+    {
+        $details = (array) $finding->details;
+        if ($finding->resolved_at !== null || $finding->device_id === null) {
+            return collect();
+        }
+        $names = match (true) {
+            filled($details['UpdateCves'] ?? null) => (string) ($details['UpdatePackages'] ?? ''),
+            self::statusIsUpdate($finding) => (string) ($details['PackageNames'] ?? $details['Name'] ?? ''),
+            // A rule without CVEs whose finding is the missing update itself: the program is the one of the finding.
+            ($details['UpdateAvailable'] ?? null) === true && $finding->rule?->key === self::OUTDATED_REMOTE_ACCESS => (string) ($details['Name'] ?? ''),
+            default => '',
+        };
+
+        return collect(explode(',', $names))->map(fn ($name) => strtolower(trim($name)))->filter()->flip();
     }
 
     /**

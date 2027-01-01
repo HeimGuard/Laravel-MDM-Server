@@ -259,7 +259,7 @@ class SmartAlerts
             ];
         }
 
-        $failedServices = collect($device->services)->where('State', 'failed');
+        $failedServices = collect($device->failedServices);
         if ($failedServices->isNotEmpty()) {
             $alerts[] = [
                 'key' => 'services',

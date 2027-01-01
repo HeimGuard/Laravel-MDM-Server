@@ -7,6 +7,7 @@ Every user-visible change adds a line under **Unreleased**; how a release is mad
 
 ## [Unreleased]
 
+- Performance: *Security* and the Security tab of a device open faster with many findings (the updates and the commands of their devices are read at once, not device by device), and the live refresh of the list of devices takes less time.
 - Devices: on wide screens the list of devices and the detail of a device scroll independently. The list stays in view with its search and *Add device*, and a clicked device opens at its top.
 - Security: a finding about a container image has the Docker icon beside its title (also on the header of a group by finding and in the dashboard widget).
 - Security: a finding of a running kernel where a restart into an installed newer kernel fixes some of the CVEs is *restart required* (no *Remediate with AI*), even when other CVEs have no fix yet. It said *no fix available yet*; the advice still says which part has no fix.

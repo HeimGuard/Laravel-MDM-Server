@@ -220,8 +220,9 @@ class Page extends Component
      * The groups of the findings, in the order of the findings (the group of the most severe one first).
      *
      * @param  Collection<int, SecurityFinding>  $findings
+     * @param  array<int, array>  $targets  the updates of each finding (FindingUpdateService::preload())
      */
-    private function groups(Collection $findings): Collection
+    private function groups(Collection $findings, array $targets): Collection
     {
         if (! in_array($this->group, ['finding', 'device'], true)) {
             return collect();
@@ -235,7 +236,7 @@ class Page extends Component
             'severity' => $group->first()->severity,
             'color' => $group->first()->severityColor,
             'devices' => $group->unique(fn (SecurityFinding $finding) => $finding->device_id ?? $finding->target_ip)->count(),
-            'updatable' => $group->filter(fn (SecurityFinding $finding) => ! $finding->rule?->isEvent && FindingUpdateService::targets($finding) !== [])->count(),
+            'updatable' => $group->filter(fn (SecurityFinding $finding) => ($targets[$finding->id] ?? []) !== [])->count(),
             'findings' => $group,
         ])->values();
     }
@@ -277,10 +278,13 @@ class Page extends Component
 
         $findings = $this->tab === 'findings' ? $this->shownFindings() : collect();
 
+        $updateData = FindingUpdateService::preload($findings);
+
         return view('livewire.security-scan.page', [
             'counts' => collect(SecurityRules::SEVERITIES)->map(fn ($rank, $severity) => (int) ($active[$severity] ?? 0)),
             'findings' => $findings,
-            'groups' => $this->groups($findings),
+            'groups' => $this->groups($findings, $updateData['targets']),
+            'updateData' => $updateData,
             'events' => $events,
             'moreEvents' => $moreEvents ?? false,
             'eventDevices' => $this->tab === 'events' ? Device::query()->whereIn('id', SecurityEvent::query()->where('eventable_type', (new Device)->getMorphClass())->select('eventable_id')->distinct())->orWhereIn('id', SyslogUnparsedService::events()->pluck('eventable_id')->unique()->all())->get()->mapWithKeys(fn ($device) => [$device->id => $device->displayName])->sort() : collect(),

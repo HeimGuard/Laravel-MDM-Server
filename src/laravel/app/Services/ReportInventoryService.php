@@ -167,7 +167,7 @@ class ReportInventoryService
      * The current rows of the sections, by device and kind. Plain rows, not models: a list of many devices reads tens of
      * thousands of them, and hydrating each one (and filtering them once per section) cost more than the query.
      *
-     * @return array<int, array<string, array<int, mixed>>> [device id => [kind => [data, ...]]] in the order of the report
+     * @return array<int, array<string, array<int, string>>> [device id => [kind => [JSON of a row, ...]]] in the order of the report
      */
     private static function definitions(array $ids, string ...$sections): array
     {
@@ -184,21 +184,22 @@ class ReportInventoryService
                 ->whereIn('key', array_unique($kinds))->whereNotNull('last_data')->orderByRaw('case when position is null then 1 else 0 end')->orderBy('position')->orderBy('id')
                 ->toBase()->get(['inventorable_id', 'key', 'last_data']);
             foreach ($rows as $row) {
-                $found[$row->inventorable_id][$row->key][] = json_decode((string) $row->last_data, true);
+                $found[$row->inventorable_id][$row->key][] = (string) $row->last_data;
             }
         }
 
         return $found;
     }
 
-    /** @param  array<string, array<int, mixed>>  $kinds  the rows of one device by kind */
+    /** @param  array<string, array<int, string>>  $kinds  the JSON of the rows of one device by kind */
     private static function compose(string $section, array $kinds): mixed
     {
-        $decode = fn (mixed $value) => json_decode(json_encode($value));
+        // Decoded as objects once, not into arrays and through JSON again: a list of many devices has thousands of rows.
+        $decode = fn (array $rows) => array_map(fn (string $row) => json_decode($row), $rows);
 
         return match ($section) {
-            'docker' => isset($kinds['docker']) ? $decode($kinds['docker'][0] + ['containers' => $kinds['container'] ?? []]) : null,
-            'disk_health' => isset($kinds['disk_health']) ? $decode($kinds['disk_health'][0]) : null,
+            'docker' => isset($kinds['docker']) ? (object) ((array) json_decode($kinds['docker'][0]) + ['containers' => $decode($kinds['container'] ?? [])]) : null,
+            'disk_health' => isset($kinds['disk_health']) ? json_decode($kinds['disk_health'][0]) : null,
             default => isset($kinds[self::ROWS[$section]]) ? $decode($kinds[self::ROWS[$section]]) : null,
         };
     }
