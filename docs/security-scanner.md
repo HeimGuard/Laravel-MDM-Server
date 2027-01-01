@@ -108,6 +108,9 @@ package owns (dpkg file lists, `rpm -qf` asks the database only), the first four
 `~/bin`, `~/.cargo/bin`, `~/go/bin` (an ELF it has no version for is listed without one) and `~/.cargo/.crates2.json`
 (`Source` `cargo`). Links, `node_modules`, caches and hidden directories are skipped.
 
+**A Node.js installed directly** (agents 1.55.0+, Linux: a tarball or a build no package manager owns) is software too, `Source` `nodejs.org` with its `Path`: its
+release is reported in the Updates tab, and without the item its CVEs were never looked at. Nothing updates it, so its CVEs are *no update source* or *no fix available yet*.
+
 **Containers** (agents 1.42.0+, `Get-DockerSoftware`): the running containers are software too, `Source` `docker`: one item per image with a version, `Name` the short
 name of the image (`nginx` of `ghcr.io/acme/nginx:1.27.1-alpine`), `Version` from the tag (`1.27.1`), or, when the tag is no version (`latest`), from the
 `NAME_VERSION` variable the image sets (`NGINX_VERSION` of the official nginx); `Publisher` is the repository. Images pinned by digest and images
