@@ -529,8 +529,9 @@ class SecurityCves
             return ['status' => $fixed !== null ? 'no_source' : 'no_fix', 'fixed' => $fixed];
         }
 
-        // An image is not updated in place: its tag has no release with the fix (seriesNewest), and nothing offers one.
-        if (strtolower((string) ($item['Source'] ?? '')) === 'docker') {
+        // An image is not updated in place: its tag has no release with the fix (seriesNewest), and nothing offers one. Neither has a
+        // Node.js installed directly on Linux (agents 1.55.0+): the portal only reports its release, no package manager updates it.
+        if (in_array(strtolower((string) ($item['Source'] ?? '')), ['docker', 'nodejs.org'], true)) {
             return ['status' => $fixed !== null ? 'no_source' : 'no_fix', 'fixed' => $fixed];
         }
 
@@ -772,6 +773,10 @@ class SecurityCves
                 $lines[] = 'No release of the image tag '.($first['Name'] ?? '').':'.($first['Version'] ?? '').' has the fix'
                     .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
                     .'run the container from a newer tag of the image (change the tag in the compose file or the run command; pulling the same tag does not help).';
+            } elseif ($source === 'nodejs.org') {
+                $lines[] = 'This Node.js was installed directly (not by a package manager), so nothing updates it'
+                    .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
+                    .'install a current release from nodejs.org over it, or remove it ('.($first['Path'] ?? 'node').') if it is not needed.';
             } elseif (self::isWindowsSoftware($first)) {
                 $lines[] = 'No update of this software is offered on the device (winget, Windows Update)'
                     .($fixed !== [] ? ' (fixed in '.implode(', ', $fixed).')' : '').': '
