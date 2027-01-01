@@ -9,6 +9,7 @@ use App\Models\SecurityEvent;
 use App\Models\SecurityFinding;
 use App\Models\SecurityInventory;
 use App\Services\DeviceSecurityService;
+use App\Services\FindingUpdateService;
 use App\Services\SyslogUnparsedService;
 use App\Support\SecurityExport;
 use Livewire\Attributes\On;
@@ -75,6 +76,7 @@ class DeviceSecurity extends Component
             'device' => $device,
             'scan' => $scan,
             'inventory' => $inventory,
+            'updateData' => FindingUpdateService::preload($open),
             'findings' => $open->whereNull('acknowledged_at')->values(),
             'acknowledged' => $open->whereNotNull('acknowledged_at')->values(),
             // The events and the syslog messages no parser reads (kept in the cache for a day), newest first.

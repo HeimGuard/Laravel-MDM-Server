@@ -62,9 +62,9 @@
     </div>
     @php $aiAvailable = \App\Services\AiService::available(); @endphp
     <div class="col-12 col-md-auto d-flex flex-wrap flex-md-column gap-2 align-items-stretch">
-        @php $updates = $finding->rule?->isEvent ? [] : \App\Services\FindingUpdateService::targets($finding); @endphp
+        @php $updates = $updateData['targets'][$finding->id] ?? []; @endphp
         @if ($updates)
-            @php $queued = collect($updates)->every(fn ($target) => \App\Models\Device::findActive($finding->device->activeCommands(), 'installUpdate', $target) !== null); @endphp
+            @php $queued = collect($updates)->every(fn ($target) => \App\Models\Device::findActive($updateData['commands']->get($finding->device_id, collect()), 'installUpdate', $target) !== null); @endphp
             @if ($queued)
                 <x-status-label icon="far fa-clock">{{ __('Queued') }}</x-status-label>
             @else

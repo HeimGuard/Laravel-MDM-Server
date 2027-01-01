@@ -2443,6 +2443,21 @@ class Device extends Model
         return $services;
     }
 
+    /**
+     * The failed ones of services, by name: what the alerts need, without copying and sorting the whole list of every device.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getFailedServicesAttribute(): array
+    {
+        $services = $this->data->services ?? [];
+        $failed = array_filter(is_array($services) ? $services : [$services], fn ($service) => is_object($service) && ($service->State ?? null) === 'failed');
+        $failed = self::listOf(json_decode(json_encode(array_values($failed)), true));
+        usort($failed, fn ($a, $b) => strtolower($a['Name'] ?? '') <=> strtolower($b['Name'] ?? ''));
+
+        return $failed;
+    }
+
     /** Null when Docker is not installed on the device. */
     public function getDockerAttribute(): ?array
     {
