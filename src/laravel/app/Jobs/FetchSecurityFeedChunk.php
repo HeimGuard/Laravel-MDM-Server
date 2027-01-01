@@ -16,7 +16,14 @@ class FetchSecurityFeedChunk implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 1;
+    /**
+     * Interrupted tries (a restart of the server kills the worker, the job comes back after `retry_after`) are tried again:
+     * with one try it failed with MaxAttemptsExceededException without an error of its own. An exception or a timeout still
+     * fails it at once (`$maxExceptions`).
+     */
+    public int $tries = 3;
+
+    public int $maxExceptions = 1;
 
     public int $timeout = 300;
 
