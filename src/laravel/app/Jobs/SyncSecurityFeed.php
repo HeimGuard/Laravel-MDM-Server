@@ -17,7 +17,10 @@ class SyncSecurityFeed implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 1;
+    /** An interrupted try is tried again, an exception or a timeout fails at once (see FetchSecurityFeedChunk). */
+    public int $tries = 3;
+
+    public int $maxExceptions = 1;
 
     public int $timeout = 300;
 
